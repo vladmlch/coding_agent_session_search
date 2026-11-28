@@ -584,10 +584,10 @@ def block(path, exe, passed, complete=True):
 def write(name, connectors_header=None, connectors_passed=3, complete=True, omit_connectors=False, duplicate_root=False):
     lines = []
     lines += block("src/lib.rs", "target/debug/deps/coding_agent_search-root", 4)
-    lines += block("/repo/crates/cass-model/src/lib.rs", "target/debug/deps/cass_model-model", 5)
+    lines += block("src/lib.rs", "target/debug/deps/cass_model-model", 5)
     if not omit_connectors:
         header = connectors_header or (
-            "crates/cass-connectors/src/lib.rs",
+            "src/lib.rs",
             "target/debug/build/cass-connectors-build/out/cass_connectors-member",
         )
         lines += block(header[0], header[1], connectors_passed, complete)

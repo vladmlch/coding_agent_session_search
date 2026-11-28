@@ -156,7 +156,7 @@ for line in lines:
         by_source = source_identity(source_path)
         by_exe = exe_identity(exe)
         identity = by_exe or by_source
-        if by_source and by_exe and by_source != by_exe:
+        if by_source in ("model", "connectors") and by_exe and by_source != by_exe:
             errors.append(f"conflicting lib header path/exe: {source_path} vs {exe}")
             identity = None
         if identity is None:

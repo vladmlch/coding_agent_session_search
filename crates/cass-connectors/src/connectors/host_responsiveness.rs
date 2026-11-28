@@ -535,7 +535,7 @@ pub struct GovernorDecision {
     pub snapshot: HealthSnapshot,
 }
 
-/// Telemetry snapshot returned by [`telemetry_snapshot`]. Operators and
+/// Telemetry snapshot returned by [`telemetry_snapshot_passive`]. Operators and
 /// automated callers can render this as JSON to understand why the governor
 /// chose the currently-published capacity.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -549,7 +549,7 @@ pub struct GovernorTelemetry {
     pub disabled_via_env: bool,
     pub last_snapshot: Option<HealthSnapshot>,
     pub last_reason: Option<GovernorDecisionReason>,
-    /// Oldest → newest. Bounded at [`TELEMETRY_DECISION_HISTORY`].
+    /// Oldest → newest. Bounded at `TELEMETRY_DECISION_HISTORY`.
     pub recent_decisions: Vec<GovernorDecision>,
     /// Present only when `CASS_RESPONSIVENESS_CALIBRATION=conformal`.
     /// Carries the current calibration-window fill, recent drift trips,
