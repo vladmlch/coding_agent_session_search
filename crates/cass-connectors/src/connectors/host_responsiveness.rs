@@ -471,6 +471,12 @@ impl ProcHealthReader {
     }
 }
 
+impl Default for ProcHealthReader {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl HealthReader for ProcHealthReader {
     #[cfg(target_os = "linux")]
     fn snapshot(&self) -> HealthSnapshot {
