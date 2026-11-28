@@ -404,8 +404,11 @@ RS
                     'crates/cass-model/src/unsafe_probe.rs' "$proof_dir/ubs-negative-prod-list.log"
                 check_exit ubs-negative-prod-list-includes-connectors 0 rg -x -F \
                     'crates/cass-connectors/src/ubs_probe.rs' "$proof_dir/ubs-negative-prod-list.log"
-                check_exit ubs-connectors-probe-not-informational 1 bash -c \
+                check_exit ubs-connectors-info-list-readable 0 bash -c \
                     'cd "$1" && exec bash scripts/gate.sh --print-ubs-info-files' _ "$ubs_negative_root"
+                check_exit ubs-connectors-probe-not-informational 1 rg -x -F \
+                    'crates/cass-connectors/src/ubs_probe.rs' \
+                    "$proof_dir/ubs-connectors-info-list-readable.log"
                 check_exit ubs-crates-negative-rejected 1 env UBS_BIN="$test_ubs" UBS_MODULE_DIR="$UBS_MODULE_DIR" \
                     bash -c 'cd "$1" && exec bash scripts/gate.sh --verify-ubs-default' _ "$ubs_negative_root"
                 check_exit ubs-crates-negative-stage 0 rg -x -F 'STAGE=ubs EXIT=1' \
