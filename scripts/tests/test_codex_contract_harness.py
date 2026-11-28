@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import tomllib
@@ -56,7 +57,7 @@ class HarnessTests(unittest.TestCase):
         self.generated = None
         self.library = None
 
-    def run_harness(self, checkout=None, metadata_override=None):
+    def run_harness(self, checkout=None, metadata_override=None, formatter_fails=False):
         def capture(command, **kwargs):
             self.calls.append(command)
             if "--manifest-path" in command:
@@ -72,6 +73,8 @@ class HarnessTests(unittest.TestCase):
                 source = SOURCE if "git" in spec else (None if "path" in spec else "registry+https://github.com/rust-lang/crates.io-index")
                 return json.dumps({"packages": [{"name": FAD, "version": "0.3.10", "source": source,
                     "manifest_path": str(Path(spec.get("path", "/cargo/registry/fad")) / "Cargo.toml")} ]})
+            if formatter_fails and (command[1:2] == ["fmt"] or Path(str(command[0])).name.startswith("rustfmt")):
+                raise subprocess.CalledProcessError(42, command)
             return None
         arguments = [str(HARNESS)] + (["--fad-checkout", str(checkout)] if checkout else [])
         with patch.object(self.harness, "__file__", str(self.root / "scripts/test_codex_contract.py")), \
@@ -148,6 +151,19 @@ class HarnessTests(unittest.TestCase):
                 self.run_harness(checkout=root, metadata_override={"packages": [{"name": FAD,
                     "version": "0.3.10", "source": source, "manifest_path": path}]})
         self.assertFalse(any(command[1] in ("test", "clippy") for command in self.calls))
+
+
+    def test_missing_member_source_refuses_before_cargo_commands(self):
+        missing = self.root / "crates/cass-connectors/src/connectors/codex.rs"
+        missing.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.run_harness()
+        self.assertEqual(self.calls, [])
+
+    def test_formatter_failure_is_not_swallowed(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_harness(formatter_fails=True)
+        self.assertTrue(any(command[1:2] == ["fmt"] or Path(str(command[0])).name.startswith("rustfmt") for command in self.calls))
 
     def test_dependency_tables_preserve_source_flags_and_unicode_paths_without_mutation(self):
         for spec in ({"version": "1", "registry": "internal", "default-features": False},

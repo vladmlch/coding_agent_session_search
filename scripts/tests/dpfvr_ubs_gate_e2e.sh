@@ -165,9 +165,11 @@ LOCOVERPY
     cp "$PROJECT_ROOT/.ubsignore" "$scope_root/.ubsignore"
     printf '%s\n' 'pub fn parse(raw: &str) -> u64 { raw.parse().unwrap() }' > "$scope_root/src/production.rs"
     printf '%s\n' '#[test] fn selected_test() { assert!(true); }' > "$scope_root/tests/selected.rs"
-    mkdir -p "$scope_root/crates/cass-model/src"
+    mkdir -p "$scope_root/crates/cass-model/src" "$scope_root/crates/cass-connectors/src/connectors"
     printf '%s\n' 'pub fn member_input() {}' > "$scope_root/crates/cass-model/src/model.rs"
     printf '%s\n' '[package]' 'name = "cass-model"' 'version = "0.11.0"' > "$scope_root/crates/cass-model/Cargo.toml"
+    printf '%s\n' 'pub fn connectors_input() {}' > "$scope_root/crates/cass-connectors/src/connectors/producer.rs"
+    printf '%s\n' '[package]' 'name = "cass-connectors"' 'version = "0.11.0"' > "$scope_root/crates/cass-connectors/Cargo.toml"
     printf '%s\n' 'raise RuntimeError("retained scanner fixture")' > "$scope_root/.aider.tags.cache.v3/cass-gate-ubs.example/modules/scanner.py"
     git -C "$scope_root" init -q --initial-branch=main
     git -C "$scope_root" add scripts/gate.sh scripts/lib/run_cargo.sh scripts/ubs-version.txt .ubsignore
@@ -177,7 +179,8 @@ LOCOVERPY
     # default scanner lane uses git ls-files, while the changed-file scope
     # probe still sees them as inputs relative to HEAD.
     git -C "$scope_root" add src/production.rs tests/selected.rs \
-        crates/cass-model/Cargo.toml crates/cass-model/src/model.rs
+        crates/cass-model/Cargo.toml crates/cass-model/src/model.rs \
+        crates/cass-connectors/Cargo.toml crates/cass-connectors/src/connectors/producer.rs
     check_exit ubs-scope-printed 0 env GATE_BASE=HEAD bash "$scope_root/scripts/gate.sh" --print-ubs-files
     check_exit production-unwrap-still-selected 0 rg -x -F 'src/production.rs' "$proof_dir/ubs-scope-printed.log"
     check_exit test-source-still-selected 0 rg -x -F 'tests/selected.rs' "$proof_dir/ubs-scope-printed.log"
@@ -310,6 +313,41 @@ LOCOVERPY
         _ "$member_source_root" "$state_head" "$state_diff" "$state_content"
     check_exit member-input-reason 0 rg -F 'input content changed' "$proof_dir/member-input-refused.log"
 
+    connectors_untracked_root="$proof_dir/scope-connectors-untracked"
+    copy_scope_fixture "$connectors_untracked_root"
+    check_exit connectors-untracked-unchanged-control 0 bash -c 'cd "$1" && shift && exec bash scripts/gate.sh --verify-source-stability "$@"' \
+        _ "$connectors_untracked_root" "$state_head" "$state_diff" "$state_content"
+    printf '%s\n' 'pub fn late_connectors() {}' > "$connectors_untracked_root/crates/cass-connectors/src/connectors/late_probe.rs"
+    check_exit connectors-untracked-refused 1 bash -c 'cd "$1" && shift && exec bash scripts/gate.sh --verify-source-stability "$@"' \
+        _ "$connectors_untracked_root" "$state_head" "$state_diff" "$state_content"
+    check_exit connectors-untracked-reason 0 rg -F 'working-tree diff changed' "$proof_dir/connectors-untracked-refused.log"
+
+    connectors_source_root="$proof_dir/scope-connectors-source"
+    copy_scope_fixture "$connectors_source_root"
+    check_exit connectors-source-unchanged-control 0 bash -c 'cd "$1" && shift && exec bash scripts/gate.sh --verify-source-stability "$@"' \
+        _ "$connectors_source_root" "$state_head" "$state_diff" "$state_content"
+    printf '%s\n' '// connectors mutation' >> "$connectors_source_root/crates/cass-connectors/src/connectors/producer.rs"
+    connectors_source_state="$proof_dir/connectors-source-state.txt"
+    (cd "$connectors_source_root" && bash scripts/gate.sh --print-source-state) > "$connectors_source_state" 2>"$proof_dir/connectors-source-state.err"
+    connectors_source_content="$(sed -n 's/^SOURCE_CONTENT_SHA256=//p' "$connectors_source_state")"
+    check_exit connectors-source-content-digest-changed 0 test "$connectors_source_content" != "$state_content"
+    check_exit connectors-input-refused 1 bash -c 'cd "$1" && shift && exec bash scripts/gate.sh --verify-source-stability "$@"' \
+        _ "$connectors_source_root" "$state_head" "$state_diff" "$state_content"
+    check_exit connectors-input-reason 0 rg -F 'input content changed' "$proof_dir/connectors-input-refused.log"
+
+    connectors_manifest_root="$proof_dir/scope-connectors-manifest"
+    copy_scope_fixture "$connectors_manifest_root"
+    check_exit connectors-manifest-unchanged-control 0 bash -c 'cd "$1" && shift && exec bash scripts/gate.sh --verify-source-stability "$@"' \
+        _ "$connectors_manifest_root" "$state_head" "$state_diff" "$state_content"
+    printf '%s\n' '// connectors manifest mutation' >> "$connectors_manifest_root/crates/cass-connectors/Cargo.toml"
+    connectors_manifest_state="$proof_dir/connectors-manifest-state.txt"
+    (cd "$connectors_manifest_root" && bash scripts/gate.sh --print-source-state) > "$connectors_manifest_state" 2>"$proof_dir/connectors-manifest-state.err"
+    connectors_manifest_content="$(sed -n 's/^SOURCE_CONTENT_SHA256=//p' "$connectors_manifest_state")"
+    check_exit connectors-manifest-content-digest-changed 0 test "$connectors_manifest_content" != "$state_content"
+    check_exit connectors-manifest-refused 1 bash -c 'cd "$1" && shift && exec bash scripts/gate.sh --verify-source-stability "$@"' \
+        _ "$connectors_manifest_root" "$state_head" "$state_diff" "$state_content"
+    check_exit connectors-manifest-reason 0 rg -F 'input content changed' "$proof_dir/connectors-manifest-refused.log"
+
     member_manifest_root="$proof_dir/scope-member-manifest"
     copy_scope_fixture "$member_manifest_root"
     check_exit member-manifest-unchanged-control 0 bash -c 'cd "$1" && shift && exec bash scripts/gate.sh --verify-source-stability "$@"' \
@@ -416,6 +454,63 @@ RS
                 check_exit ubs-crates-negative-blocking-rule 0 rg -F \
                     'gate: UBS blocking finding rule=rust.panic.assert-macros severity=warning' \
                     "$proof_dir/ubs-crates-negative-rejected.log"
+
+                # Isolated real-scanner controls: a clean member workspace is GREEN;
+                # exactly one forbidden connectors or model probe is RED and the
+                # scanner output names that canonical member path. These controls do
+                # not rely on the combined two-probe fixture above.
+                for isolated_case in positive connectors model; do
+                    isolated_root="$proof_dir/ubs-isolated-$isolated_case"
+                    mkdir -p "$isolated_root/scripts/lib" "$isolated_root/src" \
+                        "$isolated_root/crates/cass-model/src" \
+                        "$isolated_root/crates/cass-connectors/src"
+                    cp "$gate" "$isolated_root/scripts/gate.sh"
+                    cp "$PROJECT_ROOT/scripts/lib/run_cargo.sh" "$isolated_root/scripts/lib/run_cargo.sh"
+                    cp "$PROJECT_ROOT/scripts/ubs-version.txt" "$isolated_root/scripts/ubs-version.txt"
+                    cp "$PROJECT_ROOT/.ubsignore" "$isolated_root/.ubsignore"
+                    printf '%s\n' 'pub fn clean_root() -> u64 { 1 }' > "$isolated_root/src/lib.rs"
+                    printf '%s\n' 'pub fn clean_model() -> u64 { 1 }' > "$isolated_root/crates/cass-model/src/lib.rs"
+                    printf '%s\n' 'pub fn clean_connectors() -> u64 { 1 }' > "$isolated_root/crates/cass-connectors/src/lib.rs"
+                    git -C "$isolated_root" init -q --initial-branch=main
+                    git -C "$isolated_root" add scripts/gate.sh scripts/lib/run_cargo.sh \
+                        scripts/ubs-version.txt .ubsignore src/lib.rs \
+                        crates/cass-model/src/lib.rs crates/cass-connectors/src/lib.rs
+                done
+                check_exit ubs-isolated-clean-positive 0 env UBS_BIN="$test_ubs" UBS_MODULE_DIR="$UBS_MODULE_DIR" \
+                    bash -c 'cd "$1" && exec bash scripts/gate.sh --verify-ubs-default' _ "$proof_dir/ubs-isolated-positive"
+                cat > "$proof_dir/ubs-isolated-connectors/crates/cass-connectors/src/ubs_probe.rs" <<'RS'
+pub struct UnsafeProbe;
+
+unsafe impl Send for UnsafeProbe {}
+
+pub fn banned_pattern() {
+    unsafe {
+        assert!(false);
+    }
+}
+RS
+                git -C "$proof_dir/ubs-isolated-connectors" add crates/cass-connectors/src/ubs_probe.rs
+                check_exit ubs-isolated-connectors-rejected 1 env UBS_BIN="$test_ubs" UBS_MODULE_DIR="$UBS_MODULE_DIR" \
+                    bash -c 'cd "$1" && exec bash scripts/gate.sh --verify-ubs-default' _ "$proof_dir/ubs-isolated-connectors"
+                check_exit ubs-isolated-connectors-path 0 rg -F \
+                    'crates/cass-connectors/src/ubs_probe.rs' "$proof_dir/ubs-isolated-connectors-rejected.log"
+                check_exit ubs-isolated-connectors-rule 0 rg -F \
+                    'rust.panic.assert-macros' "$proof_dir/ubs-isolated-connectors-rejected.log"
+                cp "$proof_dir/ubs-isolated-connectors/crates/cass-connectors/src/ubs_probe.rs" \
+                    "$proof_dir/ubs-isolated-model/crates/cass-model/src/ubs_probe.rs"
+                git -C "$proof_dir/ubs-isolated-model" add crates/cass-model/src/ubs_probe.rs
+                check_exit ubs-isolated-model-rejected 1 env UBS_BIN="$test_ubs" UBS_MODULE_DIR="$UBS_MODULE_DIR" \
+                    bash -c 'cd "$1" && exec bash scripts/gate.sh --verify-ubs-default' _ "$proof_dir/ubs-isolated-model"
+                check_exit ubs-isolated-model-path 0 rg -F \
+                    'crates/cass-model/src/ubs_probe.rs' "$proof_dir/ubs-isolated-model-rejected.log"
+                {
+                    echo 'UBS_ISOLATED_CONNECTORS_CONTROL=executed'
+                    echo "COMMAND=cd $proof_dir/ubs-isolated-connectors && UBS_BIN=$test_ubs UBS_MODULE_DIR=$UBS_MODULE_DIR bash scripts/gate.sh --verify-ubs-default"
+                    echo "RC=$(cat "$proof_dir/ubs-isolated-connectors-rejected.rc")"
+                    echo 'WIN=a single forbidden connectors production file is rejected by the real pinned blocking lane and named by canonical path'
+                    echo 'LOSE=no scanner rule, pin, option, or blocking evaluation is weakened; the clean isolated member fixture remains green'
+                } > "$proof_dir/ubs-isolated-connectors-control.txt"
+                cat "$proof_dir/ubs-isolated-connectors-control.txt"
 
                 check_exit ubs-root-only-scanner-passes 0 bash -c '
                     cd "$1" || exit 1

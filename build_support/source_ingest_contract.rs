@@ -368,6 +368,11 @@ pub fn dependency_blocks_reuse_with_workspace(
     workspace_packages: &BTreeSet<(String, String)>,
 ) -> bool {
     if package_source.is_some() {
+        if let (Some(name), Some(version)) = (package_name, package_version)
+            && workspace_packages.contains(&(name.to_string(), version.to_string()))
+        {
+            return true;
+        }
         return false;
     }
     if package_name == Some(crate_name) && package_version == Some(crate_version) {
@@ -1039,5 +1044,83 @@ checksum = "same-name-dependency"
             Some("0.3.11"),
             None
         ));
+        assert!(blocks(
+            Some("cass-connectors"),
+            Some("0.11.0"),
+            Some("git+https://example.invalid/cass-connectors#revision")
+        ));
+        assert!(blocks(
+            Some("cass-model"),
+            Some("0.11.0"),
+            Some("git+https://example.invalid/cass-model#revision")
+        ));
+        assert!(!blocks(
+            Some("franken-agent-detection"),
+            Some("0.3.11"),
+            Some("git+https://example.invalid/franken-agent-detection#revision")
+        ));
     }
+
+    fn connectors_member_fixture() -> Fixture {
+        let fixture = Fixture::new();
+        fixture.write(
+            "crates/cass-connectors/Cargo.toml",
+            b"[package]\nname = \"cass-connectors\"\nversion = \"0.11.0\"\n\n[features]\ndefault = []\n",
+        );
+        fixture.write(
+            "crates/cass-connectors/src/connectors/source_dependencies.rs",
+            b"dependencies-v1",
+        );
+        fixture.write(
+            "crates/cass-connectors/src/source_onboarding/conv_map.rs",
+            b"conv-map-v1",
+        );
+        fixture
+    }
+
+    #[test]
+    fn connectors_source_mutations_are_independent_contract_inputs() {
+        for case in [
+            "edit-source",
+            "add-source",
+            "remove-source",
+            "edit-conv-map",
+            "remove-conv-map",
+            "edit-manifest",
+        ] {
+            let fixture = connectors_member_fixture();
+            let original = fixture.stream(&[]);
+            match case {
+                "edit-source" => fixture.write(
+                    "crates/cass-connectors/src/connectors/source_dependencies.rs",
+                    b"dependencies-v2",
+                ),
+                "add-source" => fixture.write(
+                    "crates/cass-connectors/src/connectors/new_source.rs",
+                    b"new-source",
+                ),
+                "remove-source" => fs::rename(
+                    fixture.0.join("crates/cass-connectors/src/connectors/source_dependencies.rs"),
+                    fixture.0.join("removed-connectors-source_dependencies.rs"),
+                )
+                .unwrap(),
+                "edit-conv-map" => fixture.write(
+                    "crates/cass-connectors/src/source_onboarding/conv_map.rs",
+                    b"conv-map-v2",
+                ),
+                "remove-conv-map" => fs::rename(
+                    fixture.0.join("crates/cass-connectors/src/source_onboarding/conv_map.rs"),
+                    fixture.0.join("removed-connectors-conv_map.rs"),
+                )
+                .unwrap(),
+                "edit-manifest" => fixture.write(
+                    "crates/cass-connectors/Cargo.toml",
+                    b"[package]\nname = \"cass-connectors\"\nversion = \"0.11.0\"\n\n[features]\ndefault = []\ntest-support = []\n",
+                ),
+                _ => unreachable!("case list and handler diverged"),
+            }
+            assert_ne!(fixture.stream(&[]), original, "connectors mutation {case}");
+        }
+    }
+
 }
