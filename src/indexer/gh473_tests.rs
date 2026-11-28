@@ -544,6 +544,7 @@ mod gh473_preflight {
             let stdout_path = dir.path().join("stdout.log");
             let stderr_path = dir.path().join("stderr.log");
             let mut command = Command::new(std::env::current_exe().unwrap());
+            cass_connectors::test_support::sanitize_cass_env(&mut command);
             command
                 .args([
                     "--exact",

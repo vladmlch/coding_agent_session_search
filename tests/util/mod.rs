@@ -32,6 +32,16 @@ pub fn cass_bin() -> String {
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_cass").to_string())
 }
 
+#[allow(dead_code)]
+pub fn sanitize_cass_command(cmd: &mut std::process::Command) {
+    cass_connectors::test_support::sanitize_cass_env(cmd);
+}
+
+#[allow(dead_code)]
+pub fn sanitize_assert_cass_command(cmd: &mut assert_cmd::Command) {
+    sanitize_cass_command(cmd.as_std_mut());
+}
+
 /// Admit a copied archive through the real CLI before a read-only pack probe.
 /// Checkpoints identify the database path, so copying bytes alone does not
 /// produce a valid relocated lexical generation. Keep repair out of timed runs.
@@ -40,7 +50,9 @@ pub fn prepare_copied_search_fixture(
     data_dir: &std::path::Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let home = tempfile::TempDir::new()?;
-    let output = assert_cmd::Command::new(cass_bin())
+    let mut command = assert_cmd::Command::new(cass_bin());
+    sanitize_assert_cass_command(&mut command);
+    let output = command
         .current_dir(home.path())
         .env("HOME", home.path())
         .env("XDG_DATA_HOME", home.path().join(".local/share"))

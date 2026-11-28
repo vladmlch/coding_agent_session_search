@@ -1071,6 +1071,7 @@ fn gh538_watch_absent_root_honors_exclusion_skip_and_defer_policies() -> Result<
         "CASS_DEFER_LEXICAL_UPDATES",
     ];
     if let Some(data) = std::env::var_os(CHILD_DATA) {
+        assert!(std::env::var_os("CASS_W32_COMMAND_POISON").is_none());
         let _build_meta =
             crate::dependency_pin_correlation::build_metadata::install_thread_local_test_metadata(
                 &crate::dependency_pin_correlation::build_metadata::PINNED_TEST_METADATA,
@@ -1144,6 +1145,8 @@ fn gh538_watch_absent_root_honors_exclusion_skip_and_defer_policies() -> Result<
         (POLICIES[3], "1".into()),
     ] {
         let mut command = std::process::Command::new(std::env::current_exe()?);
+        command.env("CASS_W32_COMMAND_POISON", "1");
+        cass_connectors::test_support::sanitize_cass_env(&mut command);
         command.args([
             "--exact",
             "indexer::watch_ingestion_tests::gh538_watch_absent_root_honors_exclusion_skip_and_defer_policies",

@@ -14,9 +14,10 @@ pub use cass_model::{
     subsystem_coverage_matrix, time_parser,
 };
 
+pub use cass_connectors::{connectors, source_onboarding, sources};
+
 pub mod bookmarks;
 pub mod connector_ingest_diagnostics;
-pub mod connectors;
 pub mod conversation_view;
 pub mod crash_replay;
 #[cfg(unix)]
@@ -46,8 +47,6 @@ pub(crate) mod recovery_support_bundle;
 pub mod root_cause_projection;
 pub mod search;
 pub mod search_quality_eval;
-pub mod source_onboarding;
-pub mod sources;
 pub mod storage;
 mod timeline_json;
 pub mod topology_budget;

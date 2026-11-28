@@ -8,7 +8,7 @@ pub(crate) mod memoization;
 #[allow(dead_code)]
 #[path = "../crates/cass-model/src/resource_plan/redact_secrets.rs"]
 mod redact_secrets;
-#[path = "../src/connectors/host_responsiveness/resident/policy.rs"]
+#[path = "../crates/cass-connectors/src/connectors/host_responsiveness/resident/policy.rs"]
 mod resident_policy;
 
 use redact_secrets::{MemoizingRedactor, update_redaction_retention_limit};
