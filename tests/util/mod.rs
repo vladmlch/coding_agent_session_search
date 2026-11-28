@@ -39,7 +39,14 @@ pub fn sanitize_cass_command(cmd: &mut std::process::Command) {
 
 #[allow(dead_code)]
 pub fn sanitize_assert_cass_command(cmd: &mut assert_cmd::Command) {
-    sanitize_cass_command(cmd.as_std_mut());
+    let keys: Vec<std::ffi::OsString> = std::env::vars_os()
+        .map(|(key, _)| key)
+        .chain(cmd.get_envs().map(|(key, _)| key.to_os_string()))
+        .filter(|key| key.to_string_lossy().starts_with("CASS_"))
+        .collect();
+    for key in keys {
+        cmd.env_remove(key);
+    }
 }
 
 /// Admit a copied archive through the real CLI before a read-only pack probe.
