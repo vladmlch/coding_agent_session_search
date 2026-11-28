@@ -116,16 +116,19 @@ running_re = re.compile(r"^running \d+ tests?$")
 
 def source_identity(path):
     if not path:
-        return None
+        return None, "missing"
     normalized = path.replace("\\", "/")
     if normalized.endswith("crates/cass-model/src/lib.rs"):
-        return "model"
+        return "model", "canonical"
     if normalized.endswith("crates/cass-connectors/src/lib.rs"):
-        return "connectors"
-    if normalized == "src/lib.rs" or normalized.endswith("/src/lib.rs"):
-        if "/crates/" not in normalized:
-            return "root"
-    return None
+        return "connectors", "canonical"
+    if normalized == "src/lib.rs":
+        return None, "ambiguous"
+    if re.search(r"(?:^|/)crates/[^/]+/src/lib\.rs$", normalized):
+        return None, "unknown-member"
+    if normalized.endswith("/src/lib.rs") and "/crates/" not in normalized:
+        return "root", "canonical"
+    return None, "unknown"
 
 def exe_identity(exe):
     base = PurePath(exe.replace("\\", "/")).name
@@ -153,13 +156,21 @@ for line in lines:
         if current is not None:
             blocks.append(current)
         source_path, exe = header.groups()
-        by_source = source_identity(source_path)
+        by_source, source_class = source_identity(source_path)
         by_exe = exe_identity(exe)
-        identity = by_exe or by_source
-        if by_source in ("model", "connectors") and by_exe and by_source != by_exe:
-            errors.append(f"conflicting lib header path/exe: {source_path} vs {exe}")
-            identity = None
-        if identity is None:
+        identity = None
+        if source_class == "unknown-member":
+            errors.append(f"unknown workspace member lib header: {source_path} vs {exe}")
+        elif by_source is not None:
+            if by_exe and by_source != by_exe:
+                errors.append(f"conflicting lib header path/exe: {source_path} vs {exe}")
+            else:
+                identity = by_source
+        elif source_class == "ambiguous":
+            identity = by_exe
+            if identity is None:
+                errors.append(f"unresolved ambiguous lib header: {source_path} vs {exe}")
+        else:
             errors.append(f"unknown workspace lib header: {line}")
         current = {"identity": identity, "header": line, "summary": None}
         depth = 0

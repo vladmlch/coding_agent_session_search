@@ -607,7 +607,9 @@ write("wslib-duplicate-root.txt", duplicate_root=True, omit_connectors=True)
 write("wslib-truncated.txt", complete=False)
 write("wslib-zero.txt", connectors_passed=0)
 write("wslib-conflict.txt", ("crates/cass-connectors/src/lib.rs", "target/debug/deps/cass_model-conflict"))
+write("wslib-root-exe-conflict.txt", ("/repo/src/lib.rs", "target/debug/deps/cass_connectors-member"))
 write("wslib-unknown.txt", ("crates/cass-storage/src/lib.rs", "target/debug/deps/cass_storage-unknown"))
+write("wslib-unknown-known-exe.txt", ("crates/cass-storage/src/lib.rs", "target/debug/deps/cass_connectors-member"))
 WSLIBPY
     check_exit wslib-positive 0 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-positive.txt"
     check_exit wslib-relative-form 0 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-relative.txt"
@@ -618,7 +620,9 @@ WSLIBPY
     check_exit wslib-truncated-member 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-truncated.txt"
     check_exit wslib-zero-member 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-zero.txt"
     check_exit wslib-conflicting-header 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-conflict.txt"
+    check_exit wslib-root-exe-conflict 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-root-exe-conflict.txt"
     check_exit wslib-unknown-member 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-unknown.txt"
+    check_exit wslib-unknown-member-known-exe 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-unknown-known-exe.txt"
 
     echo "Batched gate parser: PASS=$pass FAIL=$fail fixtures=$proof_dir"
     [ "$fail" -eq 0 ]

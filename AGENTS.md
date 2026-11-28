@@ -815,69 +815,34 @@ Provides unified full-text and semantic search across all local coding agent ses
 coding_agent_session_search/
 ├── Cargo.toml                    # Workspace root package (`coding-agent-search`)
 ├── crates/
-│   └── cass-model/               # Extracted L0 model crate (`cass-model`)
+│   ├── cass-model/               # Extracted L0 model crate (`cass-model`)
+│   │   ├── Cargo.toml            # Member manifest; shares workspace dependency pins
+│   │   └── src/
+│   │       └── model/            # Data models and CLI error-kind vocabulary
+│   └── cass-connectors/          # Extracted L1 connector crate (`cass-connectors`)
 │       ├── Cargo.toml            # Member manifest; shares workspace dependency pins
 │       └── src/
-│           └── model/            # Data models and CLI error-kind vocabulary
+│           ├── connectors/       # Connector wrappers + CASS-specific scan logic
+│           ├── sources/          # Local source config/provenance
+│           └── source_onboarding/ # Source onboarding and provider policy mapping
 ├── src/
 │   ├── main.rs                   # Entry point (binary: cass)
-│   ├── lib.rs                    # Library root + public facade re-exports for cass-model
-│   ├── connectors/               # Per-agent session parsers
-│   │   ├── mod.rs                # Connector trait + registry
-│   │   ├── claude_code.rs        # Claude Code sessions
-│   │   ├── codex.rs              # Codex sessions
-│   │   ├── cursor.rs             # Cursor sessions
-│   │   ├── gemini.rs             # Gemini sessions
-│   │   ├── grok.rs               # Grok Build sessions
-│   │   ├── aider.rs              # Aider sessions
-│   │   ├── amp.rs                # Amp sessions
-│   │   ├── chatgpt.rs            # ChatGPT sessions (encrypted)
-│   │   ├── cline.rs              # Cline sessions
-│   │   ├── opencode.rs           # OpenCode sessions
-│   │   ├── pi_agent.rs           # Pi Agent sessions
-│   │   ├── omp.rs                # Oh My Pi sessions
-│   │   ├── copilot.rs            # Copilot sessions
-│   │   ├── copilot_cli.rs        # Copilot CLI sessions
-│   │   ├── openclaw.rs           # OpenClaw sessions
-│   │   ├── clawdbot.rs           # ClawdBot sessions
-│   │   ├── vibe.rs               # Vibe sessions
-│   │   ├── crush.rs               # Crush sessions
-│   │   ├── hermes.rs              # Hermes sessions
-│   │   ├── kimi.rs                # Kimi Code sessions
-│   │   ├── qwen.rs                # Qwen Code sessions
-│   │   ├── openhands.rs           # OpenHands sessions
-│   │   ├── antigravity.rs         # Antigravity sessions
-│   │   └── factory.rs             # Factory (Droid) sessions
+│   ├── lib.rs                    # Library root + public facade re-exports
 │   ├── search/                   # Search engine (delegates to frankensearch)
-│   │   ├── query.rs              # Query parsing and execution
-│   │   ├── tantivy.rs            # BM25 full-text search (via frankensearch)
-│   │   ├── vector_index.rs       # Vector similarity search
-│   │   ├── two_tier_search.rs    # Progressive 2-tier hybrid search
-│   │   ├── ann_index.rs          # HNSW approximate nearest neighbors
-│   │   ├── hash_embedder.rs      # FNV-1a hash embedder (fast, zero-dep)
-│   │   ├── fastembed_embedder.rs # Native MiniLM quality embedder (legacy filename)
-│   │   ├── embedder.rs           # Embedder trait
-│   │   ├── embedder_registry.rs  # Embedder auto-detection
-│   │   ├── reranker.rs           # Cross-encoder reranking
-│   │   ├── reranker_registry.rs  # Reranker management
-│   │   ├── model_download.rs     # Model installation from local files
-│   │   ├── model_manager.rs      # Model lifecycle management
-│   │   ├── canonicalize.rs       # Query canonicalization
-│   │   └── daemon_client.rs      # Search daemon RPC client
 │   ├── indexer/                  # Session indexing pipeline
 │   ├── storage/                  # SQLite persistence (rusqlite)
-│   ├── ui/                       # TUI components
 │   ├── pages/                    # Web pages generation
 │   ├── pages_assets/             # Static assets for pages
 │   ├── html_export/              # Self-contained HTML export
-│   ├── analytics/                # Usage analytics
 │   ├── daemon/                   # Background search daemon
-│   ├── sources/                  # Local source config/provenance (legacy-remote records stay readable)
+│   ├── raw_mirror/               # Raw-record mirror ingestion/storage support
+│   ├── logical_archive/          # Canonical archive maintenance
+│   ├── lib_doctor/               # Doctor diagnostics and repair implementation
+│   ├── viewer_bridge/            # Viewer projection bridge
+│   ├── viewer_extensions/        # Provider-specific viewer fact extraction
 │   ├── bookmarks.rs              # Session bookmarking
-│   ├── bakeoff.rs                # Embedder comparison tool
-│   ├── encryption.rs             # AES-GCM encryption
-│   ├── export.rs                 # Export pipeline
-│   └── tui_asciicast.rs          # Terminal recording
+│   ├── encryption.rs             # AES-GCM encryption helpers
+│   └── export.rs                 # Export pipeline facade
 ├── tests/                        # Integration + E2E tests
 ├── benches/                      # Criterion benchmarks
 ├── scripts/                      # Helper scripts

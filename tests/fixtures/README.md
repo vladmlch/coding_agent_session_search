@@ -37,7 +37,7 @@ Fixtures follow the project's **no-mock policy** — see `TESTING.md`.
 |------|-------------|
 | `.aider.chat.history.md` | Minimal Aider session with `/add` command and refactoring request |
 
-**Tested by:** `crates/cass-connectors/src/connectors/aider.rs`
+**Status:** legacy provenance fixture retained for archived rows and golden path-normalization coverage in `tests/golden_robot_json.rs`; there is no active cass Aider connector module.
 
 ---
 
@@ -49,7 +49,7 @@ Fixtures follow the project's **no-mock policy** — see `TESTING.md`.
 |------|-------------|
 | `thread-001.json` | Sample thread with user/assistant messages and timestamps |
 
-**Tested by:** `crates/cass-connectors/src/connectors/amp.rs`
+**Status:** legacy provenance fixture retained in `connectors/MANIFEST.json`; there is no active cass Amp connector module.
 
 ---
 
@@ -103,7 +103,7 @@ Fixtures follow the project's **no-mock policy** — see `TESTING.md`.
 | `task1/task_metadata.json` | Task metadata |
 | `task1/ui_messages.json` | UI-facing messages |
 
-**Tested by:** `crates/cass-connectors/src/connectors/cline.rs`
+**Status:** legacy provenance fixture retained in `connectors/MANIFEST.json`; there is no active cass Cline connector module.
 
 ---
 
@@ -251,7 +251,7 @@ See [`models/README.md`](models/README.md) for full documentation.
 |------|-------------|
 | `sessions/` | Pi Agent session fixtures |
 
-**Tested by:** `crates/cass-connectors/src/connectors/pi_agent.rs`
+**Status:** legacy provenance fixture retained in `connectors/MANIFEST.json`; there is no active cass Pi Agent connector module.
 
 ---
 
