@@ -117,9 +117,14 @@ RECEIPT
     check_exit stale-docs-binary 1 bash "$gate" --verify-receipt "$receipt" 0 "${expected[@]}" docs-build docs-binary-identity docs-truth
 
     loc_root="$proof_dir/loc-fixture"
-    mkdir -p "$loc_root/src" "$loc_root/crates/cass-model/src"
+    mkdir -p "$loc_root/src" "$loc_root/crates/cass-model/src" "$loc_root/crates/cass-connectors/src/connectors"
     printf '%s\n' 'pub fn short() {}' > "$loc_root/src/lib.rs"
     printf '%s\n' 'pub fn member_short() {}' > "$loc_root/crates/cass-model/src/model.rs"
+    python3 - "$loc_root/crates/cass-connectors/src/connectors/exact.rs" <<'LOCEXACTPY'
+from pathlib import Path
+import sys
+Path(sys.argv[1]).write_text("// exact boundary filler\n" * 1999 + "pub fn exact() {}\n", encoding="utf-8")
+LOCEXACTPY
     check_exit loc-clean 0 bash -c 'cd "$1" && exec bash "$2" --verify-loc' _ "$loc_root" "$gate"
     python3 - "$loc_root/crates/cass-model/src/long.rs" <<'PYFIX'
 from pathlib import Path
@@ -128,13 +133,25 @@ Path(sys.argv[1]).write_text("// filler\n" * 2001, encoding="utf-8")
 PYFIX
     check_exit loc-crates-violation 1 bash -c 'cd "$1" && exec bash "$2" --verify-loc' _ "$loc_root" "$gate"
     check_exit loc-violation-named 0 rg -F 'crates/cass-model/src/long.rs: 2001 > 2000' "$proof_dir/loc-crates-violation.log"
+    loc_connectors_root="$proof_dir/loc-connectors-fixture"
+    cp -R "$loc_root" "$loc_connectors_root"
+    python3 - "$loc_connectors_root/crates/cass-connectors/src/connectors/exact.rs" <<'LOCOVERPY'
+from pathlib import Path
+import sys
+Path(sys.argv[1]).write_text("// over boundary filler\n" * 2001, encoding="utf-8")
+LOCOVERPY
+    check_exit loc-connectors-violation 1 bash -c 'cd "$1" && exec bash "$2" --verify-loc' _ "$loc_connectors_root" "$gate"
+    check_exit loc-connectors-violation-named 0 rg -F 'crates/cass-connectors/src/connectors/exact.rs: 2001 > 2000' "$proof_dir/loc-connectors-violation.log"
 
     check_exit ubs-prod-lane-printed 0 bash "$gate" --print-ubs-prod-files
     check_exit ubs-prod-lane-includes-model 0 rg -x -F 'crates/cass-model/src/resource_plan/memoization.rs' "$proof_dir/ubs-prod-lane-printed.log"
+    check_exit ubs-prod-lane-includes-connectors 0 rg -x -F 'crates/cass-connectors/src/connectors/mod.rs' "$proof_dir/ubs-prod-lane-printed.log"
     check_exit ubs-prod-lane-excludes-member-tests 1 rg -x -F 'crates/cass-model/tests/build_metadata_contract.rs' "$proof_dir/ubs-prod-lane-printed.log"
     check_exit ubs-info-lane-printed 0 bash "$gate" --print-ubs-info-files
     check_exit ubs-info-lane-includes-member-tests 0 rg -x -F 'crates/cass-model/tests/build_metadata_contract.rs' "$proof_dir/ubs-info-lane-printed.log"
     check_exit ubs-info-lane-excludes-model-prod 1 rg -x -F 'crates/cass-model/src/resource_plan/memoization.rs' "$proof_dir/ubs-info-lane-printed.log"
+    check_exit ubs-info-lane-excludes-connectors-prod 1 rg -x -F 'crates/cass-connectors/src/connectors/mod.rs' "$proof_dir/ubs-info-lane-printed.log"
+    check_exit ubs-info-lane-includes-connectors-pure-tests 0 rg -x -F 'crates/cass-connectors/src/connectors/codex/source_budget/tests.rs' "$proof_dir/ubs-info-lane-printed.log"
 
     # Exercise the actual scanner-file scope builder with no gate run.
     # Ignored paths must be dropped before they are named to the scanner;
@@ -357,7 +374,8 @@ PYFIX
             if [ "$(cat "$proof_dir/ubs-pinned-install-accepted.rc")" -eq 0 ]; then
                 ubs_negative_root="$proof_dir/ubs-member-negative"
                 mkdir -p "$ubs_negative_root/scripts/lib" "$ubs_negative_root/src" \
-                    "$ubs_negative_root/crates/cass-model/src"
+                    "$ubs_negative_root/crates/cass-model/src" \
+                    "$ubs_negative_root/crates/cass-connectors/src"
                 cp "$gate" "$ubs_negative_root/scripts/gate.sh"
                 cp "$PROJECT_ROOT/scripts/lib/run_cargo.sh" "$ubs_negative_root/scripts/lib/run_cargo.sh"
                 cp "$PROJECT_ROOT/scripts/ubs-version.txt" "$ubs_negative_root/scripts/ubs-version.txt"
@@ -375,12 +393,19 @@ pub fn banned_pattern() {
 }
 RS
                 git -C "$ubs_negative_root" init -q --initial-branch=main
+                cp "$ubs_negative_root/crates/cass-model/src/unsafe_probe.rs" \
+                    "$ubs_negative_root/crates/cass-connectors/src/ubs_probe.rs"
                 git -C "$ubs_negative_root" add scripts/gate.sh scripts/lib/run_cargo.sh \
-                    scripts/ubs-version.txt .ubsignore src/lib.rs crates/cass-model/src/unsafe_probe.rs
+                    scripts/ubs-version.txt .ubsignore src/lib.rs \
+                    crates/cass-model/src/unsafe_probe.rs crates/cass-connectors/src/ubs_probe.rs
                 check_exit ubs-negative-prod-list 0 bash -c \
                     'cd "$1" && exec bash scripts/gate.sh --print-ubs-prod-files' _ "$ubs_negative_root"
                 check_exit ubs-negative-prod-list-includes-member 0 rg -x -F \
                     'crates/cass-model/src/unsafe_probe.rs' "$proof_dir/ubs-negative-prod-list.log"
+                check_exit ubs-negative-prod-list-includes-connectors 0 rg -x -F \
+                    'crates/cass-connectors/src/ubs_probe.rs' "$proof_dir/ubs-negative-prod-list.log"
+                check_exit ubs-connectors-probe-not-informational 1 bash -c \
+                    'cd "$1" && exec bash scripts/gate.sh --print-ubs-info-files' _ "$ubs_negative_root"
                 check_exit ubs-crates-negative-rejected 1 env UBS_BIN="$test_ubs" UBS_MODULE_DIR="$UBS_MODULE_DIR" \
                     bash -c 'cd "$1" && exec bash scripts/gate.sh --verify-ubs-default' _ "$ubs_negative_root"
                 check_exit ubs-crates-negative-stage 0 rg -x -F 'STAGE=ubs EXIT=1' \
@@ -407,9 +432,13 @@ RS
                     'LEGACY_ROOT_ONLY_FILES=src/lib.rs' "$proof_dir/ubs-root-only-scanner-passes.log"
                 check_exit ubs-root-only-missed-member 1 rg -F \
                     'crates/cass-model/src/unsafe_probe.rs' "$proof_dir/ubs-root-only-scanner-passes.log"
+                check_exit ubs-root-only-missed-connectors 1 rg -F \
+                    'crates/cass-connectors/src/ubs_probe.rs' "$proof_dir/ubs-root-only-scanner-passes.log"
 
                 member_probe_sha256="$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' \
                     "$ubs_negative_root/crates/cass-model/src/unsafe_probe.rs")"
+                connectors_probe_sha256="$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' \
+                    "$ubs_negative_root/crates/cass-connectors/src/ubs_probe.rs")"
                 current_negative_rc="$(cat "$proof_dir/ubs-crates-negative-rejected.rc")"
                 legacy_root_rc="$(cat "$proof_dir/ubs-root-only-scanner-passes.rc")"
                 printf -v current_negative_cmd 'cd %q && UBS_BIN=%q UBS_MODULE_DIR=%q bash scripts/gate.sh --verify-ubs-default' \
@@ -421,10 +450,12 @@ RS
                     echo "FIXTURE_ROOT=$ubs_negative_root"
                     echo 'MEMBER_PROBE=crates/cass-model/src/unsafe_probe.rs'
                     echo "MEMBER_PROBE_SHA256=$member_probe_sha256"
+                    echo 'CONNECTORS_PROBE=crates/cass-connectors/src/ubs_probe.rs'
+                    echo "CONNECTORS_PROBE_SHA256=$connectors_probe_sha256"
                     echo 'UBS_RUNNER_SHA256=559d0ad9414ea94f4cb53e8499c19db4a4a20d8647f1ce8614347b79e26b510c'
                     echo "CURRENT_BLOCKING_COMMAND=$current_negative_cmd"
                     echo "CURRENT_BLOCKING_RC=$current_negative_rc"
-                    echo 'CURRENT_BLOCKING_RESULT=reject crates/cass-model production probe'
+                    echo 'CURRENT_BLOCKING_RESULT=reject crates/cass-model and crates/cass-connectors production probes'
                     echo "LEGACY_ROOT_ONLY_COMMAND=$legacy_root_cmd"
                     echo "LEGACY_ROOT_ONLY_RC=$legacy_root_rc"
                     echo 'LEGACY_ROOT_ONLY_RESULT=passes because member file is outside src-only scope'
@@ -526,6 +557,65 @@ TESTS
         echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'
     } > "$proof_dir/tests-nested-filter.txt"
     check_exit child-only-filter-match-rejected 1 bash "$gate" --verify-test-log "$proof_dir/tests-nested-filter.txt" parent::real_match child::only_match
+
+    # Workspace library inventory: root, cass-model and cass-connectors must
+    # each appear once with a positive completed summary. Positive fixtures use
+    # relative, absolute and target/debug/build/out executable forms.
+    python3 - "$proof_dir" <<'WSLIBPY'
+from pathlib import Path
+import sys
+
+proof = Path(sys.argv[1])
+
+def block(path, exe, passed, complete=True):
+    lines = [
+        f"     Running unittests {path} ({exe})",
+        "",
+        "running 3 tests",
+        "test probe ... ok",
+    ]
+    if complete:
+        lines.append(
+            f"test result: ok. {passed} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s"
+        )
+    lines.append("")
+    return lines
+
+def write(name, connectors_header=None, connectors_passed=3, complete=True, omit_connectors=False, duplicate_root=False):
+    lines = []
+    lines += block("src/lib.rs", "target/debug/deps/coding_agent_search-root", 4)
+    lines += block("/repo/crates/cass-model/src/lib.rs", "target/debug/deps/cass_model-model", 5)
+    if not omit_connectors:
+        header = connectors_header or (
+            "crates/cass-connectors/src/lib.rs",
+            "target/debug/build/cass-connectors-build/out/cass_connectors-member",
+        )
+        lines += block(header[0], header[1], connectors_passed, complete)
+    if duplicate_root:
+        lines += block("src/lib.rs", "target/debug/deps/coding_agent_search-duplicate", 2)
+    (proof / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+write("wslib-positive.txt")
+write("wslib-relative.txt", ("crates/cass-connectors/src/lib.rs", "target/debug/deps/cass_connectors-member"))
+write("wslib-absolute.txt", ("/repo/crates/cass-connectors/src/lib.rs", "target/debug/deps/cass_connectors-member"))
+write("wslib-missing-connectors.txt", omit_connectors=True)
+write("wslib-model-only.txt", omit_connectors=True)
+write("wslib-duplicate-root.txt", duplicate_root=True, omit_connectors=True)
+write("wslib-truncated.txt", complete=False)
+write("wslib-zero.txt", connectors_passed=0)
+write("wslib-conflict.txt", ("crates/cass-connectors/src/lib.rs", "target/debug/deps/cass_model-conflict"))
+write("wslib-unknown.txt", ("crates/cass-storage/src/lib.rs", "target/debug/deps/cass_storage-unknown"))
+WSLIBPY
+    check_exit wslib-positive 0 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-positive.txt"
+    check_exit wslib-relative-form 0 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-relative.txt"
+    check_exit wslib-absolute-form 0 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-absolute.txt"
+    check_exit wslib-missing-connectors 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-missing-connectors.txt"
+    check_exit wslib-model-only 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-model-only.txt"
+    check_exit wslib-duplicate-root 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-duplicate-root.txt"
+    check_exit wslib-truncated-member 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-truncated.txt"
+    check_exit wslib-zero-member 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-zero.txt"
+    check_exit wslib-conflicting-header 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-conflict.txt"
+    check_exit wslib-unknown-member 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-unknown.txt"
 
     echo "Batched gate parser: PASS=$pass FAIL=$fail fixtures=$proof_dir"
     [ "$fail" -eq 0 ]

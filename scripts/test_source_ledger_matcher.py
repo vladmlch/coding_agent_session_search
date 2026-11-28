@@ -32,6 +32,25 @@ VERSION = "0.0.0"
 DIRECT = ("serde_json", "tempfile")
 
 
+def connector_source(root: Path, relative: str) -> Path:
+    """Resolve a real CASS connector source in the cass-connectors member layout."""
+    path = root / "crates/cass-connectors/src/connectors" / relative
+    if not path.is_file():
+        raise FileNotFoundError(f"missing cass-connectors source: {path}")
+    return path
+
+
+def validate_fad_revision(lock: dict[str, Any], checkout: Path) -> str:
+    fad = resolve("franken-agent-detection", lock["package"])
+    revision = fad["source"].rsplit("#", 1)[-1]
+    actual = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=checkout, timeout=30,
+    ).decode().strip()
+    if actual != revision:
+        raise RuntimeError(f"FAD checkout differs from Cargo.lock: {actual} != {revision}")
+    return revision
+
+
 def identity(package: dict[str, Any]) -> tuple[str, str, str]:
     return package["name"], package["version"], package.get("source", "")
 
@@ -128,13 +147,7 @@ def watch_component_sources(
         })
         return selected
 
-    fad = resolve("franken-agent-detection", lock["package"])
-    revision = fad["source"].rsplit("#", 1)[-1]
-    actual = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=checkout, timeout=30,
-    ).decode().strip()
-    if actual != revision:
-        raise RuntimeError(f"FAD checkout differs from Cargo.lock: {actual} != {revision}")
+    revision = validate_fad_revision(lock, checkout)
     scan_path = checkout / "src/connectors/scan.rs"
     scan = read(scan_path, "pinned-fad:src/connectors/scan.rs")
     if subprocess.check_output(["git", "show", f"{revision}:src/connectors/scan.rs"],
@@ -147,10 +160,10 @@ def watch_component_sources(
                 "/// Connector-declared role for a file", "/// Completion record for one")
     )
 
-    observation_path = root / "src/connectors/source_dependencies/observation.rs"
+    observation_path = connector_source(root, "source_dependencies/observation.rs")
     observation = read(observation_path, "cass:src/connectors/source_dependencies/observation.rs")
     outputs["src/connectors/source_dependencies/observation.rs"] = observation
-    windows = root / "src/connectors/source_dependencies/observation/windows.rs"
+    windows = connector_source(root, "source_dependencies/observation/windows.rs")
     outputs["src/connectors/source_dependencies/observation/windows.rs"] = read(
         windows, "cass:src/connectors/source_dependencies/observation/windows.rs")
     stability_path = root / "src/indexer/watch_source_stability.rs"
@@ -169,11 +182,11 @@ def watch_component_sources(
         + piece(ledger, "cass:src/indexer/watch_source_ledger.rs",
                 "#[derive(Default)]\nstruct ReceiptBuffer", receipt_end)
     )
-    policy = read(root / "src/connectors/source_dependencies.rs",
+    policy = read(connector_source(root, "source_dependencies.rs"),
                   "cass:src/connectors/source_dependencies.rs")
     outputs["src/policy.rs"] = piece(
         policy, "cass:src/connectors/source_dependencies.rs",
-        "/// Whether discovery of a new sibling", "pub(crate) struct ConnectorRegistration",
+        "/// Whether discovery of a new sibling", "pub struct ConnectorRegistration",
     )
     streaming_limiter = read(
         root / "src/indexer/streaming_limiter.rs",
@@ -664,7 +677,7 @@ def main() -> None:
     if args.watch_components or args.watch_scan:
         run_watch_components(args, root)
         return
-    source = root / "src/connectors/source_dependencies/observation.rs"
+    source = connector_source(root, "source_dependencies/observation.rs")
     source_bytes = source.read_bytes()
     lock_path = root / "Cargo.lock"
     lock_bytes = lock_path.read_bytes()

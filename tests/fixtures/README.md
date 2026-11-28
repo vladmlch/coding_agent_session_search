@@ -37,7 +37,7 @@ Fixtures follow the project's **no-mock policy** — see `TESTING.md`.
 |------|-------------|
 | `.aider.chat.history.md` | Minimal Aider session with `/add` command and refactoring request |
 
-**Tested by:** `src/connectors/aider.rs`
+**Tested by:** `crates/cass-connectors/src/connectors/aider.rs`
 
 ---
 
@@ -49,7 +49,7 @@ Fixtures follow the project's **no-mock policy** — see `TESTING.md`.
 |------|-------------|
 | `thread-001.json` | Sample thread with user/assistant messages and timestamps |
 
-**Tested by:** `src/connectors/amp.rs`
+**Tested by:** `crates/cass-connectors/src/connectors/amp.rs`
 
 ---
 
@@ -61,7 +61,7 @@ Fixtures follow the project's **no-mock policy** — see `TESTING.md`.
 |------|-------------|
 | `projects/-test-project/agent-test123.jsonl` | Real session with matrix completion discussion |
 
-**Tested by:** `src/connectors/claude_code.rs`, `tests/e2e_search_index.rs`
+**Tested by:** `crates/cass-connectors/src/connectors/claude_code.rs`, `tests/e2e_search_index.rs`
 
 ---
 
@@ -73,7 +73,7 @@ Fixtures follow the project's **no-mock policy** — see `TESTING.md`.
 |------|-------------|
 | `projectA/` | Sample project directory structure |
 
-**Tested by:** `src/connectors/claude_code.rs` (project discovery)
+**Tested by:** `crates/cass-connectors/src/connectors/claude_code.rs` (project discovery)
 
 ---
 
@@ -103,7 +103,7 @@ Fixtures follow the project's **no-mock policy** — see `TESTING.md`.
 | `task1/task_metadata.json` | Task metadata |
 | `task1/ui_messages.json` | UI-facing messages |
 
-**Tested by:** `src/connectors/cline.rs`
+**Tested by:** `crates/cass-connectors/src/connectors/cline.rs`
 
 ---
 
@@ -115,7 +115,7 @@ Fixtures follow the project's **no-mock policy** — see `TESTING.md`.
 |------|-------------|
 | `sessions/2025/11/25/rollout-test.jsonl` | Codex CLI session fixture |
 
-**Tested by:** `src/connectors/codex.rs`, `tests/e2e_search_index.rs`
+**Tested by:** `crates/cass-connectors/src/connectors/codex.rs`, `tests/e2e_search_index.rs`
 
 ---
 
@@ -139,7 +139,7 @@ Fixtures follow the project's **no-mock policy** — see `TESTING.md`.
 |------|-------------|
 | `hash123/` | Sample Gemini session directory |
 
-**Tested by:** `src/connectors/gemini.rs`
+**Tested by:** `crates/cass-connectors/src/connectors/gemini.rs`
 
 ---
 
@@ -223,7 +223,7 @@ See [`models/README.md`](models/README.md) for full documentation.
 | `part/` | Message part fixtures |
 | `session/proj1/` | Complete session fixtures |
 
-**Tested by:** `src/connectors/opencode.rs`
+**Tested by:** `crates/cass-connectors/src/connectors/opencode.rs`
 
 ---
 
@@ -251,7 +251,7 @@ See [`models/README.md`](models/README.md) for full documentation.
 |------|-------------|
 | `sessions/` | Pi Agent session fixtures |
 
-**Tested by:** `src/connectors/pi_agent.rs`
+**Tested by:** `crates/cass-connectors/src/connectors/pi_agent.rs`
 
 ---
 

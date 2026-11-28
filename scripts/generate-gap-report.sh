@@ -125,9 +125,9 @@ jq -r '.data[0].files[] |
             src/pages/secret*) category="Security" ;;
             src/pages/deploy*) category="Deploy" ;;
             src/pages/*) category="Pages" ;;
-            src/sources/*) category="Sources" ;;
+            crates/cass-connectors/src/sources/*|src/sources/*) category="Sources" ;;
             src/search/*) category="Search" ;;
-            src/connectors/*) category="Connectors" ;;
+            crates/cass-connectors/src/connectors/*|src/connectors/*) category="Connectors" ;;
             src/storage/*) category="Storage" ;;
             src/indexer/*) category="Indexer" ;;
             src/model/*) category="Model" ;;

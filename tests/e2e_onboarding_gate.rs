@@ -2,7 +2,7 @@
 //! (bead `coding_agent_session_search-guided-ops-repro-trust-5u82n.6`,
 //! "Build first-run source onboarding and readiness wizard").
 //!
-//! `src/source_onboarding.rs` is the pure, unit-tested decision core
+//! `crates/cass-connectors/src/source_onboarding.rs` is the pure, unit-tested decision core
 //! (`OnboardingObservation` → `OnboardingReport`). This gate proves the live
 //! surface: that the real `cass` binary gathers a live observation and emits a
 //! deterministic report via `cass onboarding --json`, that the recommendation

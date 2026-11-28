@@ -100,6 +100,115 @@ test_log_counts() {
     ' "$log"
 }
 
+verify_workspace_lib_log() {
+    python3 - "$1" <<'PY'
+import re
+import sys
+from pathlib import PurePath
+
+log = sys.argv[1]
+header_re = re.compile(r"^\s*Running unittests(?:\s+(\S+))?\s+\(([^()]+)\)")
+result_re = re.compile(
+    r"^test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored; "
+    r"(\d+) measured; (\d+) filtered out"
+)
+running_re = re.compile(r"^running \d+ tests?$")
+
+def source_identity(path):
+    if not path:
+        return None
+    normalized = path.replace("\\", "/")
+    if normalized.endswith("crates/cass-model/src/lib.rs"):
+        return "model"
+    if normalized.endswith("crates/cass-connectors/src/lib.rs"):
+        return "connectors"
+    if normalized == "src/lib.rs" or normalized.endswith("/src/lib.rs"):
+        if "/crates/" not in normalized:
+            return "root"
+    return None
+
+def exe_identity(exe):
+    base = PurePath(exe.replace("\\", "/")).name
+    if base.startswith("coding_agent_search-"):
+        return "root"
+    if base.startswith("cass_model-"):
+        return "model"
+    if base.startswith("cass_connectors-"):
+        return "connectors"
+    return None
+
+try:
+    lines = open(log, encoding="utf-8", errors="replace").read().splitlines()
+except OSError as exc:
+    print(f"gate: cannot read workspace lib log {log}: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+blocks = []
+current = None
+depth = 0
+errors = []
+for line in lines:
+    header = header_re.match(line)
+    if header:
+        if current is not None:
+            blocks.append(current)
+        source_path, exe = header.groups()
+        by_source = source_identity(source_path)
+        by_exe = exe_identity(exe)
+        identity = by_exe or by_source
+        if by_source and by_exe and by_source != by_exe:
+            errors.append(f"conflicting lib header path/exe: {source_path} vs {exe}")
+            identity = None
+        if identity is None:
+            errors.append(f"unknown workspace lib header: {line}")
+        current = {"identity": identity, "header": line, "summary": None}
+        depth = 0
+        continue
+    if current is None:
+        continue
+    if running_re.match(line):
+        depth += 1
+        continue
+    result = result_re.match(line)
+    if result and depth > 0:
+        if depth == 1:
+            passed, failed, ignored, measured, filtered = map(int, result.groups())
+            current["summary"] = {
+                "passed": passed, "failed": failed, "ignored": ignored,
+                "measured": measured, "filtered": filtered, "line": line,
+            }
+        depth -= 1
+        continue
+    if line.startswith("test result:"):
+        errors.append(f"non-ok test result in {current['header']}: {line}")
+if current is not None:
+    blocks.append(current)
+
+required = ["root", "model", "connectors"]
+seen = {name: [] for name in required}
+for block in blocks:
+    if block["identity"] in seen:
+        seen[block["identity"]].append(block)
+
+for name in required:
+    entries = seen[name]
+    if len(entries) != 1:
+        errors.append(f"workspace lib identity {name}: expected exactly 1 binary, got {len(entries)}")
+        continue
+    summary = entries[0]["summary"]
+    if summary is None:
+        errors.append(f"workspace lib identity {name}: missing completed summary")
+    elif summary["passed"] <= 0 or summary["failed"] != 0:
+        errors.append(f"workspace lib identity {name}: invalid summary {summary['line']}")
+
+if errors:
+    for error in errors:
+        print(f"gate: {error}", file=sys.stderr)
+    sys.exit(1)
+print("WORKSPACE_LIBS=root,model,connectors")
+PY
+}
+
 verify_receipt() {
     local receipt="$1" runner_rc="$2"
     shift 2
@@ -249,7 +358,12 @@ run_tests() {
     [ "${statuses[1]}" -eq 0 ] || rc=1
     if [ "$rc" -eq 0 ]; then
         if counts="$(test_log_counts "$log" "${filters[@]}")"; then
-            echo "TEST_COUNT=${stage} ${counts}"
+            if [ "$stage" = lib-tests ] && ! verify_workspace_lib_log "$log"; then
+                echo "gate: ${stage} workspace library inventory invalid (log=${log})" >&2
+                rc=1
+            else
+                echo "TEST_COUNT=${stage} ${counts}"
+            fi
         else
             echo "gate: ${stage} has missing or empty test binaries (log=${log})" >&2
             rc=1
@@ -461,13 +575,13 @@ collect_ubs_default_filesets() {
     local path
     local -a raw_src=() raw_prod=() raw_info=()
     local -A pure_test_src=(
-        ["src/connectors/codex/source_budget/coverage_tests.rs"]=1
-        ["src/connectors/codex/source_budget/empty_source/tests.rs"]=1
-        ["src/connectors/codex/source_budget/limit_tests.rs"]=1
-        ["src/connectors/codex/source_budget/recovery/contract_tests.rs"]=1
-        ["src/connectors/codex/source_budget/recovery/resume_tests.rs"]=1
-        ["src/connectors/codex/source_budget/recovery/tests.rs"]=1
-        ["src/connectors/codex/source_budget/tests.rs"]=1
+        ["crates/cass-connectors/src/connectors/codex/source_budget/coverage_tests.rs"]=1
+        ["crates/cass-connectors/src/connectors/codex/source_budget/empty_source/tests.rs"]=1
+        ["crates/cass-connectors/src/connectors/codex/source_budget/limit_tests.rs"]=1
+        ["crates/cass-connectors/src/connectors/codex/source_budget/recovery/contract_tests.rs"]=1
+        ["crates/cass-connectors/src/connectors/codex/source_budget/recovery/resume_tests.rs"]=1
+        ["crates/cass-connectors/src/connectors/codex/source_budget/recovery/tests.rs"]=1
+        ["crates/cass-connectors/src/connectors/codex/source_budget/tests.rs"]=1
         ["src/indexer/gh473_tests.rs"]=1
         ["src/indexer/gh494_tests.rs"]=1
         ["src/indexer/lexical_generation/cleanup_tests.rs"]=1
@@ -535,6 +649,11 @@ fi
 if [ "${1:-}" = --verify-test-log ]; then
     shift
     test_log_counts "$@"
+    exit $?
+fi
+if [ "${1:-}" = --verify-workspace-lib-log ]; then
+    shift
+    verify_workspace_lib_log "$@"
     exit $?
 fi
 if [ "${1:-}" = --verify-loc ]; then

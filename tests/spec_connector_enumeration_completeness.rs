@@ -3,7 +3,7 @@
 //! cass advertises support for **10 coding-agent providers**: antigravity,
 //! chatgpt, claude_code, codex, cursor, devin, gemini, opencode, qoder, qwen.
 //! Each is a `franken_agent_detection::Connector` implementation (most with a
-//! `src/connectors/*.rs` re-export), and `cass diag --json` exposes the
+//! `crates/cass-connectors/src/connectors/*.rs` re-export), and `cass diag --json` exposes the
 //! per-connector detection state agents and operators use to triage source
 //! coverage.
 //!
@@ -16,7 +16,7 @@
 //! Two regressions need to be impossible:
 //!
 //!   - **Connector added in code but not in diag emission**: a new
-//!     `src/connectors/foo.rs` lands but the diag-summary enumeration
+//!     `crates/cass-connectors/src/connectors/foo.rs` lands but the diag-summary enumeration
 //!     still walks the old fixed list. Operators using `cass diag`
 //!     to verify which agents are scanned would silently miss `foo`.
 //!   - **Connector removed but diag still claims it**: the reverse —

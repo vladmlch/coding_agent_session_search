@@ -145,7 +145,7 @@ def main() -> None:
     dependencies = manifest["dependencies"]
     names = (
         "anyhow", "blake3", "chrono", "dirs", "dotenvy", "franken-agent-detection", "walkdir",
-        "serde", "serde_json", "tempfile", "thiserror", "tracing", "zstd",
+        "serde", "serde_json", "tempfile", "thiserror", "tracing", "tracing-subscriber", "zstd",
     )
     tests = ("connector_codex_exclusions", "codex_source_containment")
     refuse_full_crate_tests(root, tests)
@@ -159,7 +159,7 @@ def main() -> None:
             "", "[[test]]", f'name = "{test}"',
             "path = " + json.dumps((root / f"tests/{test}.rs").as_posix(), ensure_ascii=False),
         ])
-    lines.extend(["", "[dependencies]"])
+    lines.extend(["", "[features]", "default = []", "test-support = []", "", "[dependencies]"])
     workspace_dependencies = manifest.get("workspace", {}).get("dependencies", {})
     for name in names:
         spec = dependencies[name] if name in dependencies else manifest["dev-dependencies"][name]
@@ -176,6 +176,8 @@ pub use franken_agent_detection::{
     NormalizedMessage, Origin, ScanContext, ScanRoot, SourceKind, parse_timestamp, reindex_messages,
 };
 pub mod codex;
+#[cfg(test)]
+pub mod test_support;
 pub mod connectors {
     pub use super::{
         Connector, DetectionResult, DiscoveredSourceFile, DiscoveredSourceRole, NormalizedConversation,
@@ -186,7 +188,7 @@ pub mod connectors {
     cargo = shutil.which("cargo")
     if cargo is None:
         raise SystemExit("cargo is required; install the repository's Rust toolchain")
-    source_dir = root / "src/connectors"
+    source_dir = root / "crates/cass-connectors/src/connectors"
     source_files = [source_dir / "codex.rs", *sorted((source_dir / "codex").rglob("*.rs"))]
     with tempfile.TemporaryDirectory(prefix="cass-codex-contract-") as directory:
         work = Path(directory)
@@ -195,6 +197,7 @@ pub mod connectors {
         (work / "lib.rs").write_text(library, encoding="utf-8")
         # Normal `mod codex` preserves the nested lookup rules that #[path]
         # overrides. Check equality rather than rewriting source to fit a stub.
+        production_hashes = {}
         for original in source_files:
             staged = work / original.relative_to(source_dir)
             staged.parent.mkdir(parents=True, exist_ok=True)
@@ -202,6 +205,12 @@ pub mod connectors {
             staged.write_bytes(source)
             if staged.read_bytes() != source:
                 raise RuntimeError(f"staged source differs from {original}")
+            production_hashes[staged] = source
+        helper = root / "crates/cass-connectors/src/test_support.rs"
+        helper_bytes = helper.read_bytes()
+        (work / "test_support.rs").write_bytes(helper_bytes)
+        if (work / "test_support.rs").read_bytes() != helper_bytes:
+            raise RuntimeError("staged test_support helper differs from production source")
         for name in ("Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", ".rustfmt.toml"):
             original = root / name
             if original.is_file():
@@ -225,18 +234,25 @@ pub mod connectors {
         for command in commands:
             print("+ " + " ".join(command), flush=True)
             subprocess.run(command, cwd=root, env=env, check=True)
-        # Each file is checked individually, so do not resolve its children as
-        # if that file were a crate root. Never reformat the actual working tree.
+        # Generated facade formatting is harness-owned; production copies are
+        # never reformatted. Verify the whole staged module tree in the same
+        # rustfmt context cargo uses for the real workspace.
         rustfmt = shutil.which("rustfmt")
         if rustfmt is None:
             raise SystemExit("rustfmt is required")
-        command = [
-            rustfmt, "--edition", "2024", "--check", "--config", "skip_children=true",
-            *map(str, source_files),
-            *(str(root / f"tests/{test}.rs") for test in tests),
-        ]
+        generated_lib = work / "lib.rs"
+        command = [rustfmt, "--edition", "2024", "--config", "skip_children=true", str(generated_lib)]
         print("+ " + " ".join(command), flush=True)
         subprocess.run(command, cwd=root, env=env, check=True)
+        for staged, expected in production_hashes.items():
+            if staged.read_bytes() != expected:
+                raise RuntimeError(f"staged production source changed before fmt check: {staged}")
+        command = [cargo, "fmt", "--manifest-path", str(project), "--all", "--check"]
+        print("+ " + " ".join(command), flush=True)
+        subprocess.run(command, cwd=root, env=env, check=True)
+        for staged, expected in production_hashes.items():
+            if staged.read_bytes() != expected:
+                raise RuntimeError(f"staged production source changed by fmt check: {staged}")
 
 
 if __name__ == "__main__":

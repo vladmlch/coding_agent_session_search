@@ -919,17 +919,72 @@ checksum = "same-name-dependency"
     }
 
     #[test]
+    fn member_manifests_and_connectors_sources_are_contract_inputs() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "crates/cass-connectors/Cargo.toml",
+            b"[package]\nname = \"cass-connectors\"\nversion = \"0.11.0\"\n\n[features]\ndefault = []\n",
+        );
+        fixture.write(
+            "crates/cass-connectors/src/connectors/source_dependencies.rs",
+            b"dependencies-v1",
+        );
+        let original = fixture.stream(&[]);
+
+        let mut watched = BTreeSet::new();
+        emit_contract(
+            &fixture.0,
+            [],
+            |_| {},
+            |path| {
+                watched.insert(path.to_path_buf());
+            },
+        )
+        .unwrap();
+        assert!(watched.contains(Path::new("crates/cass-connectors/Cargo.toml")));
+        assert!(watched.contains(Path::new("crates/cass-connectors/src")));
+        assert!(watched.contains(Path::new("crates/cass-connectors/src/connectors")));
+
+        fixture.write(
+            "crates/cass-connectors/src/connectors/source_dependencies.rs",
+            b"dependencies-v2",
+        );
+        assert_ne!(fixture.stream(&[]), original, "connectors source bytes");
+        fixture.write(
+            "crates/cass-connectors/src/connectors/source_dependencies.rs",
+            b"dependencies-v1",
+        );
+        assert_eq!(fixture.stream(&[]), original, "restored connectors source");
+
+        fixture.write(
+            "crates/cass-connectors/Cargo.toml",
+            b"[package]\nname = \"cass-connectors\"\nversion = \"0.11.0\"\n\n[features]\ndefault = []\ntest-support = []\n",
+        );
+        assert_ne!(fixture.stream(&[]), original, "connectors feature change");
+        fs::rename(
+            fixture.0.join("crates/cass-connectors/Cargo.toml"),
+            fixture.0.join("crates/cass-connectors/Cargo.toml.removed"),
+        )
+        .unwrap();
+        assert_ne!(fixture.stream(&[]), original, "connectors manifest removal");
+    }
+
+    #[test]
     fn workspace_internal_cass_crates_allow_source_none_while_external_path_deps_block_reuse() {
         let fixture = Fixture::new();
         fixture.write(
             "Cargo.toml",
-            b"[workspace]\nmembers = [\"crates/cass-model\", \"crates/cass-storage\"]\n\
+            b"[workspace]\nmembers = [\"crates/cass-model\", \"crates/cass-connectors\", \"crates/cass-storage\"]\n\
               [workspace.package]\nversion = \"0.11.0\"\n\
               [package]\nname = \"coding-agent-search\"\nversion.workspace = true\n",
         );
         fixture.write(
             "crates/cass-model/Cargo.toml",
             b"[package]\nname = \"cass-model\"\nversion.workspace = true\n",
+        );
+        fixture.write(
+            "crates/cass-connectors/Cargo.toml",
+            b"[package]\nname = \"cass-connectors\"\nversion.workspace = true\n",
         );
         fixture.write(
             "crates/cass-storage/Cargo.toml",
@@ -943,6 +998,7 @@ checksum = "same-name-dependency"
 
         let ws_packages = workspace_internal_packages(&fixture.0, Some("0.11.0"));
         assert!(ws_packages.contains(&("cass-model".to_string(), "0.11.0".to_string())));
+        assert!(ws_packages.contains(&("cass-connectors".to_string(), "0.11.0".to_string())));
         assert!(ws_packages.contains(&("cass-storage".to_string(), "0.11.0".to_string())));
         assert!(!ws_packages.contains(&("external-helper".to_string(), "0.11.0".to_string())));
 
@@ -958,6 +1014,7 @@ checksum = "same-name-dependency"
         };
         assert!(!model_blocks(Some("cass-model"), Some("0.11.0"), None));
         assert!(model_blocks(Some("cass-model"), Some("0.10.0"), None));
+        assert!(model_blocks(Some("cass-connectors"), Some("0.11.0"), None));
         assert!(model_blocks(Some("cass-unlisted"), Some("0.11.0"), None));
         assert!(model_blocks(Some("external-helper"), Some("0.11.0"), None));
 
@@ -972,6 +1029,7 @@ checksum = "same-name-dependency"
             )
         };
         assert!(!blocks(Some("cass-model"), Some("0.11.0"), None));
+        assert!(!blocks(Some("cass-connectors"), Some("0.11.0"), None));
         assert!(!blocks(Some("cass-storage"), Some("0.11.0"), None));
         assert!(blocks(Some("cass-model"), Some("0.10.0"), None));
         assert!(blocks(Some("cass-unlisted"), Some("0.11.0"), None));

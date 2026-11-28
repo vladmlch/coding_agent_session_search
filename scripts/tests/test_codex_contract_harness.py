@@ -36,9 +36,9 @@ class HarnessTests(unittest.TestCase):
         self.harness = load_harness()
         # Keep test artifacts for inspection; never touch a real checkout.
         self.root = Path(tempfile.mkdtemp(prefix="cass-harness-proof-")) / "repo with spaces 🔑"
-        for directory in ("scripts", "tests", "src/connectors/codex"):
+        for directory in ("scripts", "tests", "crates/cass-connectors/src/connectors/codex"):
             (self.root / directory).mkdir(parents=True, exist_ok=True)
-        dependencies = ["anyhow", "blake3", "chrono", "dirs", "dotenvy", "serde_json", "tempfile", "thiserror", "tracing"]
+        dependencies = ["anyhow", "blake3", "chrono", "dirs", "dotenvy", "serde_json", "tempfile", "thiserror", "tracing", "tracing-subscriber", "walkdir"]
         manifest = '[package]\nname="fixture"\nversion="0.0.0"\n[dependencies]\n'
         manifest += ''.join(f'{name}="1"\n' for name in dependencies)
         manifest += f'{FAD}={{version="=0.3.10",git="{GIT}",rev="{REV}",features=["connectors","cursor","codex-zstd"]}}\n'
@@ -48,8 +48,9 @@ class HarnessTests(unittest.TestCase):
         (self.root / "Cargo.lock").write_text(f'version=4\n[[package]]\nname="{FAD}"\nversion="0.3.10"\nsource="{SOURCE}"\n', encoding="utf-8")
         for test in ("connector_codex_exclusions", "codex_source_containment"):
             (self.root / f"tests/{test}.rs").write_text('// unchanged integration fixture\n', encoding="utf-8")
-        (self.root / "src/connectors/codex.rs").write_text('mod nested;\n', encoding="utf-8")
-        (self.root / "src/connectors/codex/nested.rs").write_text('// byte-identical source 🔑\n', encoding="utf-8")
+        (self.root / "crates/cass-connectors/src/connectors/codex.rs").write_text('mod nested;\n', encoding="utf-8")
+        (self.root / "crates/cass-connectors/src/connectors/codex/nested.rs").write_text('// byte-identical source 🔑\n', encoding="utf-8")
+        (self.root / "crates/cass-connectors/src/test_support.rs").write_text('// helper\n', encoding="utf-8")
         self.before = {path: path.read_bytes() for path in self.root.rglob('*') if path.is_file()}
         self.calls = []
         self.generated = None
@@ -62,8 +63,8 @@ class HarnessTests(unittest.TestCase):
                 project = Path(command[command.index("--manifest-path") + 1])
                 self.generated = tomllib.loads(project.read_text(encoding="utf-8"))
                 self.library = (project.parent / "lib.rs").read_text(encoding="utf-8")
-                for original in (self.root / "src/connectors").rglob("*.rs"):
-                    self.assertEqual((project.parent / original.relative_to(self.root / "src/connectors")).read_bytes(), original.read_bytes())
+                for original in (self.root / "crates/cass-connectors/src/connectors").rglob("*.rs"):
+                    self.assertEqual((project.parent / original.relative_to(self.root / "crates/cass-connectors/src/connectors")).read_bytes(), original.read_bytes())
             if len(command) > 1 and command[1] == "metadata":
                 if metadata_override is not None:
                     return json.dumps(metadata_override)
@@ -120,7 +121,7 @@ class HarnessTests(unittest.TestCase):
         (checkout / "Cargo.toml").write_text(f'[package]\nname="{FAD}"\nversion="0.3.10"\n')
         self.run_harness(checkout=checkout)
         selected = self.generated["dependencies"][FAD]
-        self.assertEqual(selected["path"], str(checkout))
+        self.assertEqual(selected["path"], str(checkout.resolve()))
         self.assertEqual(selected["version"], "=0.3.10")
         self.assertTrue({"git", "rev", "tag", "branch", "registry"}.isdisjoint(selected))
 
@@ -151,7 +152,7 @@ class HarnessTests(unittest.TestCase):
     def test_dependency_tables_preserve_source_flags_and_unicode_paths_without_mutation(self):
         for spec in ({"version": "1", "registry": "internal", "default-features": False},
                      {"git": GIT, "tag": "release-🔑", "package": "renamed", "features": ["std"]},
-                     {"path": "src/connectors", "version": "1"}):
+                     {"path": "crates/cass-connectors", "version": "1"}):
             before = copy.deepcopy(spec)
             text = self.harness.dependency_for_harness("example", spec, self.root, None, "")
             expected = dict(spec)
