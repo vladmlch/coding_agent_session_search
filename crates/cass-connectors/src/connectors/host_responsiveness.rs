@@ -55,12 +55,12 @@ mod memory;
 mod tests;
 
 use calibration::GovernorCalibration;
+#[doc(hidden)]
+pub use calibration::{CalibrationMode, CalibrationTelemetry};
 pub use memory::{
     MachinePressure, MemoryTotal, UserIdleGate, available_memory_bytes, machine_pressure_now,
     memory_total, process_resident_memory_bytes, total_memory_bytes, user_idle_gate,
 };
-#[doc(hidden)]
-pub use calibration::{CalibrationMode, CalibrationTelemetry};
 #[doc(hidden)]
 pub use resident::MemoryTelemetry;
 

@@ -17,8 +17,16 @@ fn public_connector_sources_and_onboarding_facade_is_nameable() {
     }
 
     let registrations = get_connector_registrations();
-    assert!(registrations.iter().any(|registration| registration.name == "codex"));
-    assert!(registrations.iter().any(|registration| registration.name == "claude"));
+    assert!(
+        registrations
+            .iter()
+            .any(|registration| registration.name == "codex")
+    );
+    assert!(
+        registrations
+            .iter()
+            .any(|registration| registration.name == "claude")
+    );
     assert_eq!(
         source_dependency_policy("definitely-unknown-source"),
         SourceDependencyPolicy::ObserveParentDirectory

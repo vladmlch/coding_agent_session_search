@@ -983,8 +983,10 @@ mod tests {
                 augment_modern_codex_reader(
                     &mut conversation,
                     None,
-                    &mut std::io::Cursor::new(b"not-json
-"),
+                    &mut std::io::Cursor::new(
+                        b"not-json
+",
+                    ),
                 )
             })?;
             let output = String::from_utf8(bytes.lock().unwrap().clone())?;
