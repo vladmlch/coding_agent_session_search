@@ -1122,5 +1122,4 @@ checksum = "same-name-dependency"
             assert_ne!(fixture.stream(&[]), original, "connectors mutation {case}");
         }
     }
-
 }
