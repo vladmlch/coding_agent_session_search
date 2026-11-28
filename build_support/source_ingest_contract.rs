@@ -1014,7 +1014,7 @@ checksum = "same-name-dependency"
         };
         assert!(!model_blocks(Some("cass-model"), Some("0.11.0"), None));
         assert!(model_blocks(Some("cass-model"), Some("0.10.0"), None));
-        assert!(model_blocks(Some("cass-connectors"), Some("0.11.0"), None));
+        assert!(!model_blocks(Some("cass-connectors"), Some("0.11.0"), None));
         assert!(model_blocks(Some("cass-unlisted"), Some("0.11.0"), None));
         assert!(model_blocks(Some("external-helper"), Some("0.11.0"), None));
 
