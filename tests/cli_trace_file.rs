@@ -34,7 +34,6 @@ const NOISY_RUST_LOG: &str = "trace,rusqlite=trace,tantivy=trace,frankensearch=t
 
 fn noisy_robot_cmd() -> Command {
     let mut cmd = Command::new(cass_bin());
-    util::sanitize_assert_cass_command(&mut cmd);
     cmd.env("RUST_LOG", NOISY_RUST_LOG);
     cmd.env("CASS_IGNORE_SOURCES_CONFIG", "1");
     cmd

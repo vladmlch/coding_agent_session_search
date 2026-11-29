@@ -59,7 +59,6 @@ struct Archive {
 impl Archive {
     fn cmd(&self) -> Command {
         let mut cmd = Command::new(cass_bin());
-        util::sanitize_assert_cass_command(&mut cmd);
         cmd.env("HOME", self.home.path())
             .env("CODEX_HOME", self.home.path().join(".codex"))
             .env("CLAUDE_CONFIG_DIR", self.home.path().join(".claude"))

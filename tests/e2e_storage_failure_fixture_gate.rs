@@ -483,7 +483,6 @@ fn exit_mirrors_declared(exit_status: i32, declared: i64) -> bool {
 /// config and the one index build finds the seeded session.
 fn cass_command(home: &Path, codex_home: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(util::cass_bin());
-    util::sanitize_cass_command(&mut cmd);
     cmd.args(args)
         .current_dir(home)
         .env("HOME", home)

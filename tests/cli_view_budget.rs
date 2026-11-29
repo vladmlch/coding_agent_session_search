@@ -29,7 +29,6 @@ struct ViewRun {
 fn view_json(budget_ms: &str, test_delay_ms: Option<&str>) -> ViewRun {
     // README.md is a real file at the repo root, so view takes the file fast path.
     let mut command = Command::new(cass_bin());
-    util::sanitize_assert_cass_command(&mut command);
     command
         .env("CASS_IGNORE_SOURCES_CONFIG", "1")
         .env("CASS_VIEW_BUDGET_MS", budget_ms);
@@ -153,7 +152,6 @@ fn stalled_view_returns_partial_json_within_the_hard_deadline() {
 fn stalled_view_projection_is_bounded_and_preserves_compact_retry_format() {
     const VIEW_BUDGET_MS: u64 = 500;
     let mut command = Command::new(cass_bin());
-    util::sanitize_assert_cass_command(&mut command);
     command
         .env("CASS_IGNORE_SOURCES_CONFIG", "1")
         .env("CASS_TEST_VIEW_PROJECTION_SLOW_MS", "2000");
@@ -204,7 +202,6 @@ fn stalled_view_projection_is_bounded_and_preserves_compact_retry_format() {
 
 fn physical_command(root: &std::path::Path, path: &std::path::Path, subcommand: &str) -> Command {
     let mut command = Command::new(cass_bin());
-    util::sanitize_assert_cass_command(&mut command);
     command
         .env("HOME", root)
         .env("XDG_CONFIG_HOME", root.join("config"))

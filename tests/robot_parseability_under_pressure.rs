@@ -97,7 +97,6 @@ fn assert_parseable_and_bounded(label: &str, stdout: &str, stderr: &str) -> Valu
 
 fn robot_cmd(rust_log: &str) -> Command {
     let mut cmd = Command::new(cass_bin());
-    util::sanitize_assert_cass_command(&mut cmd);
     cmd.env("CASS_IGNORE_SOURCES_CONFIG", "1");
     cmd.env("RUST_LOG", rust_log);
     cmd
