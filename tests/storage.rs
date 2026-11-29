@@ -3490,3 +3490,41 @@ fn cache_memory_overhead_acceptable() {
     println!("  Cached workspaces: {}", cache.workspace_count());
     println!("  Estimated cache size: ~50KB (100 agents + 1000 workspaces)");
 }
+
+#[test]
+fn member_root_type_and_macro_roundtrip_preserves_identities() {
+    fn member_to_root(
+        value: cass_storage::storage::sqlite::FrankenStorage,
+    ) -> coding_agent_search::storage::sqlite::FrankenStorage {
+        value
+    }
+    fn root_to_member(
+        value: coding_agent_search::storage::sqlite::FrankenStorage,
+    ) -> cass_storage::storage::sqlite::FrankenStorage {
+        value
+    }
+    fn accepts_member_conversation(_: &cass_model::model::types::Conversation) {}
+    fn accepts_root_conversation(_: &coding_agent_search::model::types::Conversation) {}
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let db_path = tmp.path().join("roundtrip.db");
+    let storage = cass_storage::storage::sqlite::FrankenStorage::open(&db_path).expect("open");
+    let storage = root_to_member(member_to_root(storage));
+    drop(storage);
+
+    let conversation: cass_model::model::types::Conversation = sample_conv(None, vec![msg(0, 1)]);
+    accepts_member_conversation(&conversation);
+    accepts_root_conversation(&conversation);
+
+    let root_params: &[ParamValue] = coding_agent_search::franken_sync::params![1_i64, "x"];
+    let member_params: &[cass_storage::franken_sync::compat::ParamValue] =
+        cass_storage::franken_sync::params![1_i64, "x"];
+    assert_eq!(root_params, member_params);
+    assert_eq!(root_params.len(), 2);
+
+    let root_zero: &[ParamValue] = coding_agent_search::franken_sync::params![];
+    let member_zero: &[cass_storage::franken_sync::compat::ParamValue] =
+        cass_storage::franken_sync::params![];
+    assert_eq!(root_zero, member_zero);
+    assert!(root_zero.is_empty());
+}

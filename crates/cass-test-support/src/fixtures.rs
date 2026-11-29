@@ -483,3 +483,122 @@ impl SnippetSpec {
         self
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cass_model::model::types::MessageRole;
+
+    #[test]
+    fn multi_source_fixture_preserves_provenance_and_content() {
+        let sessions = multi_source_fixtures::all_sessions();
+        assert_eq!(sessions.len(), 4);
+        let expected = [
+            (
+                "local",
+                None,
+                1_702_195_200_000_i64,
+                4_usize,
+                "Fix the login authentication bug that causes the session to expire too early",
+            ),
+            (
+                "local",
+                None,
+                1_702_299_600_000_i64,
+                3_usize,
+                "Add rate limiting to the API endpoints",
+            ),
+            (
+                "laptop",
+                Some("laptop.local"),
+                1_702_112_400_000_i64,
+                3_usize,
+                "Add logout button to the header component",
+            ),
+            (
+                "workstation",
+                Some("work.example.com"),
+                1_702_396_800_000_i64,
+                5_usize,
+                "Implement the user registration endpoint with email verification",
+            ),
+        ];
+
+        for (session, (source_id, origin_host, base_ts, message_count, initial_content)) in
+            sessions.iter().zip(expected)
+        {
+            assert_eq!(session.source_id, source_id);
+            assert_eq!(session.origin_host.as_deref(), origin_host);
+            assert_eq!(session.started_at, Some(base_ts));
+            assert_eq!(session.messages.len(), message_count);
+            assert_eq!(session.messages[0].created_at, Some(base_ts));
+            assert_eq!(session.messages[0].content, initial_content);
+        }
+        assert_eq!(multi_source_fixtures::local_sessions().len(), 2);
+        assert_eq!(multi_source_fixtures::remote_sessions().len(), 2);
+    }
+
+    fn storage_role_name(role: &MessageRole) -> String {
+        match role {
+            MessageRole::User => "user".to_string(),
+            MessageRole::Agent => "assistant".to_string(),
+            MessageRole::Tool => "tool".to_string(),
+            MessageRole::System => "system".to_string(),
+            MessageRole::Other(other) => other.clone(),
+        }
+    }
+
+    #[test]
+    fn normalized_and_storage_builders_keep_the_same_messages() {
+        let builder = ConversationFixtureBuilder::new("codex")
+            .external_id("roundtrip-1")
+            .source_path("/tmp/codex/roundtrip.jsonl")
+            .base_ts(1_700_000_123_000)
+            .messages(3)
+            .with_content(2, "custom tail")
+            .with_snippet(
+                SnippetSpec::new(2)
+                    .file("src/lib.rs")
+                    .lines(7, 9)
+                    .language("rust")
+                    .text("fn roundtrip() {}"),
+            );
+        let normalized = builder.clone().build_normalized();
+        let storage = builder.build_conversation();
+
+        assert_eq!(normalized.external_id, storage.external_id);
+        assert_eq!(normalized.source_path, storage.source_path);
+        assert_eq!(normalized.messages.len(), 3);
+        assert_eq!(storage.messages.len(), 3);
+        for (normalized_message, storage_message) in
+            normalized.messages.iter().zip(storage.messages.iter())
+        {
+            assert_eq!(
+                normalized_message.role,
+                storage_role_name(&storage_message.role)
+            );
+            assert_eq!(normalized_message.author, storage_message.author);
+            assert_eq!(normalized_message.content, storage_message.content);
+            assert_eq!(normalized_message.created_at, storage_message.created_at);
+            assert_eq!(
+                normalized_message.snippets.len(),
+                storage_message.snippets.len()
+            );
+            for (normalized_snippet, storage_snippet) in normalized_message
+                .snippets
+                .iter()
+                .zip(storage_message.snippets.iter())
+            {
+                assert_eq!(normalized_snippet.file_path, storage_snippet.file_path);
+                assert_eq!(normalized_snippet.start_line, storage_snippet.start_line);
+                assert_eq!(normalized_snippet.end_line, storage_snippet.end_line);
+                assert_eq!(normalized_snippet.language, storage_snippet.language);
+                assert_eq!(
+                    normalized_snippet.snippet_text,
+                    storage_snippet.snippet_text
+                );
+            }
+        }
+        assert_eq!(storage.messages[2].content, "custom tail");
+    }
+}

@@ -83,3 +83,69 @@ pub fn create_v1_db(path: &Path) {
     )
     .expect("setup v1 schema/data");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::create_v1_db;
+    use cass_storage::franken_sync::Connection;
+    use cass_storage::franken_sync::compat::{ConnectionExt, RowExt};
+    use cass_storage::storage::sqlite::{MigrationError, SqliteStorage};
+
+    #[test]
+    fn legacy_v1_seed_remains_unstamped() {
+        let fixture = tempfile::TempDir::new().expect("legacy v1 fixture");
+        let db_path = fixture.path().join("legacy-v1.db");
+        create_v1_db(&db_path);
+        let original_bytes = std::fs::read(&db_path).expect("read seeded legacy db");
+
+        {
+            let conn = Connection::open(db_path.to_string_lossy().as_ref())
+                .expect("open seeded legacy db");
+            let schema_version: String = conn
+                .query_row_map(
+                    "SELECT value FROM meta WHERE key = 'schema_version'",
+                    &[],
+                    |row| row.get_typed(0),
+                )
+                .expect("read legacy schema_version");
+            assert_eq!(schema_version, "1");
+            let title: String = conn
+                .query_row_map("SELECT title FROM conversations WHERE id = 1", &[], |row| {
+                    row.get_typed(0)
+                })
+                .expect("read legacy title");
+            let content: String = conn
+                .query_row_map("SELECT content FROM messages WHERE idx = 0", &[], |row| {
+                    row.get_typed(0)
+                })
+                .expect("read legacy content");
+            assert_eq!(title, "V1 Conversation");
+            assert_eq!(content, "Hello from V1");
+            let application_id: i64 = conn
+                .query_row_map("PRAGMA application_id", &[], |row| row.get_typed(0))
+                .expect("read legacy application_id");
+            let user_version: i64 = conn
+                .query_row_map("PRAGMA user_version", &[], |row| row.get_typed(0))
+                .expect("read legacy user_version");
+            assert_eq!(application_id, 0);
+            assert_eq!(user_version, 0);
+        }
+
+        match SqliteStorage::open_or_rebuild(&db_path) {
+            Err(MigrationError::Other(reason)) => {
+                assert!(
+                    reason.contains("rebuild required")
+                        && reason.contains("lacks the schema-v1 identity stamp"),
+                    "unexpected schema-v1 refusal reason for unstamped legacy V1 db: {reason}"
+                );
+            }
+            Ok(_) => panic!("expected schema-v1 stamp refusal for V1 schema, got Ok(_)"),
+            Err(err) => panic!("expected MigrationError::Other(SchemaRebuildRequired), got {err}"),
+        }
+        assert_eq!(
+            std::fs::read(&db_path).expect("read refused legacy db"),
+            original_bytes,
+            "refused unstamped legacy V1 db should remain byte-identical on disk"
+        );
+    }
+}

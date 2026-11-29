@@ -52,6 +52,77 @@ fn conversation_builder_preserves_snippets_and_multi_source_provenance() {
     assert_eq!(multi_source_fixtures::all_sessions().len(), 4);
 }
 
+#[test]
+fn shared_fixture_enters_storage_without_type_conversion() {
+    use cass_storage::franken_sync::compat::{ConnectionExt, RowExt};
+    use cass_storage::storage::sqlite::SqliteStorage;
+
+    let fixture = tempfile::TempDir::new().expect("storage fixture");
+    let db_path = fixture.path().join("shared-fixture.db");
+    let storage = SqliteStorage::open(&db_path).expect("open schema-v1 storage");
+    let agent = cass_model::model::types::Agent {
+        id: None,
+        slug: "codex".into(),
+        name: "Codex".into(),
+        version: Some("fixture".into()),
+        kind: cass_model::model::types::AgentKind::Cli,
+    };
+    let agent_id = storage.ensure_agent(&agent).expect("ensure cli agent");
+    let conversation: cass_model::model::types::Conversation =
+        ConversationFixtureBuilder::new("codex")
+            .title("support integration conversation")
+            .external_id("support-integration-1")
+            .source_path("/tmp/codex/support-integration.jsonl")
+            .base_ts(1_700_000_222_000)
+            .messages(3)
+            .with_content(0, "first shared body")
+            .with_content(1, "second shared body")
+            .with_content(2, "third shared body")
+            .build_conversation();
+
+    storage
+        .insert_conversation_tree(agent_id, None, &conversation)
+        .expect("insert shared Conversation without conversion");
+
+    let title: String = storage
+        .raw()
+        .query_row_map(
+            "SELECT title FROM conversations WHERE external_id = 'support-integration-1'",
+            &[],
+            |row| row.get_typed(0),
+        )
+        .expect("read inserted title");
+    assert_eq!(title, "support integration conversation");
+    let conversation_count: i64 = storage
+        .raw()
+        .query_row_map("SELECT COUNT(*) FROM conversations", &[], |row| {
+            row.get_typed(0)
+        })
+        .expect("count conversations");
+    let message_count: i64 = storage
+        .raw()
+        .query_row_map("SELECT COUNT(*) FROM messages", &[], |row| row.get_typed(0))
+        .expect("count messages");
+    assert_eq!(conversation_count, 1);
+    assert_eq!(message_count, 3);
+    let rows = storage
+        .raw()
+        .query("SELECT content FROM messages ORDER BY idx")
+        .expect("query inserted message bodies");
+    let bodies: Vec<String> = rows
+        .iter()
+        .map(|row| row.get_typed(0).expect("message body"))
+        .collect();
+    assert_eq!(
+        bodies,
+        vec![
+            "first shared body",
+            "second shared body",
+            "third shared body"
+        ]
+    );
+}
+
 mod child_env_contract {
     use super::{sanitize_assert_cass_command, sanitize_cass_command};
     use std::ffi::{OsStr, OsString};

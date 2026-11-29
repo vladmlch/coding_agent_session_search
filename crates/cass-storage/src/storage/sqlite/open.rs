@@ -1,7 +1,7 @@
 //! Safe-open archive stamping for the bundled-rusqlite `agent_search.db`
 //! (Task C3).
 //!
-//! Every storage opener in `src/storage/sqlite/` first calls
+//! Every storage opener in `crates/cass-storage/src/storage/sqlite/` first calls
 //! [`archive_disposition`] (or [`archive_disposition_with_doctor_guard`] under
 //! a held `DoctorMutationDbOpenGuard`): an existing non-empty file that does
 //! not carry the exact `(application_id = 0x43415353, user_version = 1)` stamp

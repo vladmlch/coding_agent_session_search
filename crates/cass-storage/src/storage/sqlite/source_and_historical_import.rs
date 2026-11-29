@@ -292,7 +292,7 @@ pub(super) fn historical_table_exists(conn: &FrankenConnection, table: &str) -> 
 /// Historical-bundle baseline seeding was a pre-v1 legacy migration
 /// path: it copied a legacy archive into the canonical location and stamped
 /// the old `_schema_migrations` ledger. Under the schema-v1 contract a
-/// legacy archive is refused by [`super::open::archive_disposition`] and the
+/// legacy archive is refused by `super::open::archive_disposition` and the
 /// only remedy is a full re-index, so seeding is a no-op that reports "no
 /// seed". The signature is preserved for `indexer/mod.rs` (Task C3).
 pub fn seed_canonical_from_best_historical_bundle(
@@ -321,7 +321,7 @@ pub(super) fn historical_raw_json(value: &serde_json::Value) -> Option<&str> {
 /// Render a single preserved message envelope back into one source JSONL line.
 ///
 /// `extra_json` here is the value already decoded by
-/// [`super::backup_and_integrity::franken_read_message_extra_compat`] (msgpack
+/// `super::backup_and_integrity::franken_read_message_extra_compat` (msgpack
 /// `extra_bin` takes precedence over the `extra_json` text column). When the
 /// envelope is the historical raw-line wrapper, the verbatim original line is
 /// returned unchanged; when it is a decoded event object, it is re-serialized

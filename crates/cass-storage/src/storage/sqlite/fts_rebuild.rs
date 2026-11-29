@@ -24,12 +24,12 @@ impl FrankenStorage {
     /// #368 defect 3: rebuild the canonical FTS5 shadow by DROPPING the
     /// (possibly structurally corrupt) shadow and recreating it fresh from
     /// canonical rows, rather than the DELETE-based clear in
-    /// [`Self::rebuild_fts_native`], which routes through the FTS5
+    /// `Self::rebuild_fts_native`, which routes through the FTS5
     /// vtab update path and reads the corrupt `%_data`.
     ///
     /// For the corrupt-`%_data` case this must be called on a connection
     /// opened via [`Self::open_deferred_fts5_for_repair`], so the corrupt
-    /// shadow was never read at open. [`Self::rebuild_fts_native`]
+    /// shadow was never read at open. `Self::rebuild_fts_native`
     /// also routes here from ordinarily opened connections when the surviving
     /// `fts_messages` CREATE is not cass's canonical contentless registration
     /// (legacy or stale-duplicate catalog rows): the open already succeeded
@@ -131,7 +131,7 @@ impl FrankenStorage {
         Ok(saw_row && all_contentless)
     }
 
-    /// Compat wrapper retained for callers; delegates to [`Self::rebuild_fts_native`].
+    /// Compat wrapper retained for callers; delegates to `Self::rebuild_fts_native`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn rebuild_fts_via_frankensqlite(&self) -> Result<usize> {
         self.rebuild_fts_native()
