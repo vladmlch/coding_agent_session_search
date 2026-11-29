@@ -1,0 +1,23 @@
+[package]
+name = "cass-test-support"
+version = "0.11.0"
+edition = "2024"
+description = "Internal CASS database and conversation test fixtures"
+license-file = "../../LICENSE"
+publish = false
+
+[features]
+default = []
+
+[dependencies]
+cass-model.workspace = true
+cass-connectors = { workspace = true, features = ["test-support"] }
+cass-storage = { workspace = true, features = ["test-support"] }
+assert_cmd.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
