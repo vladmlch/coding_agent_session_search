@@ -102,6 +102,7 @@ pub(super) fn sqlite3_cli_available_or_skip(test: &str) -> bool {
     available
 }
 
+#[allow(unused_imports)]
 pub(crate) use super::test_support::{EnvGuard, set_env_var};
 
 pub(super) fn frontier_test_conversation(idx_created_at: &[(i64, Option<i64>)]) -> Conversation {

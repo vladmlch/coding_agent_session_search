@@ -623,7 +623,8 @@ pub fn validate_fts_messages_integrity_for_async_connection(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[allow(dead_code)]
 pub(super) fn sqlite3_cli_launch_error(error: std::io::Error, action: &str) -> anyhow::Error {
     if error.kind() == std::io::ErrorKind::NotFound {
         anyhow::anyhow!(
@@ -1546,7 +1547,8 @@ pub(super) fn read_meta_schema_version(conn: &FrankenConnection) -> Result<Optio
     Ok(version.and_then(|raw| raw.parse::<i64>().ok()))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[allow(dead_code)]
 pub(super) fn franken_fts_schema_rows(conn: &FrankenConnection) -> Result<i64> {
     conn.query_row_map(
         "SELECT COUNT(*) FROM sqlite_master WHERE name = 'fts_messages'",
