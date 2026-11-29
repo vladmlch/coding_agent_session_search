@@ -287,8 +287,8 @@ mod indexer {
             + piece(fad_connector, "pinned-fad:src/connectors/mod.rs",
                     "pub trait Connector {", "#[cfg(test)]\npub(crate) fn assert_discovery_covers_scan_sources")
         )
-        sqlite_candidates = [root / "src/storage/sqlite.rs"] + sorted(
-            (root / "src/storage/sqlite").rglob("*.rs")
+        sqlite_candidates = [root / "crates/cass-storage/src/storage/sqlite.rs"] + sorted(
+            (root / "crates/cass-storage/src/storage/sqlite").rglob("*.rs")
         )
         entry = None
         for sqlite_path in sqlite_candidates:
@@ -310,7 +310,7 @@ mod indexer {
             if entry is not None:
                 break
         if entry is None:
-            raise RuntimeError("missing SourceIngestLedgerEntry in src/storage/sqlite*")
+            raise RuntimeError("missing SourceIngestLedgerEntry in crates/cass-storage/src/storage/sqlite*")
         source_helpers = piece(
             streaming_limiter,
             "cass:src/indexer/streaming_limiter.rs",

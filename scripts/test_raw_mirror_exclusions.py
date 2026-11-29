@@ -16,7 +16,7 @@ import shutil
 import subprocess
 
 COMMANDS = (
-    ("raw_mirror_lib", ["cargo", "test", "-p", "coding-agent-search", "--locked", "--lib", "raw_mirror::"]),
+    ("raw_mirror_lib", ["cargo", "test", "-p", "cass-storage", "--locked", "--lib", "raw_mirror::"]),
     ("codex_exclusion_e2e", ["cargo", "test", "-p", "coding-agent-search", "--locked", "--test", "e2e_codex_exclusion_capture"]),
     ("clippy", ["cargo", "clippy", "-p", "coding-agent-search", "--locked", "--all-targets", "--", "-D", "warnings"]),
 )

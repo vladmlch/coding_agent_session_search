@@ -41,7 +41,7 @@ class RawMirrorRunnerTests(unittest.TestCase):
             self.assertEqual(self.run_runner(argv, self.fake_run()), 0)
             self.assertEqual(
                 [command[:5] for command, _ in self.commands[:2]],
-                [["/bin/cargo", "test", "-p", "coding-agent-search", "--locked"]] * 2,
+                [["/bin/cargo", "test", "-p", "cass-storage", "--locked"], ["/bin/cargo", "test", "-p", "coding-agent-search", "--locked"]],
             )
             self.assertIn("--lib", self.commands[0][0])
             self.assertIn("raw_mirror::", self.commands[0][0])

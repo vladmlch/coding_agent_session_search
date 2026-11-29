@@ -128,7 +128,7 @@ jq -r '.data[0].files[] |
             crates/cass-connectors/src/sources/*|src/sources/*) category="Sources" ;;
             src/search/*) category="Search" ;;
             crates/cass-connectors/src/connectors/*|src/connectors/*) category="Connectors" ;;
-            src/storage/*) category="Storage" ;;
+            src/storage/*|crates/cass-storage/src/storage/*) category="Storage" ;;
             src/indexer/*) category="Indexer" ;;
             src/model/*) category="Model" ;;
             *) category="Other" ;;

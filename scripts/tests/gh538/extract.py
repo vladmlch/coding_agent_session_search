@@ -43,7 +43,14 @@ class Extraction:
         self.projections = {}
         self.tests = []
 
+    @staticmethod
+    def physical_path(path, baseline=False):
+        if not baseline and path.startswith("src/raw_mirror/"):
+            return "crates/cass-storage/" + path
+        return path
+
     def source(self, path, baseline=False):
+        path = self.physical_path(path, baseline)
         revision = BASELINE if baseline else "working-tree"
         if baseline:
             data = subprocess.check_output(
@@ -56,6 +63,7 @@ class Extraction:
         return text
 
     def piece(self, path, text, start, end, label, baseline=False):
+        path = self.physical_path(path, baseline)
         selected = text[start:end]
         self.ranges.append({
             "input": path,
