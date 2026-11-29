@@ -844,8 +844,10 @@ if sys.argv[2] == 'writer':
                 let case_dir = dir.path().join(format!("{opener}-{header_only}-{writer}"));
                 fs::create_dir(&case_dir).unwrap();
                 let path = case_dir.join("archive.db");
+                let mut fixture_command = Command::new("python3");
+                cass_connectors::test_support::sanitize_cass_env(&mut fixture_command);
                 let mut fixture = Fixture(
-                    Command::new("python3")
+                    fixture_command
                         .args(["-c", script])
                         .arg(&path)
                         .arg(if writer { "writer" } else { "idle" })
@@ -877,7 +879,9 @@ except BlockingIOError:
     sys.exit(0)
 sys.exit('stock writer does not own WAL_WRITE_LOCK')
 "#;
-                    let probe_output = Command::new("python3")
+                    let mut probe_command = Command::new("python3");
+                    cass_connectors::test_support::sanitize_cass_env(&mut probe_command);
+                    let probe_output = probe_command
                         .args(["-c", probe])
                         .arg(database_sidecar_path(&path, "-shm"))
                         .output()

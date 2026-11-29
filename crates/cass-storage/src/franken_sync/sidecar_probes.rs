@@ -1515,7 +1515,9 @@ mod stamp_probe_tests {
         }
 
         let probe_child = |db_path: &Path| -> String {
-            let output = std::process::Command::new(std::env::current_exe().expect("current_exe"))
+            let mut command = std::process::Command::new(std::env::current_exe().expect("current_exe"));
+            cass_connectors::test_support::sanitize_cass_env(&mut command);
+            let output = command
                 .args(["--exact", TEST_NAME, "--test-threads=1", "--nocapture"])
                 .env(CHILD_ENV, db_path)
                 .output()

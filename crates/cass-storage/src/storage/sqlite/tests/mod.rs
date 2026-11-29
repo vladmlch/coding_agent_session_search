@@ -90,7 +90,9 @@ pub(super) fn exact_child_test_name(module_path_str: &str, fn_name: &str) -> Str
 /// early with a printed reason rather than failing on `ENOENT` — a loud
 /// skip, not a green claim (fleet receipt 2026-09-02, bead hyqjz).
 pub(super) fn sqlite3_cli_available_or_skip(test: &str) -> bool {
-    let available = Command::new("sqlite3")
+    let mut command = Command::new("sqlite3");
+    cass_connectors::test_support::sanitize_cass_env(&mut command);
+    let available = command
         .arg("-version")
         .output()
         .is_ok_and(|output| output.status.success());

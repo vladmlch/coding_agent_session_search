@@ -311,6 +311,7 @@ mod process_tests {
     fn command(root: &Path, mode: &str) -> io::Result<Command> {
         let child = CHILD.split_once("::").map_or(CHILD, |(_, rest)| rest);
         let mut command = Command::new(std::env::current_exe()?);
+        cass_connectors::test_support::sanitize_cass_env(&mut command);
         command.args(["--ignored", "--exact", child, "--nocapture"]);
         command.env(ROOT_ENV, root).env(MODE_ENV, mode);
         command

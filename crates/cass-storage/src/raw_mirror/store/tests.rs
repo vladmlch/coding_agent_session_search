@@ -82,7 +82,9 @@ fn gh461_capture_cache_survives_fresh_process() {
         return;
     }
 
-    let mut child = std::process::Command::new(std::env::current_exe().expect("test executable"))
+    let mut command = std::process::Command::new(std::env::current_exe().expect("test executable"));
+    cass_connectors::test_support::sanitize_cass_env(&mut command);
+    let mut child = command
         .args([
             "--exact",
             "raw_mirror::tests::gh461_capture_cache_survives_fresh_process",

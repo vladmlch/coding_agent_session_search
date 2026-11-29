@@ -36,6 +36,7 @@ fn assert_staging_empty(data: &Path) {
 
 fn run_usage_peer(test_name: &str, root_variable: &str, fixture: &Path) -> Result<()> {
     let mut command = std::process::Command::new(std::env::current_exe()?);
+    cass_connectors::test_support::sanitize_cass_env(&mut command);
     command
         .args(["--exact", test_name, "--nocapture"])
         .env(root_variable, fixture)

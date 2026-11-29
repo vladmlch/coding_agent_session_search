@@ -34,7 +34,9 @@ fn fixture() -> anyhow::Result<tempfile::TempDir> {
 }
 
 fn run_child(root: &Path, mode: &str, exclusions: &OsStr) -> anyhow::Result<()> {
-    let mut child = Command::new(std::env::current_exe()?)
+    let mut command = Command::new(std::env::current_exe()?);
+    cass_connectors::test_support::sanitize_cass_env(&mut command);
+    let mut child = command
         .args(["--exact", CHILD_TEST, "--nocapture"])
         .current_dir(root)
         .env(CHILD_ROOT, root)

@@ -955,9 +955,11 @@ fn gh497_current_fts_retirement_is_not_rewritten_but_a_stale_one_is() {
         "gh497_current_fts_retirement_is_not_rewritten_but_a_stale_one_is",
     );
     if !matches!(dotenvy::var(CHILD_ENV).as_deref(), Ok("1")) {
-        let output = std::process::Command::new(
+        let mut command = std::process::Command::new(
             std::env::current_exe().expect("current library test executable"),
-        )
+        );
+        cass_connectors::test_support::sanitize_cass_env(&mut command);
+        let output = command
         .args(["--exact", &test_name, "--nocapture"])
         .env(CHILD_ENV, "1")
         .env("CASS_FTS_SHADOW_MAX_MESSAGES", "2")
@@ -1066,9 +1068,11 @@ fn gh497_current_fts_retirement_is_not_rewritten_but_a_stale_one_is() {
 fn fts_shadow_recreation_enforces_bound_with_and_without_retirement_marker() {
     const CHILD_ENV: &str = "CASS_TEST_FTS_RECREATION_BOUND_CHILD";
     if !matches!(dotenvy::var(CHILD_ENV).as_deref(), Ok("1")) {
-        let output = std::process::Command::new(
+        let mut command = std::process::Command::new(
             std::env::current_exe().expect("current library test executable"),
-        )
+        );
+        cass_connectors::test_support::sanitize_cass_env(&mut command);
+        let output = command
         .args([
             "--exact",
             &exact_child_test_name(

@@ -42,7 +42,9 @@ fn snapshot(root: &Path) -> anyhow::Result<BTreeMap<PathBuf, Vec<u8>>> {
 }
 
 fn run_child(root: &Path, mode: &str, exclusions: &str) -> anyhow::Result<()> {
-    let output = Command::new(std::env::current_exe()?)
+    let mut command = Command::new(std::env::current_exe()?);
+    cass_connectors::test_support::sanitize_cass_env(&mut command);
+    let output = command
         .args([
             "--exact",
             "raw_mirror::exclusions::tests::child",
