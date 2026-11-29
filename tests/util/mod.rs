@@ -1,4 +1,3 @@
-#![allow(unused_imports)]
 pub mod doctor_e2e_runner;
 pub mod doctor_fixture;
 pub mod e2e_log;
@@ -33,6 +32,7 @@ pub fn cass_bin() -> String {
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_cass").to_string())
 }
 
+#[allow(unused_imports)]
 pub use cass_test_support::command::{sanitize_assert_cass_command, sanitize_cass_command};
 /// Admit a copied archive through the real CLI before a read-only pack probe.
 /// Checkpoints identify the database path, so copying bytes alone does not
@@ -116,7 +116,6 @@ pub fn seed_codex_session(
     keyword: &str,
     include_assistant: bool,
 ) {
-    use serde_json::json;
     let sessions = codex_home.join("sessions/2026/04/23");
     std::fs::create_dir_all(&sessions).expect("create codex sessions dir");
 
@@ -319,10 +318,6 @@ impl VerboseLogger {
     }
 }
 
-use coding_agent_search::connectors::{
-    NormalizedConversation, NormalizedMessage, NormalizedSnippet,
-};
-use coding_agent_search::model::types::{Conversation, Message, MessageRole, Snippet};
 use coding_agent_search::search::query::{MatchType, SearchHit};
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -411,6 +406,7 @@ impl TempFixtureDir {
     }
 }
 
+#[allow(unused_imports)]
 pub use cass_test_support::fixtures::ConversationFixtureBuilder;
 
 /// Helper to fluently assert `SearchHit` fields in tests.
@@ -525,6 +521,7 @@ macro_rules! assert_logs_not_contain {
     }};
 }
 
+#[allow(unused_imports)]
 pub use cass_test_support::fixtures::{
     fixture_amp, fixture_claude_code, fixture_cline, fixture_codex, fixture_gemini,
     fixture_opencode,
@@ -534,8 +531,10 @@ pub use cass_test_support::fixtures::{
 // Multi-Source Fixture Helpers (P7.6)
 // =============================================================================
 
+#[allow(unused_imports)]
 pub use cass_test_support::fixtures::{MultiSourceConversationBuilder, multi_source_fixtures};
 
+#[allow(unused_imports)]
 pub use cass_test_support::fixtures::SnippetSpec;
 // =============================================================================
 // Deterministic RNG Utilities
