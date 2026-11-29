@@ -22,6 +22,7 @@ use util::cass_bin;
 
 fn base_cmd() -> Command {
     let mut cmd = Command::new(cass_bin());
+    util::sanitize_assert_cass_command(&mut cmd);
     // WS-A.6 (2w1sc): tests here used to read the committed fixture archive in
     // place, and a `search` on a fleet worker spawned a detached
     // `cass index --background` INTO it, ingesting that worker's real
@@ -8752,6 +8753,7 @@ fn seed_codex_session_s0cmk(codex_home: &std::path::Path, filename: &str, keywor
 
 fn isolated_cass_cmd(temp_home: &std::path::Path) -> Command {
     let mut cmd = Command::new(cass_bin());
+    util::sanitize_assert_cass_command(&mut cmd);
     cmd.current_dir(temp_home);
     cmd.env("CASS_IGNORE_SOURCES_CONFIG", "1");
     cmd.env("HOME", temp_home);

@@ -148,6 +148,7 @@ struct Fixture {
 impl Fixture {
     fn cass_command(&self) -> Command {
         let mut cmd = Command::new(cass_bin());
+        util::sanitize_cass_command(&mut cmd);
         cmd.current_dir(&self.home)
             // Hermetic environment: no inherited CASS_*/XDG/HOME. Note that
             // CASS_IGNORE_SOURCES_CONFIG is deliberately absent — the

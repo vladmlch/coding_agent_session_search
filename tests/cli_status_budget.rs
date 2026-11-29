@@ -25,6 +25,7 @@ use util::cass_bin;
 
 fn status_cmd(data_dir: &str) -> Command {
     let mut cmd = Command::new(cass_bin());
+    util::sanitize_assert_cass_command(&mut cmd);
     cmd.env("CASS_IGNORE_SOURCES_CONFIG", "1");
     cmd.args(["status", "--json", "--data-dir", data_dir]);
     cmd
@@ -32,6 +33,7 @@ fn status_cmd(data_dir: &str) -> Command {
 
 fn triage_cmd(data_dir: &str) -> Command {
     let mut cmd = Command::new(cass_bin());
+    util::sanitize_assert_cass_command(&mut cmd);
     cmd.env("CASS_IGNORE_SOURCES_CONFIG", "1");
     cmd.args(["triage", "--json", "--data-dir", data_dir]);
     cmd

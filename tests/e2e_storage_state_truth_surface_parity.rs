@@ -128,6 +128,7 @@ fn build_argv(fixture: &Fixture, base: &[&str]) -> Vec<String> {
 fn cass_command(fixture: &Fixture, argv: &[String]) -> Command {
     let home = &fixture.home;
     let mut cmd = Command::new(util::cass_bin());
+    util::sanitize_cass_command(&mut cmd);
     cmd.args(argv)
         .current_dir(home)
         .env("HOME", home)
