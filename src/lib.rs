@@ -15,8 +15,10 @@ pub use cass_model::{
 };
 
 pub use cass_connectors::{connectors, source_onboarding, sources};
+pub use cass_storage::{bookmarks, franken_sync, raw_mirror, storage};
+#[doc(hidden)]
+pub use cass_storage::__cass_franken_params;
 
-pub mod bookmarks;
 pub mod connector_ingest_diagnostics;
 pub mod conversation_view;
 pub mod crash_replay;
@@ -33,7 +35,6 @@ pub(crate) mod doctor_undo;
 pub mod explainability;
 pub mod export;
 mod followup_coordinates;
-pub mod franken_sync;
 pub mod html_export;
 mod index_result;
 pub mod indexer;
@@ -41,13 +42,11 @@ pub mod pages;
 pub mod policy_registry;
 pub mod privacy_exposure;
 pub mod query_cost_planner;
-pub mod raw_mirror;
 pub(crate) mod recipes_robot_docs;
 pub(crate) mod recovery_support_bundle;
 pub mod root_cause_projection;
 pub mod search;
 pub mod search_quality_eval;
-pub mod storage;
 mod timeline_json;
 pub mod topology_budget;
 pub mod viewer_extensions;

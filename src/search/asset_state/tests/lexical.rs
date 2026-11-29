@@ -1216,7 +1216,7 @@ fn legacy_omp_reclassification_preserves_one_canonical_conversation() -> anyhow:
     use crate::storage::sqlite::{
         LEGACY_OMP_ANALYTICS_CURSOR_CONTEXT_META_KEY, LEGACY_OMP_ANALYTICS_CURSOR_LAST_ID_META_KEY,
         LEGACY_OMP_ANALYTICS_CURSOR_PROCESSED_META_KEY, LegacyOmpReclassificationResult,
-        SqliteStorage, legacy_omp_analytics_pending, tests::set_env_var,
+        SqliteStorage, legacy_omp_analytics_pending, test_support::set_env_var,
     };
 
     let dir = tempfile::TempDir::new()?;
