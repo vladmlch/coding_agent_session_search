@@ -584,6 +584,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-test-support"
+version = "0.11.0"
+dependencies = [
+ "assert_cmd",
+ "cass-connectors",
+ "cass-model",
+ "cass-storage",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "cast"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -804,6 +816,7 @@ dependencies = [
  "cass-connectors",
  "cass-model",
  "cass-storage",
+ "cass-test-support",
  "chrono",
  "clap",
  "clap_complete",
