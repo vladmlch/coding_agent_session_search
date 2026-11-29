@@ -531,6 +531,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-storage"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "cass-connectors",
+ "cass-model",
+ "chrono",
+ "clap",
+ "crc32fast",
+ "crossbeam-channel",
+ "dirs",
+ "dotenvy",
+ "dunce",
+ "franken-agent-detection",
+ "fs2",
+ "glob",
+ "itoa",
+ "libc",
+ "parking_lot",
+ "rand 0.10.1",
+ "rmp-serde",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tracing",
+]
+
+[[package]]
 name = "castaway"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -708,6 +740,7 @@ dependencies = [
  "bytemuck",
  "cass-connectors",
  "cass-model",
+ "cass-storage",
  "chrono",
  "clap",
  "clap_complete",

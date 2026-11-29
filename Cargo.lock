@@ -548,6 +548,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-storage"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "cass-connectors",
+ "cass-model",
+ "chrono",
+ "clap",
+ "crc32fast",
+ "crossbeam-channel",
+ "dirs",
+ "dotenvy",
+ "dunce",
+ "franken-agent-detection",
+ "fs2",
+ "glob",
+ "itoa",
+ "libc",
+ "parking_lot",
+ "rand 0.10.3",
+ "rayon",
+ "rmp-serde",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serial_test",
+ "smallvec",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "walkdir",
+]
+
+[[package]]
 name = "cast"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -767,6 +803,7 @@ dependencies = [
  "bytemuck",
  "cass-connectors",
  "cass-model",
+ "cass-storage",
  "chrono",
  "clap",
  "clap_complete",
