@@ -2,6 +2,59 @@ use super::super::*;
 use super::RawMirrorTraceBuffer;
 
 #[test]
+fn gh33_storage_trace_keeps_legacy_target() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let data = temp.path().join("data");
+    let source = temp.path().join("gh33-session.jsonl");
+    fs::write(&source, b"{\"message\":\"legacy target\"}\n")?;
+    let bytes = Arc::new(Mutex::new(Vec::new()));
+    let writer = RawMirrorTraceBuffer(Arc::clone(&bytes));
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_ansi(false)
+        .with_env_filter(tracing_subscriber::EnvFilter::new(
+            "coding_agent_search::raw_mirror::store::io=trace",
+        ))
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, || -> Result<()> {
+        let _observer = observe_raw_mirror_io(Arc::new(|| {}), Arc::new(|| false));
+        policy::capture_default(
+            RawMirrorCaptureInput {
+                data_dir: &data,
+                provider: "codex",
+                source_id: "local",
+                origin_kind: "local",
+                origin_host: None,
+                source_path: &source,
+                db_links: &[],
+            },
+            policy::RawMirrorRetentionPolicy {
+                max_bytes: 1024 * 1024,
+                min_free_bytes: 0,
+            },
+        )?;
+        Ok(())
+    })?;
+    let log = String::from_utf8(bytes.lock().unwrap().clone())?;
+    let events = log
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    assert!(
+        events.iter().any(|event| {
+            event["target"] == "coding_agent_search::raw_mirror::store::io"
+                && event["level"] == "TRACE"
+                && event["fields"]["operation"] == "fstat_source"
+                && event["fields"]["path"] == source.display().to_string()
+        }),
+        "missing legacy-target TRACE fstat_source event for {}; log:\n{log}",
+        source.display()
+    );
+    Ok(())
+}
+
+#[test]
 fn gh538_capture_and_link_publication_trace_real_operation_paths() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let data = temp.path().join("data");
