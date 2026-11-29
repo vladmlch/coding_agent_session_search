@@ -62,6 +62,17 @@ class IncludeFormatTests(unittest.TestCase):
         errors = module.inventory_errors(repo)
         self.assertTrue(any("not a file" in error for error in errors), errors)
 
+    def test_each_include_file_positive_and_missing_negative(self):
+        for rel in module.EXPECTED:
+            with self.subTest(include=rel):
+                repo = self.fixture()
+                self.assertEqual(module.inventory_errors(repo), [])
+                target = repo / rel
+                backup = target.with_suffix(target.suffix + ".moved")
+                target.rename(backup)
+                errors = module.inventory_errors(repo)
+                self.assertTrue(any(rel in error and "not a file" in error for error in errors), errors)
+
     def test_unknown_include_is_an_error(self):
         repo = self.fixture()
         extra = repo / "crates/cass-storage/src/raw_mirror/extra.rs"
