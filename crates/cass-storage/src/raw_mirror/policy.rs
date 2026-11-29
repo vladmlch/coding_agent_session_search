@@ -869,7 +869,7 @@ pub fn capture_default(
 mod retention {
     include!("retention.rs");
 }
+pub use retention::maintain_while_index_owned;
 pub use retention::{
     RawMirrorAutomaticRetention, RawMirrorMaintenanceReport, maintain_before_index,
 };
-pub use retention::maintain_while_index_owned;

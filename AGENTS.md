@@ -100,7 +100,7 @@ We only use **Cargo** in this project, NEVER any other package manager.
 
 - **Edition:** Rust 2024 (dated nightly pinned by `rust-toolchain.toml`)
 - **Dependency versions:** Caret minimums resolved through the committed `Cargo.lock`. rusqlite, Asupersync, Frankensearch, FAD, FrankenTUI and toon use exact `=` pins (see the dependency source contract below). `sysinfo`, `libc` and the dev-only `tokenizers` use `*`
-- **Configuration:** root Cargo.toml workspace. The root package remains `coding-agent-search`; `crates/cass-model` is the extracted L0 model crate. Shared dependency versions live in `[workspace.dependencies]`; do not duplicate or weaken pins in member manifests
+- **Configuration:** root Cargo.toml workspace. The root package remains `coding-agent-search`; `crates/cass-model` is the extracted L0 model crate, `crates/cass-connectors` the L1 connector crate, `crates/cass-storage` the L2 storage crate, and `crates/cass-test-support` the internal test-fixture crate. Shared dependency versions live in `[workspace.dependencies]`; do not duplicate or weaken pins in member manifests
 - **Unsafe code:** Forbidden as a general tool. Tightly scoped, narrowly audited `unsafe` is allowed only where it is unavoidable (e.g., the few Rust 2024 `std::env::set_var`/`remove_var` calls at controlled startup/teardown, or unavoidable FFI with no safe wrapper). Unsafe cross-thread connection wrappers and unjustified `Send`/`Sync` impls remain prohibited and must be UBS-gated.
 
 ### Async Runtime: asupersync
@@ -819,29 +819,38 @@ coding_agent_session_search/
 │   │   ├── Cargo.toml            # Member manifest; shares workspace dependency pins
 │   │   └── src/
 │   │       └── model/            # Data models and CLI error-kind vocabulary
-│   └── cass-connectors/          # Extracted L1 connector crate (`cass-connectors`)
-│       ├── Cargo.toml            # Member manifest; shares workspace dependency pins
+│   ├── cass-connectors/          # Extracted L1 connector crate (`cass-connectors`)
+│   │   ├── Cargo.toml            # Member manifest; shares workspace dependency pins
+│   │   └── src/
+│   │       ├── connectors/       # Connector wrappers + CASS-specific scan logic
+│   │       ├── sources/          # Local source config/provenance
+│   │       └── source_onboarding/ # Source onboarding and provider policy mapping
+│   ├── cass-storage/             # Extracted L2 storage crate (`cass-storage`)
+│   │   ├── Cargo.toml            # Member manifest; shares workspace dependency pins
+│   │   └── src/
+│   │       ├── storage/          # SQLite persistence (rusqlite)
+│   │       ├── raw_mirror/       # Raw-record mirror ingestion/storage support
+│   │       ├── franken_sync/     # Synchronous database compatibility facade
+│   │       └── bookmarks.rs      # Session bookmarking
+│   └── cass-test-support/        # Internal test fixtures (`cass-test-support`)
+│       ├── Cargo.toml            # publish=false member manifest
 │       └── src/
-│           ├── connectors/       # Connector wrappers + CASS-specific scan logic
-│           ├── sources/          # Local source config/provenance
-│           └── source_onboarding/ # Source onboarding and provider policy mapping
+│           ├── fixtures.rs       # Conversation and multi-source fixture builders
+│           ├── database.rs       # Legacy database fixture helpers
+│           └── command.rs        # Test subprocess environment adapters
 ├── src/
 │   ├── main.rs                   # Entry point (binary: cass)
 │   ├── lib.rs                    # Library root + public facade re-exports
 │   ├── search/                   # Search engine (delegates to frankensearch)
 │   ├── indexer/                  # Session indexing pipeline
-│   ├── storage/                  # SQLite persistence (rusqlite)
 │   ├── pages/                    # Web pages generation
 │   ├── pages_assets/             # Static assets for pages
 │   ├── html_export/              # Self-contained HTML export
 │   ├── daemon/                   # Background search daemon
-│   ├── raw_mirror/               # Raw-record mirror ingestion/storage support
 │   ├── logical_archive/          # Canonical archive maintenance
 │   ├── lib_doctor/               # Doctor diagnostics and repair implementation
 │   ├── viewer_bridge/            # Viewer projection bridge
 │   ├── viewer_extensions/        # Provider-specific viewer fact extraction
-│   ├── bookmarks.rs              # Session bookmarking
-│   ├── encryption.rs             # AES-GCM encryption helpers
 │   └── export.rs                 # Export pipeline facade
 ├── tests/                        # Integration + E2E tests
 ├── benches/                      # Criterion benchmarks

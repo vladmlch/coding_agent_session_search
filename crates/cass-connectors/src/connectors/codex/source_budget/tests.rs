@@ -320,7 +320,11 @@ fn late_size_rejection_of_one_merged_segment_withdraws_the_whole_thread() -> Res
     ));
     for (path, text, ts) in [
         (&original, "merged first question", "2026-11-12T21:40:20Z"),
-        (&continuation, "merged second question", "2026-11-12T21:47:20Z"),
+        (
+            &continuation,
+            "merged second question",
+            "2026-11-12T21:47:20Z",
+        ),
     ] {
         std::fs::write(
             path,

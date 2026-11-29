@@ -312,9 +312,7 @@ impl Connection {
     /// Open an existing database read-only *in place* (`SQLITE_OPEN_READ_ONLY |
     /// SQLITE_OPEN_NO_MUTEX`, without `readonly_shm=1` and without snapshot
     /// copying) for reader pools paired with in-process writers.
-    pub fn open_in_place_readonly_for_pool(
-        path: impl AsRef<str>,
-    ) -> Result<Self, FrankenError> {
+    pub fn open_in_place_readonly_for_pool(path: impl AsRef<str>) -> Result<Self, FrankenError> {
         Self::open_with_flags_inner(
             path.as_ref(),
             compat::OpenFlags::SQLITE_OPEN_READ_ONLY | compat::OpenFlags::SQLITE_OPEN_NO_MUTEX,

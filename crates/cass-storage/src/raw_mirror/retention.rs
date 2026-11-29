@@ -19,20 +19,27 @@ impl RawMirrorAutomaticRetention {
             anyhow::bail!("CASS_RAW_MIRROR_KEEP_LATEST must be at least 1");
         }
         let hold = byte_setting("CASS_RAW_MIRROR_SAFETY_HOLD_DOWN_SECS", 6 * 60 * 60)?;
-        let safety_hold_down_ms = hold.checked_mul(1000)
+        let safety_hold_down_ms = hold
+            .checked_mul(1000)
             .and_then(|ms| i64::try_from(ms).ok())
             .ok_or_else(|| anyhow!("CASS_RAW_MIRROR_SAFETY_HOLD_DOWN_SECS is too large"))?;
         let tags = match dotenvy::var("CASS_RAW_MIRROR_KEEP_TAGS") {
             Ok(tags) => tags,
-            Err(dotenvy::Error::EnvVar(std::env::VarError::NotPresent)) => "keep,pinned,recovery".to_string(),
+            Err(dotenvy::Error::EnvVar(std::env::VarError::NotPresent)) => {
+                "keep,pinned,recovery".to_string()
+            }
             Err(error) => return Err(error.into()),
         };
         Ok(Self {
             capture: RawMirrorRetentionPolicy::from_env()?,
             keep_latest,
             safety_hold_down_ms,
-            keep_tags: tags.split(',').map(str::trim).filter(|tag| !tag.is_empty())
-                .map(ToOwned::to_owned).collect(),
+            keep_tags: tags
+                .split(',')
+                .map(str::trim)
+                .filter(|tag| !tag.is_empty())
+                .map(ToOwned::to_owned)
+                .collect(),
         })
     }
 }
@@ -77,7 +84,10 @@ fn automatic_retention_policy_from_env() -> Result<Option<RawMirrorAutomaticRete
         return Ok(None);
     }
     if let Ok(value) = dotenvy::var("CASS_RAW_MIRROR_AUTO_PRUNE")
-        && matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off")
+        && matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
+        )
     {
         return Ok(None);
     }
@@ -97,8 +107,14 @@ fn content_chunks(manifest: &RawMirrorManifestFile) -> Vec<RawMirrorChunkRef> {
 
 // Skip equal full chunks by their already-verified content address. Only a
 // changing tail (or a legacy whole-blob/chunk boundary) needs byte comparison.
-fn preserved_prefix(root: &Path, old: &RawMirrorManifestFile, new: &RawMirrorManifestFile) -> Result<bool> {
-    if old.source_size_bytes > new.source_size_bytes { return Ok(false); }
+fn preserved_prefix(
+    root: &Path,
+    old: &RawMirrorManifestFile,
+    new: &RawMirrorManifestFile,
+) -> Result<bool> {
+    if old.source_size_bytes > new.source_size_bytes {
+        return Ok(false);
+    }
     let left = content_chunks(old);
     let right = content_chunks(new);
     let (mut i, mut j, mut a, mut b) = (0_usize, 0_usize, 0_u64, 0_u64);
@@ -107,15 +123,37 @@ fn preserved_prefix(root: &Path, old: &RawMirrorManifestFile, new: &RawMirrorMan
     let mut right_bytes = [0_u8; 64 * 1024];
     while compared < old.source_size_bytes {
         raw_mirror_checkpoint()?;
-        let l = left.get(i).ok_or_else(|| anyhow!("short old raw-mirror content"))?;
-        let r = right.get(j).ok_or_else(|| anyhow!("short successor raw-mirror content"))?;
-        let remaining_left = l.blob_size_bytes.checked_sub(a).ok_or_else(|| anyhow!("invalid chunk offset"))?;
-        let remaining_right = r.blob_size_bytes.checked_sub(b).ok_or_else(|| anyhow!("invalid chunk offset"))?;
-        if remaining_left == 0 { i += 1; a = 0; continue; }
-        if remaining_right == 0 { j += 1; b = 0; continue; }
-        let length = remaining_left.min(remaining_right).min(old.source_size_bytes - compared);
+        let l = left
+            .get(i)
+            .ok_or_else(|| anyhow!("short old raw-mirror content"))?;
+        let r = right
+            .get(j)
+            .ok_or_else(|| anyhow!("short successor raw-mirror content"))?;
+        let remaining_left = l
+            .blob_size_bytes
+            .checked_sub(a)
+            .ok_or_else(|| anyhow!("invalid chunk offset"))?;
+        let remaining_right = r
+            .blob_size_bytes
+            .checked_sub(b)
+            .ok_or_else(|| anyhow!("invalid chunk offset"))?;
+        if remaining_left == 0 {
+            i += 1;
+            a = 0;
+            continue;
+        }
+        if remaining_right == 0 {
+            j += 1;
+            b = 0;
+            continue;
+        }
+        let length = remaining_left
+            .min(remaining_right)
+            .min(old.source_size_bytes - compared);
         if a == 0 && b == 0 && l.blob_size_bytes == r.blob_size_bytes {
-            if l.blob_blake3 != r.blob_blake3 { return Ok(false); }
+            if l.blob_blake3 != r.blob_blake3 {
+                return Ok(false);
+            }
             compared += length;
             a += length;
             b += length;
@@ -142,7 +180,9 @@ fn preserved_prefix(root: &Path, old: &RawMirrorManifestFile, new: &RawMirrorMan
             raw_mirror_io("read_retention_prefix", &new_path, || {
                 new_file.read_exact(&mut right_bytes[..count])
             })?;
-            if left_bytes[..count] != right_bytes[..count] { return Ok(false); }
+            if left_bytes[..count] != right_bytes[..count] {
+                return Ok(false);
+            }
             remaining -= count as u64;
         }
         compared += length;
@@ -166,20 +206,41 @@ fn ordinary_capture(manifest: &RawMirrorManifestFile) -> bool {
 // the walk cannot model, is admitted so that verification and the real
 // comparison still decide it.
 fn prefix_admissible_by_manifest(old: &RawMirrorManifestFile, new: &RawMirrorManifestFile) -> bool {
-    if old.source_size_bytes > new.source_size_bytes { return false; }
+    if old.source_size_bytes > new.source_size_bytes {
+        return false;
+    }
     let left = content_chunks(old);
     let right = content_chunks(new);
     let (mut i, mut j, mut a, mut b) = (0_usize, 0_usize, 0_u64, 0_u64);
     let mut compared = 0_u64;
     while compared < old.source_size_bytes {
-        let (Some(l), Some(r)) = (left.get(i), right.get(j)) else { return true; };
-        let (Some(remaining_left), Some(remaining_right)) =
-            (l.blob_size_bytes.checked_sub(a), r.blob_size_bytes.checked_sub(b))
-        else { return true; };
-        if remaining_left == 0 { i += 1; a = 0; continue; }
-        if remaining_right == 0 { j += 1; b = 0; continue; }
-        let length = remaining_left.min(remaining_right).min(old.source_size_bytes - compared);
-        if a == 0 && b == 0 && l.blob_size_bytes == r.blob_size_bytes && l.blob_blake3 != r.blob_blake3 {
+        let (Some(l), Some(r)) = (left.get(i), right.get(j)) else {
+            return true;
+        };
+        let (Some(remaining_left), Some(remaining_right)) = (
+            l.blob_size_bytes.checked_sub(a),
+            r.blob_size_bytes.checked_sub(b),
+        ) else {
+            return true;
+        };
+        if remaining_left == 0 {
+            i += 1;
+            a = 0;
+            continue;
+        }
+        if remaining_right == 0 {
+            j += 1;
+            b = 0;
+            continue;
+        }
+        let length = remaining_left
+            .min(remaining_right)
+            .min(old.source_size_bytes - compared);
+        if a == 0
+            && b == 0
+            && l.blob_size_bytes == r.blob_size_bytes
+            && l.blob_blake3 != r.blob_blake3
+        {
             return false;
         }
         compared += length;
@@ -224,7 +285,9 @@ impl RetentionVerification {
         // Blob hashes alone are insufficient: the saved descriptor must also
         // agree with the manifest and the concatenated content hash. Reuse the
         // streaming recovery verifier, including its 64 KiB buffers.
-        let data_dir = root.parent().and_then(Path::parent)
+        let data_dir = root
+            .parent()
+            .and_then(Path::parent)
             .ok_or_else(|| anyhow!("raw-mirror root has no data directory"))?;
         self.current = manifest.manifest_id.clone();
         verify_source_capture_observed(data_dir, &manifest.manifest_id, &mut |bytes| {
@@ -258,12 +321,19 @@ impl RetentionVerification {
 
 fn source_key(manifest: &RawMirrorManifestFile) -> Result<String> {
     Ok(serde_json::to_string(&(
-        &manifest.provider, &manifest.source_id, &manifest.origin_kind,
-        &manifest.origin_host, &manifest.original_path_blake3,
+        &manifest.provider,
+        &manifest.source_id,
+        &manifest.origin_kind,
+        &manifest.origin_host,
+        &manifest.original_path_blake3,
     ))?)
 }
 
-fn maintain(data_dir: &Path, policy: &RawMirrorAutomaticRetention, now: i64) -> Result<RawMirrorMaintenanceReport> {
+fn maintain(
+    data_dir: &Path,
+    policy: &RawMirrorAutomaticRetention,
+    now: i64,
+) -> Result<RawMirrorMaintenanceReport> {
     maintain_with_index_lease(data_dir, policy, now, None)
 }
 
@@ -284,7 +354,9 @@ fn maintain_with_index_lease(
     }
     let root = raw_mirror_root(data_dir);
     match raw_mirror_symlink_metadata(&root) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(RawMirrorMaintenanceReport::default()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(RawMirrorMaintenanceReport::default());
+        }
         Err(error) => return Err(error.into()),
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
             anyhow::bail!("refusing automatic retention on an invalid mirror root");
@@ -302,31 +374,48 @@ fn maintain_with_index_lease(
     let used = measured_usage(&root)?;
     let available = raw_mirror_io("available_space", &root, || fs2::available_space(&root))?;
     let mut result = RawMirrorMaintenanceReport {
-        used_bytes_before: used, used_bytes_after: used, available_bytes_after: available,
+        used_bytes_before: used,
+        used_bytes_after: used,
+        available_bytes_after: available,
         ..RawMirrorMaintenanceReport::default()
     };
     let inventory = collect_prune_manifests(&root)?;
-    let physical: HashMap<_, _> = collect_raw_mirror_physical_blobs(&root)?.into_iter()
-        .map(|blob| (blob.relative_path.clone(), blob)).collect();
+    let physical: HashMap<_, _> = collect_raw_mirror_physical_blobs(&root)?
+        .into_iter()
+        .map(|blob| (blob.relative_path.clone(), blob))
+        .collect();
     for manifest in &inventory {
         raw_mirror_checkpoint()?;
         for reference in &manifest.blob_references {
-            let blob = physical.get(&reference.blob_relative_path)
-                .ok_or_else(|| anyhow!("automatic retention refused: a referenced blob is missing"))?;
-            if blob.blob_blake3 != reference.blob_blake3 || blob.size_bytes != reference.blob_size_bytes {
+            let blob = physical.get(&reference.blob_relative_path).ok_or_else(|| {
+                anyhow!("automatic retention refused: a referenced blob is missing")
+            })?;
+            if blob.blob_blake3 != reference.blob_blake3
+                || blob.size_bytes != reference.blob_size_bytes
+            {
                 anyhow::bail!("automatic retention refused: a referenced blob has drifted");
             }
         }
     }
-    let mut protected = pinned_prune_manifest_ids(data_dir, &inventory, &policy.keep_tags,
-        policy.safety_hold_down_ms, now)?;
+    let mut protected = pinned_prune_manifest_ids(
+        data_dir,
+        &inventory,
+        &policy.keep_tags,
+        policy.safety_hold_down_ms,
+        now,
+    )?;
     let mut manifests = HashMap::new();
     let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for item in &inventory {
         raw_mirror_checkpoint()?;
         let manifest = read_validated_raw_mirror_manifest(&root, &item.manifest_id)?;
-        groups.entry(source_key(&manifest)?).or_default().push(item.manifest_id.clone());
-        if !ordinary_capture(&manifest) { protected.insert(item.manifest_id.clone()); }
+        groups
+            .entry(source_key(&manifest)?)
+            .or_default()
+            .push(item.manifest_id.clone());
+        if !ordinary_capture(&manifest) {
+            protected.insert(item.manifest_id.clone());
+        }
         manifests.insert(item.manifest_id.clone(), manifest);
     }
     // Inventory is oldest first; reverse only within the exact origin identity.
@@ -335,7 +424,8 @@ fn maintain_with_index_lease(
         ids.sort_by(|left, right| {
             let a = &manifests[left];
             let b = &manifests[right];
-            b.captured_at_ms.cmp(&a.captured_at_ms)
+            b.captured_at_ms
+                .cmp(&a.captured_at_ms)
                 .then_with(|| b.source_size_bytes.cmp(&a.source_size_bytes))
                 .then_with(|| right.cmp(left))
         });
@@ -348,15 +438,23 @@ fn maintain_with_index_lease(
         let anchors: Vec<_> = ids.iter().filter(|id| protected.contains(*id)).collect();
         for id in ids {
             raw_mirror_checkpoint()?;
-            if protected.contains(id) { continue; }
+            if protected.contains(id) {
+                continue;
+            }
             let old = &manifests[id];
             for successor in &anchors {
                 let new = &manifests[*successor];
-                if !ordinary_capture(new) || new.captured_at_ms < old.captured_at_ms
-                    || new.source_size_bytes < old.source_size_bytes { continue; }
+                if !ordinary_capture(new)
+                    || new.captured_at_ms < old.captured_at_ms
+                    || new.source_size_bytes < old.source_size_bytes
+                {
+                    continue;
+                }
                 // A pair whose recorded digests already rule out a prefix can
                 // never retire `old`, so neither capture is hashed for it.
-                if !prefix_admissible_by_manifest(old, new) { continue; }
+                if !prefix_admissible_by_manifest(old, new) {
+                    continue;
+                }
                 verification.verify(&root, old)?;
                 verification.verify(&root, new)?;
                 if preserved_prefix(&root, old, new)? {
@@ -382,41 +480,72 @@ fn maintain_with_index_lease(
     for item in &inventory {
         raw_mirror_checkpoint()?;
         for reference in &item.blob_references {
-            let entry = references.entry(reference.blob_relative_path.clone())
+            let entry = references
+                .entry(reference.blob_relative_path.clone())
                 .or_insert_with(|| (reference.clone(), false));
             if entry.0.blob_blake3 != reference.blob_blake3
-                || entry.0.blob_size_bytes != reference.blob_size_bytes {
+                || entry.0.blob_size_bytes != reference.blob_size_bytes
+            {
                 anyhow::bail!("raw-mirror manifests disagree about a shared blob");
             }
             entry.1 |= !selected.contains_key(&item.manifest_id);
         }
     }
     let mut report = RawMirrorPruneReport {
-        initialized: true, root_path: root.display().to_string(), mode: "apply".to_string(),
-        manifest_count: inventory.len() as u64, unique_blob_count: references.len() as u64,
-        current_blob_bytes: references.values().map(|(reference, _)| reference.blob_size_bytes)
+        initialized: true,
+        root_path: root.display().to_string(),
+        mode: "apply".to_string(),
+        manifest_count: inventory.len() as u64,
+        unique_blob_count: references.len() as u64,
+        current_blob_bytes: references
+            .values()
+            .map(|(reference, _)| reference.blob_size_bytes)
             .fold(0, u64::saturating_add),
-        providers: Vec::new(), source_path: None, scope_blob_bytes: None,
-        orphan_blob_count: 0, orphan_blob_bytes: 0,
-        safety_hold_down_ms: policy.safety_hold_down_ms, keep_tags: policy.keep_tags.clone(),
+        providers: Vec::new(),
+        source_path: None,
+        scope_blob_bytes: None,
+        orphan_blob_count: 0,
+        orphan_blob_bytes: 0,
+        safety_hold_down_ms: policy.safety_hold_down_ms,
+        keep_tags: policy.keep_tags.clone(),
         keep_latest: Some(policy.keep_latest),
         pinned_manifest_count: result.protected_manifests,
-        pinned_blob_count: references.values().filter(|(_, retained)| *retained).count() as u64,
-        planned_manifest_count: selected.len() as u64, planned_blob_count: 0, planned_reclaim_bytes: 0,
+        pinned_blob_count: references
+            .values()
+            .filter(|(_, retained)| *retained)
+            .count() as u64,
+        planned_manifest_count: selected.len() as u64,
+        planned_blob_count: 0,
+        planned_reclaim_bytes: 0,
         planned_staging_count: 0,
-        applied_manifest_count: 0, applied_blob_count: 0, applied_staging_count: 0, applied_reclaim_bytes: 0,
-        audit_log_path: None, omitted_entry_count: 0, entries: Vec::new(),
+        applied_manifest_count: 0,
+        applied_blob_count: 0,
+        applied_staging_count: 0,
+        applied_reclaim_bytes: 0,
+        audit_log_path: None,
+        omitted_entry_count: 0,
+        entries: Vec::new(),
     };
     for item in &inventory {
         raw_mirror_checkpoint()?;
         if let Some(successor) = selected.get(&item.manifest_id) {
             let old = &manifests[&item.manifest_id];
             report.entries.push(RawMirrorPruneEntry {
-                kind: "manifest".to_string(), path: item.relative_path.clone(),
-                blob_blake3: Some(item.blob_blake3.clone()), manifest_blake3: Some(item.manifest_blake3.clone()),
-                size_bytes: item.size_bytes, applied: false,
-                reason: format!("automatic: verified {}-byte prefix of retained manifest {}; content_blake3={}",
-                    old.source_size_bytes, successor, old.verification.content_blake3.as_deref().unwrap_or("unknown")),
+                kind: "manifest".to_string(),
+                path: item.relative_path.clone(),
+                blob_blake3: Some(item.blob_blake3.clone()),
+                manifest_blake3: Some(item.manifest_blake3.clone()),
+                size_bytes: item.size_bytes,
+                applied: false,
+                reason: format!(
+                    "automatic: verified {}-byte prefix of retained manifest {}; content_blake3={}",
+                    old.source_size_bytes,
+                    successor,
+                    old.verification
+                        .content_blake3
+                        .as_deref()
+                        .unwrap_or("unknown")
+                ),
             });
         }
     }
@@ -425,14 +554,21 @@ fn maintain_with_index_lease(
         if !retained {
             report.planned_blob_count += 1;
             report.entries.push(RawMirrorPruneEntry {
-                kind: "blob".to_string(), path: path.clone(),
-                blob_blake3: Some(reference.blob_blake3.clone()), manifest_blake3: None,
-                size_bytes: reference.blob_size_bytes, applied: false,
-                reason: "automatic: all referencing snapshots have verified retained successors".to_string(),
+                kind: "blob".to_string(),
+                path: path.clone(),
+                blob_blake3: Some(reference.blob_blake3.clone()),
+                manifest_blake3: None,
+                size_bytes: reference.blob_size_bytes,
+                applied: false,
+                reason: "automatic: all referencing snapshots have verified retained successors"
+                    .to_string(),
             });
         }
     }
-    report.planned_reclaim_bytes = report.entries.iter().map(|entry| entry.size_bytes)
+    report.planned_reclaim_bytes = report
+        .entries
+        .iter()
+        .map(|entry| entry.size_bytes)
         .fold(0, u64::saturating_add);
     for entry in &report.entries {
         let target = join_validated_relative(&root, &entry.path)?;

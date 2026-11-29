@@ -286,10 +286,7 @@ impl FrankenStorage {
     /// #439: install (or, with `None`, clear) the liveness callback that
     /// fallback-FTS shadow maintenance invokes once per streamed page. See
     /// the `fts_maintenance_heartbeat` field.
-    pub fn set_fts_maintenance_heartbeat(
-        &self,
-        heartbeat: Option<Box<dyn Fn() + Send + Sync>>,
-    ) {
+    pub fn set_fts_maintenance_heartbeat(&self, heartbeat: Option<Box<dyn Fn() + Send + Sync>>) {
         *self.fts_maintenance_heartbeat.lock() = heartbeat;
     }
 
@@ -487,10 +484,7 @@ impl FrankenStorage {
         )
     }
 
-    pub fn record_daily_stats_archive_fingerprint(
-        &self,
-        archive_fingerprint: &str,
-    ) -> Result<()> {
+    pub fn record_daily_stats_archive_fingerprint(&self, archive_fingerprint: &str) -> Result<()> {
         self.conn
             .execute_compat(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, ?2)",

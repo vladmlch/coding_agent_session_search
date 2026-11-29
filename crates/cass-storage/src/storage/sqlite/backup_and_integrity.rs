@@ -175,9 +175,7 @@ fn lenient_integer_column(
 /// Map one row of the recovery listing (column order as in
 /// [`FrankenStorage::list_conversations_for_recovery`](super::storage_core::FrankenStorage::list_conversations_for_recovery)) without letting a
 /// schema/type disagreement fail the page.
-pub fn recovery_conversation_row_from_lenient_columns(
-    row: &FrankenRow,
-) -> RecoveryConversationRow {
+pub fn recovery_conversation_row_from_lenient_columns(row: &FrankenRow) -> RecoveryConversationRow {
     let id = match row.get(0) {
         Some(SqliteValue::Integer(id)) => *id,
         other => {
@@ -1348,9 +1346,7 @@ fn bundle_total_bytes(root_path: &Path) -> u64 {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn discover_historical_database_bundles(
-    db_path: &Path,
-) -> Vec<HistoricalDatabaseBundle> {
+pub fn discover_historical_database_bundles(db_path: &Path) -> Vec<HistoricalDatabaseBundle> {
     let mut bundles: Vec<_> = historical_bundle_root_paths(db_path)
         .into_iter()
         .filter(|root| root.exists())

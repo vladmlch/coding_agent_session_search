@@ -975,11 +975,63 @@ checksum = "same-name-dependency"
     }
 
     #[test]
+    fn member_manifests_and_storage_and_test_support_sources_are_contract_inputs() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "crates/cass-storage/Cargo.toml",
+            b"[package]\nname = \"cass-storage\"\nversion = \"0.11.0\"\n\n[features]\ndefault = []\n",
+        );
+        fixture.write("crates/cass-storage/src/storage/sqlite.rs", b"storage-v1");
+        fixture.write(
+            "crates/cass-test-support/Cargo.toml",
+            b"[package]\nname = \"cass-test-support\"\nversion = \"0.11.0\"\n\n[features]\ndefault = []\n",
+        );
+        fixture.write("crates/cass-test-support/src/fixtures.rs", b"fixtures-v1");
+        let original = fixture.stream(&[]);
+
+        let mut watched = BTreeSet::new();
+        emit_contract(
+            &fixture.0,
+            [],
+            |_| {},
+            |path| {
+                watched.insert(path.to_path_buf());
+            },
+        )
+        .unwrap();
+        for path in [
+            "crates/cass-storage/Cargo.toml",
+            "crates/cass-storage/src",
+            "crates/cass-storage/src/storage",
+            "crates/cass-test-support/Cargo.toml",
+            "crates/cass-test-support/src",
+        ] {
+            assert!(watched.contains(Path::new(path)), "missing watch {path}");
+        }
+
+        fixture.write("crates/cass-storage/src/storage/sqlite.rs", b"storage-v2");
+        assert_ne!(fixture.stream(&[]), original, "storage source bytes");
+        fixture.write("crates/cass-test-support/src/fixtures.rs", b"fixtures-v2");
+        assert_ne!(fixture.stream(&[]), original, "test-support source bytes");
+
+        fixture.write(
+            "crates/cass-storage/Cargo.toml",
+            b"[package]\nname = \"cass-storage\"\nversion = \"0.11.0\"\n\n[features]\ndefault = []\ntest-support = []\n",
+        );
+        assert_ne!(fixture.stream(&[]), original, "storage feature change");
+        fixture.write(
+            "crates/cass-test-support/Cargo.toml",
+            b"[package]\nname = \"cass-test-support\"\nversion = \"0.11.1\"\n\n[features]\ndefault = []\n",
+        );
+        assert_ne!(fixture.stream(&[]), original, "test-support version change");
+    }
+
+    #[test]
     fn workspace_internal_cass_crates_allow_source_none_while_external_path_deps_block_reuse() {
         let fixture = Fixture::new();
         fixture.write(
             "Cargo.toml",
-            b"[workspace]\nmembers = [\"crates/cass-model\", \"crates/cass-connectors\", \"crates/cass-storage\"]\n\
+            b"[workspace]\nmembers = [\"crates/cass-model\", \"crates/cass-connectors\", \"crates/cass-storage\", \"crates/cass-test-support\"]\n\
               [workspace.package]\nversion = \"0.11.0\"\n\
               [package]\nname = \"coding-agent-search\"\nversion.workspace = true\n",
         );
@@ -995,6 +1047,10 @@ checksum = "same-name-dependency"
             "crates/cass-storage/Cargo.toml",
             b"[package]\nname = \"cass-storage\"\nversion = \"0.11.0\"\n",
         );
+        fixture.write(
+            "crates/cass-test-support/Cargo.toml",
+            b"[package]\nname = \"cass-test-support\"\nversion = \"0.11.0\"\n",
+        );
         // Non-cass-* directory under crates/ must not be exempted.
         fixture.write(
             "crates/external-helper/Cargo.toml",
@@ -1005,6 +1061,7 @@ checksum = "same-name-dependency"
         assert!(ws_packages.contains(&("cass-model".to_string(), "0.11.0".to_string())));
         assert!(ws_packages.contains(&("cass-connectors".to_string(), "0.11.0".to_string())));
         assert!(ws_packages.contains(&("cass-storage".to_string(), "0.11.0".to_string())));
+        assert!(ws_packages.contains(&("cass-test-support".to_string(), "0.11.0".to_string())));
         assert!(!ws_packages.contains(&("external-helper".to_string(), "0.11.0".to_string())));
 
         let model_blocks = |name, version, source| {
@@ -1036,6 +1093,7 @@ checksum = "same-name-dependency"
         assert!(!blocks(Some("cass-model"), Some("0.11.0"), None));
         assert!(!blocks(Some("cass-connectors"), Some("0.11.0"), None));
         assert!(!blocks(Some("cass-storage"), Some("0.11.0"), None));
+        assert!(!blocks(Some("cass-test-support"), Some("0.11.0"), None));
         assert!(blocks(Some("cass-model"), Some("0.10.0"), None));
         assert!(blocks(Some("cass-unlisted"), Some("0.11.0"), None));
         assert!(blocks(Some("external-helper"), Some("0.11.0"), None));

@@ -342,9 +342,7 @@ where
     ))
 }
 
-pub fn error_message_indicates_populated_fts_shadow_without_rowid_reload(
-    message: &str,
-) -> bool {
+pub fn error_message_indicates_populated_fts_shadow_without_rowid_reload(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     let mentions_populated_without_rowid_shadow = (lower
         .contains("loading populated without rowid table")
@@ -916,10 +914,7 @@ impl FrankenStorage {
         Self::open_strict_readonly_with_timeout(path, DOCTOR_MUTATION_DB_OPEN_LOCK_TIMEOUT)
     }
 
-    pub fn open_strict_readonly_with_timeout(
-        path: &Path,
-        timeout: Duration,
-    ) -> Result<Self> {
+    pub fn open_strict_readonly_with_timeout(path: &Path, timeout: Duration) -> Result<Self> {
         let path_str = path.to_string_lossy().to_string();
         // The caller supplies one end-to-end admission/open budget. Starting
         // the deadline after the doctor guard was acquired allowed a busy

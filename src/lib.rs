@@ -15,9 +15,9 @@ pub use cass_model::{
 };
 
 pub use cass_connectors::{connectors, source_onboarding, sources};
-pub use cass_storage::{bookmarks, franken_sync, raw_mirror, storage};
 #[doc(hidden)]
 pub use cass_storage::__cass_franken_params;
+pub use cass_storage::{bookmarks, franken_sync, raw_mirror, storage};
 
 pub mod connector_ingest_diagnostics;
 pub mod conversation_view;

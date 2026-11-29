@@ -48,9 +48,7 @@ pub use types::{
 pub use io::{RawMirrorIoScope, observe_raw_mirror_io, raw_mirror_io_snapshot};
 #[cfg(test)]
 pub use manifest::capture_source_file_with_chunk_policy;
-pub use manifest::{
-    read_source_bytes, verify_source_capture, verify_source_capture_observed,
-};
+pub use manifest::{read_source_bytes, verify_source_capture, verify_source_capture_observed};
 pub use summary::physical_storage_bytes;
 
 #[cfg(test)]

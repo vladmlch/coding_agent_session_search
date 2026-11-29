@@ -410,7 +410,6 @@ impl TempFixtureDir {
     }
 }
 
-
 pub use cass_test_support::fixtures::ConversationFixtureBuilder;
 
 /// Helper to fluently assert `SearchHit` fields in tests.
@@ -525,7 +524,10 @@ macro_rules! assert_logs_not_contain {
     }};
 }
 
-pub use cass_test_support::fixtures::{fixture_amp, fixture_claude_code, fixture_cline, fixture_codex, fixture_gemini, fixture_opencode};
+pub use cass_test_support::fixtures::{
+    fixture_amp, fixture_claude_code, fixture_cline, fixture_codex, fixture_gemini,
+    fixture_opencode,
+};
 
 // =============================================================================
 // Multi-Source Fixture Helpers (P7.6)

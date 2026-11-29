@@ -386,10 +386,7 @@ fn apply_async_readonly_pragmas(conn: &FrankenOwnerConnection, cache_kib: i64) -
     Ok(())
 }
 
-pub fn open_franken_storage_with_timeout(
-    path: &Path,
-    timeout: Duration,
-) -> Result<FrankenStorage> {
+pub fn open_franken_storage_with_timeout(path: &Path, timeout: Duration) -> Result<FrankenStorage> {
     {
         let _doctor_guard = acquire_doctor_mutation_db_open_guard(path, timeout)?;
         if matches!(
@@ -1112,10 +1109,7 @@ pub fn probe_state_db_integrity(
 /// This is deliberately not a complete page-integrity check. Large archives
 /// receive only the constant-size header check; deeper corruption still needs
 /// a current doctor integrity attestation or an explicit full integrity scan.
-pub fn bounded_canonical_db_corruption_probe(
-    db_path: &Path,
-    reason: &str,
-) -> Option<String> {
+pub fn bounded_canonical_db_corruption_probe(db_path: &Path, reason: &str) -> Option<String> {
     if !db_path.is_file() {
         return None;
     }

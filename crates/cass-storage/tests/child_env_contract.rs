@@ -15,8 +15,14 @@ fn non_utf8_cass_key() -> OsString {
 }
 
 fn assert_contract_env() {
-    assert_eq!(std::env::var_os(CHILD_MARKER).as_deref(), Some(OsStr::new("1")));
-    assert_eq!(std::env::var_os(EXPLICIT_KEY).as_deref(), Some(OsStr::new("fixture")));
+    assert_eq!(
+        std::env::var_os(CHILD_MARKER).as_deref(),
+        Some(OsStr::new("1"))
+    );
+    assert_eq!(
+        std::env::var_os(EXPLICIT_KEY).as_deref(),
+        Some(OsStr::new("fixture"))
+    );
     for key in [
         "CASS_W33_PARENT_POISON",
         "CASS_W33_COMMAND_POISON",
@@ -34,10 +40,18 @@ fn assert_contract_env() {
         "non-CASS command environment was not preserved"
     );
     if let Some(expected) = std::env::var_os(EXPECT_PATH) {
-        assert_eq!(std::env::var_os("PATH"), Some(expected), "PATH was not preserved");
+        assert_eq!(
+            std::env::var_os("PATH"),
+            Some(expected),
+            "PATH was not preserved"
+        );
     }
     if let Some(expected) = std::env::var_os(EXPECT_TMPDIR) {
-        assert_eq!(std::env::var_os("TMPDIR"), Some(expected), "TMPDIR was not preserved");
+        assert_eq!(
+            std::env::var_os("TMPDIR"),
+            Some(expected),
+            "TMPDIR was not preserved"
+        );
     }
     println!("CHILD_ENV_CONTRACT=ok");
 }
@@ -57,7 +71,13 @@ fn std_child_environment_is_sanitized_before_fixture_env() {
     command.env(non_utf8_cass_key(), "1");
     cass_connectors::test_support::sanitize_cass_env(&mut command);
     command
-        .args(["--ignored", "--exact", CHILD_TEST, "--test-threads=1", "--nocapture"])
+        .args([
+            "--ignored",
+            "--exact",
+            CHILD_TEST,
+            "--test-threads=1",
+            "--nocapture",
+        ])
         .current_dir(fixture.path())
         .env(CHILD_MARKER, "1")
         .env(EXPLICIT_KEY, "fixture")
@@ -74,7 +94,13 @@ fn std_child_environment_is_sanitized_before_fixture_env() {
     let output = command.output().expect("run child env probe");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "stdout:\n{stdout}\nstderr:\n{stderr}");
-    assert!(stdout.contains("CHILD_ENV_CONTRACT=ok"), "stdout:\n{stdout}");
+    assert!(
+        output.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("CHILD_ENV_CONTRACT=ok"),
+        "stdout:\n{stdout}"
+    );
     assert!(stdout.contains("1 passed"), "stdout:\n{stdout}");
 }

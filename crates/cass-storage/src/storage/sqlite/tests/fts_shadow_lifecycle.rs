@@ -960,11 +960,11 @@ fn gh497_current_fts_retirement_is_not_rewritten_but_a_stale_one_is() {
         );
         cass_connectors::test_support::sanitize_cass_env(&mut command);
         let output = command
-        .args(["--exact", &test_name, "--nocapture"])
-        .env(CHILD_ENV, "1")
-        .env("CASS_FTS_SHADOW_MAX_MESSAGES", "2")
-        .output()
-        .expect("run isolated FTS retirement regression");
+            .args(["--exact", &test_name, "--nocapture"])
+            .env(CHILD_ENV, "1")
+            .env("CASS_FTS_SHADOW_MAX_MESSAGES", "2")
+            .output()
+            .expect("run isolated FTS retirement regression");
         assert!(
             output.status.success(),
             "FTS retirement child failed: {}\nstdout: {}\nstderr: {}",
@@ -1073,18 +1073,18 @@ fn fts_shadow_recreation_enforces_bound_with_and_without_retirement_marker() {
         );
         cass_connectors::test_support::sanitize_cass_env(&mut command);
         let output = command
-        .args([
-            "--exact",
-            &exact_child_test_name(
-                module_path!(),
-                "fts_shadow_recreation_enforces_bound_with_and_without_retirement_marker",
-            ),
-            "--nocapture",
-        ])
-        .env(CHILD_ENV, "1")
-        .env("CASS_FTS_SHADOW_MAX_MESSAGES", "2")
-        .output()
-        .expect("run isolated FTS bound regression");
+            .args([
+                "--exact",
+                &exact_child_test_name(
+                    module_path!(),
+                    "fts_shadow_recreation_enforces_bound_with_and_without_retirement_marker",
+                ),
+                "--nocapture",
+            ])
+            .env(CHILD_ENV, "1")
+            .env("CASS_FTS_SHADOW_MAX_MESSAGES", "2")
+            .output()
+            .expect("run isolated FTS bound regression");
         assert!(
             output.status.success(),
             "FTS bound child failed: {}\nstdout: {}\nstderr: {}",

@@ -41,15 +41,16 @@ fn conversation_builder_preserves_snippets_and_multi_source_provenance() {
         )
         .build_conversation();
     assert_eq!(conversation.messages[0].snippets.len(), 1);
-    assert_eq!(conversation.messages[0].snippets[0].language.as_deref(), Some("rust"));
+    assert_eq!(
+        conversation.messages[0].snippets[0].language.as_deref(),
+        Some("rust")
+    );
 
-    let remote = MultiSourceConversationBuilder::remote("claude_code", "laptop", "host")
-        .build();
+    let remote = MultiSourceConversationBuilder::remote("claude_code", "laptop", "host").build();
     assert_eq!(remote.source_id, "laptop");
     assert_eq!(remote.origin_host.as_deref(), Some("host"));
     assert_eq!(multi_source_fixtures::all_sessions().len(), 4);
 }
-
 
 mod child_env_contract {
     use super::{sanitize_assert_cass_command, sanitize_cass_command};
@@ -72,8 +73,14 @@ mod child_env_contract {
     #[test]
     #[ignore = "subprocess fixture invoked explicitly by adapter contract tests"]
     fn child_env_probe() {
-        assert_eq!(std::env::var_os(CHILD_MARKER).as_deref(), Some(OsStr::new("1")));
-        assert_eq!(std::env::var_os(EXPLICIT_KEY).as_deref(), Some(OsStr::new("fixture")));
+        assert_eq!(
+            std::env::var_os(CHILD_MARKER).as_deref(),
+            Some(OsStr::new("1"))
+        );
+        assert_eq!(
+            std::env::var_os(EXPLICIT_KEY).as_deref(),
+            Some(OsStr::new("fixture"))
+        );
         for key in [
             "CASS_W33_PARENT_POISON",
             "CASS_W33_COMMAND_POISON",
@@ -85,7 +92,10 @@ mod child_env_contract {
         }
         #[cfg(unix)]
         assert_eq!(std::env::var_os(non_utf8_cass_key()), None);
-        assert_eq!(std::env::var_os(NON_CASS_KEY).as_deref(), Some(OsStr::new("kept")));
+        assert_eq!(
+            std::env::var_os(NON_CASS_KEY).as_deref(),
+            Some(OsStr::new("kept"))
+        );
         if let Some(expected) = std::env::var_os(EXPECT_PATH) {
             assert_eq!(std::env::var_os("PATH"), Some(expected));
         }
@@ -97,7 +107,13 @@ mod child_env_contract {
 
     fn configure_command(command: &mut Command, fixture: &tempfile::TempDir) {
         command
-            .args(["--ignored", "--exact", CHILD_TEST, "--test-threads=1", "--nocapture"])
+            .args([
+                "--ignored",
+                "--exact",
+                CHILD_TEST,
+                "--test-threads=1",
+                "--nocapture",
+            ])
             .current_dir(fixture.path())
             .env(CHILD_MARKER, "1")
             .env(EXPLICIT_KEY, "fixture")
@@ -116,8 +132,14 @@ mod child_env_contract {
     fn assert_child(output: std::process::Output) {
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "stdout:\n{stdout}\nstderr:\n{stderr}");
-        assert!(stdout.contains("CHILD_ENV_CONTRACT=ok"), "stdout:\n{stdout}");
+        assert!(
+            output.status.success(),
+            "stdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stdout.contains("CHILD_ENV_CONTRACT=ok"),
+            "stdout:\n{stdout}"
+        );
         assert!(stdout.contains("1 passed"), "stdout:\n{stdout}");
     }
 
@@ -136,13 +158,20 @@ mod child_env_contract {
     #[test]
     fn assert_adapter_sanitizes_child_environment() {
         let fixture = tempfile::TempDir::new().expect("child env fixture");
-        let mut command = assert_cmd::Command::new(std::env::current_exe().expect("current test executable"));
+        let mut command =
+            assert_cmd::Command::new(std::env::current_exe().expect("current test executable"));
         command.env("CASS_W33_COMMAND_POISON", "1");
         #[cfg(unix)]
         command.env(non_utf8_cass_key(), "1");
         sanitize_assert_cass_command(&mut command);
         command
-            .args(["--ignored", "--exact", CHILD_TEST, "--test-threads=1", "--nocapture"])
+            .args([
+                "--ignored",
+                "--exact",
+                CHILD_TEST,
+                "--test-threads=1",
+                "--nocapture",
+            ])
             .current_dir(fixture.path())
             .env(CHILD_MARKER, "1")
             .env(EXPLICIT_KEY, "fixture")

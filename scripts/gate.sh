@@ -122,6 +122,10 @@ def source_identity(path):
         return "model", "canonical"
     if normalized.endswith("crates/cass-connectors/src/lib.rs"):
         return "connectors", "canonical"
+    if normalized.endswith("crates/cass-storage/src/lib.rs"):
+        return "storage", "canonical"
+    if normalized.endswith("crates/cass-test-support/src/lib.rs"):
+        return "support", "canonical"
     if normalized == "src/lib.rs":
         return None, "ambiguous"
     if re.search(r"(?:^|/)crates/[^/]+/src/lib\.rs$", normalized):
@@ -138,6 +142,10 @@ def exe_identity(exe):
         return "model"
     if base.startswith("cass_connectors-"):
         return "connectors"
+    if base.startswith("cass_storage-"):
+        return "storage"
+    if base.startswith("cass_test_support-"):
+        return "support"
     return None
 
 try:
@@ -195,7 +203,7 @@ for line in lines:
 if current is not None:
     blocks.append(current)
 
-required = ["root", "model", "connectors"]
+required = ["root", "model", "connectors", "storage", "support"]
 seen = {name: [] for name in required}
 for block in blocks:
     if block["identity"] in seen:
@@ -216,7 +224,7 @@ if errors:
     for error in errors:
         print(f"gate: {error}", file=sys.stderr)
     sys.exit(1)
-print("WORKSPACE_LIBS=root,model,connectors")
+print("WORKSPACE_LIBS=root,model,connectors,storage,support")
 PY
 }
 
@@ -277,6 +285,10 @@ SH
     CASS_GATE_RUSTFMT="$formatter" RUSTFMT="$wrapper" cargo fmt --all --check
     rc=$?
     return "$rc"
+}
+
+run_include_format() {
+    python3 scripts/check_include_format.py
 }
 
 # The complete set of paths any stage can read: tracked files plus untracked
@@ -597,8 +609,8 @@ collect_ubs_default_filesets() {
         ["src/indexer/gh494_tests.rs"]=1
         ["src/indexer/lexical_generation/cleanup_tests.rs"]=1
         ["src/indexer/semantic/shard_publication_tests.rs"]=1
-        ["src/raw_mirror/policy_tests.rs"]=1
-        ["src/raw_mirror/retention_tests.rs"]=1
+        ["crates/cass-storage/src/raw_mirror/policy_tests.rs"]=1
+        ["crates/cass-storage/src/raw_mirror/retention_tests.rs"]=1
         ["src/cli_root/gh494_repair_tests.rs"]=1
         ["src/search_service/mcp_refinement_evidence_tests.rs"]=1
     )
@@ -899,7 +911,7 @@ done
 # Every stage the run will execute, in order. The receipt check below
 # requires each one to report: a run cut short leaves later stages missing,
 # and a missing stage is RED, never green.
-EXPECTED_STAGES=(fmt loc clippy)
+EXPECTED_STAGES=(fmt fmt-includes loc clippy)
 if [ "$RUN_LIB" = 1 ]; then
     EXPECTED_STAGES+=(lib-build lib-tests)
 fi
@@ -942,6 +954,8 @@ run_stages() {
     echo "SOURCE_HEAD=${SOURCE_HEAD}"
     run_fmt
     echo "STAGE=fmt EXIT=$?"
+    run_include_format
+    echo "STAGE=fmt-includes EXIT=$?"
     run_loc
     echo "STAGE=loc EXIT=$?"
     run_cargo clippy --workspace --locked --all-targets -- -D warnings

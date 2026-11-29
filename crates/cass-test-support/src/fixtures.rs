@@ -483,4 +483,3 @@ impl SnippetSpec {
         self
     }
 }
-

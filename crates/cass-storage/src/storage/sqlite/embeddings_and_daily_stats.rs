@@ -93,10 +93,7 @@ impl FrankenStorage {
 
     /// Whether semantic artifacts must be rebuilt because canonical filter
     /// identity changed without advancing message rowids.
-    pub fn semantic_identity_rebuild_required(
-        &self,
-        tier: SemanticIdentityTier,
-    ) -> Result<bool> {
+    pub fn semantic_identity_rebuild_required(&self, tier: SemanticIdentityTier) -> Result<bool> {
         Ok(self.semantic_identity_rebuild_generation(tier)?.is_some())
     }
 
@@ -134,10 +131,7 @@ impl FrankenStorage {
 
     /// Acknowledge that the live semantic artifact was republished from the
     /// current canonical agent/source identities.
-    pub fn complete_semantic_identity_rebuild(
-        &self,
-        tier: SemanticIdentityTier,
-    ) -> Result<()> {
+    pub fn complete_semantic_identity_rebuild(&self, tier: SemanticIdentityTier) -> Result<()> {
         self.conn.execute_compat(
             "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, 'complete')",
             fparams![tier.meta_key()],

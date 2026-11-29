@@ -179,7 +179,7 @@ Fixtures follow the project's **no-mock policy** — see `TESTING.md`.
 | OpenCode | `opencode_rust_cli.jsonl` |
 | Pi Agent | `pi_agent_personal_assistant.jsonl` |
 
-**Tested by:** `tests/e2e_html_export.rs`, `src/html_export/`
+**Tested by:** `tests/html_export_e2e.rs`, `src/html_export/`
 
 ---
 
@@ -195,7 +195,7 @@ See [`models/README.md`](models/README.md) for full documentation.
 | `xenova-paraphrase-minilm-l3-v2-int8/` | Real embedding model (~17MB) |
 | `xenova-ms-marco-minilm-l6-v2-int8/` | Real reranker model (~22MB) |
 
-**Tested by:** `src/search/embedder.rs`, `src/search/reranker.rs`, `tests/e2e_semantic.rs`
+**Tested by:** `src/search/embedder.rs`, `src/search/reranker.rs`, `tests/semantic_integration.rs`
 
 ---
 
@@ -209,7 +209,7 @@ See [`models/README.md`](models/README.md) for full documentation.
 | `remote_laptop/` | Remote laptop sessions (different paths) |
 | `remote_workstation/` | Remote workstation sessions |
 
-**Tested by:** `tests/e2e_multi_source.rs`, `tests/e2e_sources.rs`
+**Tested by:** `tests/e2e_sources.rs`
 
 ---
 

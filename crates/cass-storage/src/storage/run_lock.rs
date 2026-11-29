@@ -154,9 +154,7 @@ pub struct IndexRunBusy {
     pub lock_path: PathBuf,
 }
 
-pub fn acquire_archive_write_lease(
-    db_path: &Path,
-) -> Result<archive_lease::ArchiveWriteLease> {
+pub fn acquire_archive_write_lease(db_path: &Path) -> Result<archive_lease::ArchiveWriteLease> {
     match archive_lease::ArchiveWriteLease::try_acquire(db_path).with_context(|| {
         format!(
             "acquiring canonical archive writer lease for {}",
@@ -946,10 +944,7 @@ pub fn watch_startup_step_idx(sub_phase: &str) -> Option<u8> {
 /// diagnostics and the operator all key on this string, so it must name the
 /// step that is running now. The per-step abort watchdog is a separate
 /// decision (`timeout_enforced` in the macro) and stays watch-startup-only.
-pub const fn preflight_breadcrumb_visible(
-    _mode: SearchMaintenanceMode,
-    _sub_phase: &str,
-) -> bool {
+pub const fn preflight_breadcrumb_visible(_mode: SearchMaintenanceMode, _sub_phase: &str) -> bool {
     true
 }
 
@@ -1188,10 +1183,7 @@ pub fn heartbeat_index_run_lock_with_lock_and_progress(
     write_index_run_lock_heartbeat_in_place(&lock_path, &refreshed)
 }
 
-pub fn write_index_run_lock_heartbeat_in_place(
-    lock_path: &Path,
-    refreshed: &str,
-) -> Result<()> {
+pub fn write_index_run_lock_heartbeat_in_place(lock_path: &Path, refreshed: &str) -> Result<()> {
     match write_index_run_lock_file_in_place(lock_path, refreshed) {
         Ok(()) => write_index_run_lock_metadata_sidecar(lock_path, refreshed),
         Err(err) => {
