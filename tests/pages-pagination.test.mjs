@@ -226,8 +226,7 @@ function testDom() {
     String(text)
       .replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;");
+      .replaceAll(">", "&gt;");
   const document = { activeElement: null };
   class Element {
     constructor(tag = "div") {
@@ -657,6 +656,23 @@ test("virtual result pointer and keyboard activation each select exactly once", 
     [1, 1],
     [1, 1],
   ]);
+});
+
+test("direct result titles cannot escape the quoted accessibility label", async (t) => {
+  const f = await searchFixture(t, 1);
+  const title = 'Title " data-injected="yes" x=" & <tag> \'quoted\'';
+  f.sqlite.exec("PRAGMA query_only=OFF");
+  f.sqlite.prepare("UPDATE conversations SET title = ?").run(title);
+  f.sqlite.exec("PRAGMA query_only=ON");
+  await f.run(() => f.search.setSearchQuery("needle"));
+  const card = f.element("results-list").querySelector(".result-card");
+  assert.ok(card, "one result takes the direct HTML rendering path");
+  assert.equal(card.attributes["data-injected"], undefined);
+  assert.equal(card.attributes.x, undefined);
+  const html = f.element("results-list").innerHTML;
+  assert.match(html, /aria-label="Title &quot; data-injected=&quot;yes&quot;/);
+  assert.ok(html.includes("&amp; &lt;tag&gt; &#39;quoted&#39;"));
+  assert.deepEqual(f.errors, []);
 });
 
 // Workspace feature coverage: production controller + production SQL. The
