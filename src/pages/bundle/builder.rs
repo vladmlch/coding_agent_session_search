@@ -21,6 +21,28 @@ use super::publish_journal::{
     require_bundle_publish_guard, unique_bundle_sidecar_path,
 };
 
+#[cfg(test)]
+mod embedded_viewer_contract {
+    use super::PAGES_ASSETS;
+
+    #[test]
+    fn bundled_assets_share_the_real_content_landmark() {
+        let asset = |name| {
+            let (_, bytes) = PAGES_ASSETS.iter().find(|(path, _)| *path == name).unwrap();
+            std::str::from_utf8(bytes).unwrap()
+        };
+        let html = asset("index.html");
+        assert!(html.contains("<main id=\"main-content\""));
+        assert!(html.contains("href=\"#main-content\""));
+        assert!(!html.contains("id=\"app-content\""));
+        for script in ["viewer.js", "auth.js"] {
+            assert!(asset(script).contains("getElementById(\"main-content\")"));
+            assert!(!asset(script).contains("getElementById(\"app-content\")"));
+        }
+        assert!(asset("styles.css").contains("#main-content {"));
+    }
+}
+
 /// Unencrypted bundle configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
