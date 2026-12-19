@@ -180,6 +180,7 @@ mod eval;
 mod fast_lane;
 mod loader;
 mod regions;
+mod snippets;
 
 #[cfg(test)]
 #[path = "search_sessions/cursor_tests.rs"]
