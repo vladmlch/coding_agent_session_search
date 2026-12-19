@@ -502,6 +502,27 @@ fn connection_manager_writer_guard_drops_releases_slot() {
 }
 
 #[test]
+fn pooled_writer_holds_doctor_admission_through_transaction_and_close() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("agent_search.db");
+    drop(SqliteStorage::open(&path).unwrap());
+    let manager = FrankenConnectionManager::new(path, ConnectionManagerConfig {
+        reader_count: 1, max_writers: 1,
+    }).unwrap();
+    let lock_path = dir.path().join("doctor/locks/doctor-repair.lock");
+    let maintenance = std::fs::OpenOptions::new().read(true).write(true).open(lock_path).unwrap();
+    for concurrent in [false, true] {
+        let writer = if concurrent { manager.concurrent_writer() } else { manager.writer() }.unwrap();
+        writer.storage().raw().execute("BEGIN IMMEDIATE").unwrap();
+        assert!(fs2::FileExt::try_lock_exclusive(&maintenance).is_err(),
+            "maintenance must not replace an archive while its pooled writer is active");
+        drop(writer);
+        fs2::FileExt::try_lock_exclusive(&maintenance).unwrap();
+        fs2::FileExt::unlock(&maintenance).unwrap();
+    }
+}
+
+#[test]
 fn connection_manager_concurrent_writer_works() {
     use crate::franken_sync::compat::RowExt;
 
