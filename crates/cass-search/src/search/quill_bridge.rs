@@ -349,7 +349,8 @@ impl Default for QuillCassFields {
 /// Mirrors the surface `CassTantivyIndex` exposed so the calling layer keeps its
 /// existing shape across the engine swap.
 pub struct QuillCassIndex {
-    index: QuillIndex,
+    index: Option<QuillIndex>,
+    config: QuillConfig,
     directory: PathBuf,
     /// Epoch milliseconds of the last compaction, 0 when never compacted.
     last_merge_ts: i64,
@@ -408,7 +409,8 @@ impl QuillCassIndex {
             )
         })?;
         let mut index = Self {
-            index,
+            index: Some(index),
+            config: config.clone(),
             directory: path.to_path_buf(),
             last_merge_ts: 0,
             liveness: None,
@@ -423,6 +425,15 @@ impl QuillCassIndex {
             index.commit()?;
         }
         Ok(index)
+    }
+
+    fn index(&self) -> Result<&QuillIndex> {
+        self.index.as_ref().ok_or_else(|| {
+            anyhow!(
+                "Quill CASS writer at {} is closed after a failed reopen; open a new handle",
+                self.directory.display()
+            )
+        })
     }
 
     /// GH #446: install (or, with `None`, remove) the liveness callback the
@@ -463,10 +474,10 @@ impl QuillCassIndex {
             .collect();
         // Accumulation can seal a segment on budget, so it is sampled like a
         // commit; the completed batch then ticks synchronously.
+        let index = self.index()?;
         self.with_engine_liveness(|| {
             drive(|cx| {
                 let projected = &projected;
-                let index = &self.index;
                 async move { index.index_schema_documents(&cx, projected).await }
             })
         })
@@ -501,10 +512,10 @@ impl QuillCassIndex {
             .iter()
             .map(QuillCassDocument::to_schema_document)
             .collect();
+        let index = self.index()?;
         self.with_engine_liveness(|| {
             drive(|cx| {
                 let projected = &projected;
-                let index = &self.index;
                 async move { index.upsert_schema_documents(&cx, projected).await }
             })
         })
@@ -526,9 +537,9 @@ impl QuillCassIndex {
         }
         self.commit()?;
         let ids: Vec<&str> = document_ids.iter().map(String::as_str).collect();
+        let index = self.index()?;
         self.with_engine_liveness(|| {
             drive(|cx| {
-                let index = &self.index;
                 let ids = &ids;
                 async move { index.delete_documents(&cx, ids).await }
             })
@@ -544,9 +555,9 @@ impl QuillCassIndex {
     ///
     /// Returns an error when publication fails.
     pub fn commit(&mut self) -> Result<()> {
+        let index = self.index()?;
         self.with_engine_liveness(|| {
             drive(|cx| {
-                let index = &self.index;
                 async move { index.commit(&cx).await }
             })
         })
@@ -562,8 +573,8 @@ impl QuillCassIndex {
     ///
     /// Returns an error when the successor cannot be published.
     pub fn delete_all(&mut self) -> Result<()> {
+        let index = self.index()?;
         drive(|cx| {
-            let index = &self.index;
             async move { index.delete_all(&cx).await }
         })
         .map_err(|error| anyhow!("clearing the Quill CASS index: {error}"))
@@ -608,7 +619,7 @@ impl QuillCassIndex {
         // committed it. A new reader would hash every segment again, which
         // is a full read of the lexical index per call. Reopen only when the
         // engine says publication may have moved past this writer's view.
-        match self.index.doc_count() {
+        match self.index()?.doc_count() {
             Ok(count) => Ok(count),
             Err(error) => {
                 tracing::debug!(
@@ -847,7 +858,7 @@ impl QuillCassIndex {
     /// order: what the merge-output cap plans against.
     fn published_segment_fold_profile(&self) -> Result<Vec<SegmentFoldProfile>> {
         let snapshot = self
-            .index
+            .index()?
             .snapshot()
             .map_err(|error| anyhow!("reading the Quill CASS manifest: {error}"))?;
         Ok(snapshot
@@ -871,7 +882,7 @@ impl QuillCassIndex {
     /// run to be consecutive in.
     fn published_segment_profile(&self) -> Result<Vec<(u64, u64)>> {
         let snapshot = self
-            .index
+            .index()?
             .snapshot()
             .map_err(|error| anyhow!("reading the Quill CASS manifest: {error}"))?;
         Ok(snapshot
@@ -926,9 +937,9 @@ impl QuillCassIndex {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
             .unwrap_or(0);
+        let index = self.index()?;
         self.with_engine_liveness(|| {
             drive(|cx| {
-                let index = &self.index;
                 async move {
                     index
                         .concat_merge(&cx, source_segment_ids, output_segment_id, created_unix_s)
@@ -950,10 +961,10 @@ impl QuillCassIndex {
 
     /// Density-driven tombstone compaction; a no-op on an append-only index.
     fn compact_tombstones(&mut self) -> Result<bool> {
+        let index = self.index()?;
         let changed = self
             .with_engine_liveness(|| {
                 drive(|cx| {
-                    let index = &self.index;
                     async move {
                         index
                             .compact(&cx, frankensearch::quill::CompactionPolicy::default())
@@ -963,8 +974,37 @@ impl QuillCassIndex {
             })
             .map(|report| report.changed())
             .map_err(|error| anyhow!("compacting the Quill CASS index: {error}"))?;
+        if changed {
+            // The pinned Quill writer restores max(seal_seq), rather than
+            // max(seal_seq) + 1, after compaction. Reopening derives the next
+            // sequence correctly while retaining the exact original config.
+            self.reopen_after_compaction()?;
+        }
         self.tick_heartbeat();
         Ok(changed)
+    }
+
+    fn reopen_after_compaction(&mut self) -> Result<()> {
+        // Release the writer lock before reopening. On failure leave a closed
+        // handle that returns errors, never an expect() panic or a stale writer.
+        drop(self.index.take());
+        let directory = self.directory.clone();
+        let config = self.config.clone();
+        let reopened = self
+            .with_engine_liveness(|| {
+                drive(|cx| async move {
+                    QuillIndex::open_with_schema(&cx, directory, CASS_SEMANTIC_SCHEMA, config)
+                        .await
+                })
+            })
+            .map_err(|error| {
+                anyhow!(
+                    "reopening Quill CASS index at {} after compaction: {error}",
+                    self.directory.display()
+                )
+            })?;
+        self.index = Some(reopened);
+        Ok(())
     }
 
     /// Bulk-load merge policy hook.

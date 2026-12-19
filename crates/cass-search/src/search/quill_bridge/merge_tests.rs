@@ -7,6 +7,64 @@ use super::merge_plan::{
 use super::tests::{published_segment_count, sample};
 use super::*;
 
+#[test]
+fn compact_tombstones_reopens_with_valid_seal_seq_for_subsequent_upserts() {
+    let directory = tempfile::tempdir().expect("bridge index directory");
+    let mut index = QuillCassIndex::open_or_create(directory.path()).expect("open");
+    let docs: Vec<_> = (0..4_u64)
+        .map(|msg_idx| sample("compact-seal-seq", msg_idx, &format!("initial doc {msg_idx}")))
+        .collect();
+    index.add_cass_documents(&docs).expect("seed");
+    index.commit().expect("commit seed");
+    let delete_ids: Vec<_> = docs[1..3]
+        .iter()
+        .map(|doc| doc.to_schema_document().id)
+        .collect();
+    index
+        .delete_cass_document_ids(&delete_ids)
+        .expect("delete half");
+    assert!(index.compact_tombstones().expect("compact and reopen"));
+    index
+        .upsert_cass_documents(&[
+            sample("compact-seal-seq", 0, "updated doc zero"),
+            sample("compact-seal-seq", 99, "added doc ninetynine"),
+        ])
+        .expect("upsert after compaction on the same handle");
+    index.commit().expect("commit after compaction");
+    assert_eq!(index.doc_count().expect("live document count"), 3);
+}
+
+#[test]
+fn failed_writer_reopen_returns_errors_without_panicking_on_reuse() {
+    let directory = tempfile::tempdir().expect("bridge index directory");
+    let mut index = QuillCassIndex::open_or_create(directory.path()).expect("open");
+    // A regular file cannot hold an index. This deterministic fixture exercises
+    // the actual reopen failure path without changing process permissions.
+    let blocked = directory.path().join("blocked");
+    std::fs::write(&blocked, b"not an index directory").expect("fixture file");
+    index.directory = blocked;
+    assert!(index.reopen_after_compaction().is_err());
+    assert!(
+        index
+            .commit()
+            .expect_err("closed writer")
+            .to_string()
+            .contains("closed")
+    );
+    assert!(
+        index
+            .add_cass_documents(&[sample("closed", 0, "test")])
+            .is_err()
+    );
+    assert!(
+        index
+            .upsert_cass_documents(&[sample("closed", 0, "test")])
+            .is_err()
+    );
+    assert!(index.delete_all().is_err());
+    assert!(index.doc_count().is_err());
+}
+
 /// GH #498 end to end on the real engine, along the reporter's path
 /// (`phase=checkpoint_after_fold`): a rebuild's own fold leaves eight
 /// "large" segments — each wider than the engine's 524,288-docid medium
