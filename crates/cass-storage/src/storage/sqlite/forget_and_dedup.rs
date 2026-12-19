@@ -934,35 +934,48 @@ impl FrankenStorage {
         containers: &[MirrorContainerOwners],
         dry_run: bool,
     ) -> Result<MisattributedMirrorCleanupResult> {
+        let mut tx = self.conn.transaction_with_behavior(if dry_run {
+            TransactionBehavior::Deferred
+        } else {
+            TransactionBehavior::Immediate
+        })?;
         let mut result = MisattributedMirrorCleanupResult {
             dry_run,
             ..Default::default()
         };
         for container in containers {
-            let source_rows: Vec<(i64, String, String)> = self.conn.query_map_collect(
-                "SELECT c.id, a.slug, c.source_path FROM conversations c
+            let source_rows: Vec<(i64, String, String, Option<String>)> = tx.query_map_collect(
+                "SELECT c.id, a.slug, c.source_path, c.external_id FROM conversations c
                  JOIN agents a ON a.id = c.agent_id
                  WHERE c.source_id = ?1",
                 fparams![container.source_id.as_str()],
-                |row| Ok((row.get_typed(0)?, row.get_typed(1)?, row.get_typed(2)?)),
+                |row| Ok((row.get_typed(0)?, row.get_typed(1)?, row.get_typed(2)?, row.get_typed(3)?)),
             )?;
-            let mut by_path: HashMap<&str, Vec<(i64, &str)>> = HashMap::new();
-            for (id, agent, source_path) in &source_rows {
+            type MirrorPathRow<'a> = (i64, &'a str, Option<&'a str>);
+            let mut by_path: HashMap<&str, Vec<MirrorPathRow<'_>>> = HashMap::new();
+            for (id, agent, source_path, external_id) in &source_rows {
                 if Path::new(source_path).starts_with(&container.container) {
                     by_path
                         .entry(source_path.as_str())
                         .or_default()
-                        .push((*id, agent.as_str()));
+                        .push((*id, agent.as_str(), external_id.as_deref()));
                 }
             }
             let owns = |agent: &str| container.owner_agents.iter().any(|owner| owner == agent);
             for (source_path, rows) in by_path {
-                let owner_conversation_id = rows
-                    .iter()
-                    .filter(|(_, agent)| owns(agent))
-                    .map(|(id, _)| *id)
-                    .min();
-                for (conversation_id, agent) in rows.iter().filter(|(_, agent)| !owns(agent)) {
+                for (conversation_id, agent, external_id) in rows.iter().filter(|(_, agent, _)| !owns(agent)) {
+                    // A store may contain several sessions. Retain uncertain
+                    // aliases: only an explicit matching identity AND complete
+                    // message coverage prove that this owner is a survivor.
+                    let mut owner_conversation_id = None;
+                    for (id, owner_agent, owner_external_id) in &rows {
+                        if owns(owner_agent) && external_id.is_some()
+                            && owner_external_id == external_id
+                            && conversation_messages_covered(&tx, *conversation_id, *id)?
+                        {
+                            owner_conversation_id = Some(owner_conversation_id.map_or(*id, |old: i64| old.min(*id)));
+                        }
+                    }
                     result.rows.push(MisattributedMirrorRow {
                         conversation_id: *conversation_id,
                         source_id: container.source_id.clone(),
@@ -986,15 +999,15 @@ impl FrankenStorage {
         for drop_id in &drop_ids {
             result.messages_affected = result
                 .messages_affected
-                .saturating_add(self.conversation_message_count(*drop_id)?);
+                .saturating_add(tx.query_row_map(
+                    "SELECT COUNT(*) FROM messages WHERE conversation_id = ?1",
+                    fparams![*drop_id], |row| row.get_typed::<i64>(0),
+                )?.max(0) as usize);
         }
         if dry_run || drop_ids.is_empty() {
             return Ok(result);
         }
 
-        let mut tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         for drop_id in &drop_ids {
             delete_duplicate_conversation_rows(&tx, *drop_id)?;
         }

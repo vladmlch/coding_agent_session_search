@@ -310,7 +310,7 @@ fn collapse_misattributed_mirror_rows_drops_only_duplicates_of_owned_files() {
         "claude_code",
         "laptop",
         &factory_file,
-        "sessions/-proj/fac.jsonl",
+        "fac",
     );
     let pi_file = pi_container.join("sessions/--proj--/pi.jsonl");
     let claude_only = seed(
@@ -332,6 +332,7 @@ fn collapse_misattributed_mirror_rows_drops_only_duplicates_of_owned_files() {
         "-proj/l.jsonl",
     );
     let other_source = seed("claude_code", "server", &factory_file, "server-copy");
+    let another_session = seed("claude_code", "laptop", &factory_file, "different-session");
 
     let containers = [
         MirrorContainerOwners {
@@ -368,7 +369,7 @@ fn collapse_misattributed_mirror_rows_drops_only_duplicates_of_owned_files() {
     assert!(dry.dry_run);
     assert_eq!(dry.conversations_affected, 1);
     assert_eq!(dry.messages_affected, 2);
-    assert_eq!(dry.unmatched, 1);
+    assert_eq!(dry.unmatched, 2);
     let reported: Vec<(i64, Option<i64>)> = dry
         .rows
         .iter()
@@ -376,15 +377,26 @@ fn collapse_misattributed_mirror_rows_drops_only_duplicates_of_owned_files() {
         .collect();
     assert_eq!(
         reported,
-        [(claude_dup, Some(factory_row)), (claude_only, None)]
+        [(claude_dup, Some(factory_row)), (claude_only, None), (another_session, None)]
     );
     assert_eq!(ids(&storage), all, "a dry run deletes nothing");
 
+    storage.conn.execute_compat(
+        "UPDATE messages SET content = 'unique mirror message' WHERE conversation_id = ?1 AND idx = 1",
+        fparams![claude_dup],
+    ).unwrap();
+    let incomplete = storage.collapse_misattributed_mirror_rows(&containers, false).unwrap();
+    assert_eq!(incomplete.conversations_affected, 0, "identity alone cannot prove message coverage");
+    assert_eq!(ids(&storage), all);
+    storage.conn.execute_compat(
+        "UPDATE messages SET content = 'fac 1' WHERE conversation_id = ?1 AND idx = 1",
+        fparams![claude_dup],
+    ).unwrap();
     let applied = storage
         .collapse_misattributed_mirror_rows(&containers, false)
         .unwrap();
     assert_eq!(applied.conversations_affected, 1);
-    let mut expected = vec![factory_row, claude_only, claude_ok, local, other_source];
+    let mut expected = vec![factory_row, claude_only, claude_ok, local, other_source, another_session];
     expected.sort_unstable();
     assert_eq!(ids(&storage), expected, "only the duplicate is removed");
     let orphan_messages: i64 = storage
@@ -402,7 +414,7 @@ fn collapse_misattributed_mirror_rows_drops_only_duplicates_of_owned_files() {
         .unwrap();
     assert_eq!(again.conversations_affected, 0);
     assert_eq!(
-        again.unmatched, 1,
+        again.unmatched, 2,
         "the only copy is still reported, never removed"
     );
 }
