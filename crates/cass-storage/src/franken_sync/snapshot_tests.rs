@@ -99,3 +99,24 @@ fn snapshot_stamps_detect_same_size_same_mtime_header_changes() {
         }
     }
 }
+
+#[test]
+fn rollback_journal_counts_toward_snapshot_size_and_free_space_budgets() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.db");
+    Connection::open(path.to_str().unwrap()).unwrap()
+        .execute_batch("CREATE TABLE t(x);").unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let journal = super::super::sidecar_probes::sidecar_path(&path, "-journal");
+    std::fs::write(&journal, [0_u8; 4096]).unwrap();
+    let db_bytes = original.len() as u64;
+    for (budget, reason) in [
+        (SnapshotBudget { max_bytes: db_bytes, free_bytes: u64::MAX }, "snapshot limit"),
+        (SnapshotBudget { max_bytes: u64::MAX, free_bytes: db_bytes * 2 }, "too little free space"),
+    ] {
+        let error = Connection::open_snapshot_copy_with_budget(&path, &budget).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert_eq!(std::fs::read(&journal).unwrap(), [0_u8; 4096]);
+    }
+}

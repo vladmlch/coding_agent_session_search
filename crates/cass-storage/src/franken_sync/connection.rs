@@ -1145,13 +1145,15 @@ impl Connection {
             let source_identity =
                 FileIdentity::from_path(&canonical_db).map_err(FrankenError::Io)?;
             let wal_bytes = before_wal.map_or(0, |wal| wal.len);
-            let total_bytes = before_db.len.saturating_add(wal_bytes);
+            let journal_bytes = before_journal.map_or(0, |journal| journal.len);
+            let total_bytes = before_db.len.saturating_add(wal_bytes).saturating_add(journal_bytes);
             if total_bytes > budget.max_bytes {
                 let db_bytes = before_db.len;
                 let max_bytes = budget.max_bytes;
                 return Err(FrankenError::Internal(format!(
                     "the SQLite store {} is too large to read through a private snapshot copy \
-                     ({db_bytes} bytes db + {wal_bytes} bytes write-ahead log = {total_bytes} \
+                     ({db_bytes} bytes db + {wal_bytes} bytes write-ahead log + \
+                     {journal_bytes} bytes rollback journal = {total_bytes} \
                      bytes, over the {max_bytes}-byte snapshot limit): no copy is made and the \
                      store's files are never modified",
                     db_path.display()
@@ -1224,7 +1226,7 @@ impl Connection {
     }
 }
 
-/// Default 2 GiB cap on total db + `-wal` size for private snapshot-copy
+/// Default 2 GiB cap on total db + `-wal` + `-journal` size for private snapshot-copy
 /// read-only opens (matching `franken_agent_detection::connectors::sqlite_sync`).
 const SNAPSHOT_FALLBACK_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
