@@ -798,56 +798,31 @@ fn probe_writer_lock_state(
 }
 
 #[cfg(unix)]
-fn read_only_lock_probe_uri(db_path: &std::path::Path) -> String {
-    use std::os::unix::ffi::OsStrExt as _;
-
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let absolute = std::fs::canonicalize(db_path)
-        .unwrap_or_else(|_| std::path::absolute(db_path).unwrap_or_else(|_| db_path.to_path_buf()));
-    let mut encoded = String::with_capacity(absolute.as_os_str().len() + 32);
-    let mut prev_was_slash = false;
-    for &byte in absolute.as_os_str().as_bytes() {
-        if byte == b'/' {
-            if !prev_was_slash {
-                encoded.push('/');
-            }
-            prev_was_slash = true;
-            continue;
-        }
-        prev_was_slash = false;
-        if byte <= b' ' || matches!(byte, b'%' | b'?' | b'#') || byte >= 0x80 {
-            encoded.push('%');
-            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-            encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
-        } else {
-            encoded.push(char::from(byte));
-        }
-    }
-    format!("file:{encoded}?mode=ro&readonly_shm=1")
-}
-
-#[cfg(unix)]
 fn inspect_native_writer_lock(db_path: &std::path::Path) -> LockAdmissionProbe {
-    use crate::franken_sync::compat::{OpenFlags as FrankenOpenFlags, open_with_flags};
-    use rusqlite::OpenFlags;
+    if wal_sidecars_are_structurally_suspect(db_path) {
+        return LockAdmissionProbe::Unclassified;
+    }
 
     let wal_exists = wal_sidecar_path(db_path).symlink_metadata().is_ok();
     let shm_exists = shm_sidecar_path(db_path).symlink_metadata().is_ok();
 
     if wal_exists && shm_exists {
-        // Open read-only with URI `readonly_shm=1` so C SQLite checks locks
-        // through its inode table without calling raw `close()` on a live
-        // same-process fd and without creating or mutating `-shm`/`-wal`.
-        let uri = read_only_lock_probe_uri(db_path);
-        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
-            | OpenFlags::SQLITE_OPEN_URI
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let conn = match rusqlite::Connection::open_with_flags(&uri, flags) {
+        // Join the facade's inode registration before opening the native
+        // descriptor. A private snapshot may currently be closing raw source
+        // descriptors; the probe must wait just like an ordinary connection.
+        // The dedicated helper installs `busy_timeout = 0` before its initial
+        // `PRAGMA schema_version;` probe so live writer/recovery contention
+        // returns immediately instead of hitting rusqlite's 5 s default wait.
+        let path_str = db_path.to_string_lossy();
+        let conn = match crate::franken_sync::Connection::open_strict_readonly_for_lock_probe(
+            path_str.as_ref(),
+        ) {
             Ok(conn) => conn,
-            Err(err) => return lock_admission_outcome_from_rusqlite_error(&err),
+            Err(err) => return lock_admission_outcome_from_franken_error(db_path, &err),
         };
-        let _ = conn.busy_timeout(std::time::Duration::ZERO);
-        return match conn.query_row("PRAGMA schema_version;", [], |row| row.get::<usize, i64>(0)) {
+        let raw = conn.raw();
+        let _ = raw.busy_timeout(std::time::Duration::ZERO);
+        return match raw.query_row("PRAGMA schema_version;", [], |row| row.get::<usize, i64>(0)) {
             Ok(_) => LockAdmissionProbe::Available,
             Err(err) => lock_admission_outcome_from_rusqlite_error(&err),
         };
@@ -857,20 +832,19 @@ fn inspect_native_writer_lock(db_path: &std::path::Path) -> LockAdmissionProbe {
         // When neither `-wal` nor `-shm` exists, opening with `readonly_shm=1`
         // on a cleanly closed WAL archive causes C SQLite to create a 0-byte
         // `-wal` sidecar in place. Bound by the 16 MiB snapshot budget and
-        // delegate to `open_strict_readonly` so WAL archives inspect a private
-        // snapshot and rollback-mode archives check locks in place.
+        // delegate to `open_strict_readonly_for_lock_probe` so WAL archives
+        // inspect a private snapshot and rollback-mode archives check locks in
+        // place with `busy_timeout = 0`.
         match isolated_snapshot_preflight_bytes(db_path) {
             Ok(total) if total <= SCHEMA_SNAPSHOT_MAX_BYTES => {}
             _ => return LockAdmissionProbe::Unclassified,
         }
         let path_str = db_path.to_string_lossy();
-        let mut conn = match open_with_flags(
+        let mut conn = match crate::franken_sync::Connection::open_strict_readonly_for_lock_probe(
             path_str.as_ref(),
-            FrankenOpenFlags::SQLITE_OPEN_READ_ONLY
-                | FrankenOpenFlags::SQLITE_OPEN_STRICT_READ_ONLY,
         ) {
             Ok(conn) => conn,
-            Err(err) => return lock_admission_outcome_from_franken_error(&err),
+            Err(err) => return lock_admission_outcome_from_franken_error(db_path, &err),
         };
         let outcome = match conn.try_raw() {
             Ok(raw) => {
@@ -880,7 +854,7 @@ fn inspect_native_writer_lock(db_path: &std::path::Path) -> LockAdmissionProbe {
                     Err(err) => lock_admission_outcome_from_rusqlite_error(&err),
                 }
             }
-            Err(err) => lock_admission_outcome_from_franken_error(&err),
+            Err(err) => lock_admission_outcome_from_franken_error(db_path, &err),
         };
         if conn.close_without_checkpoint_in_place().is_err() {
             conn.close_best_effort_in_place();
@@ -901,6 +875,7 @@ fn inspect_native_writer_lock(_db_path: &std::path::Path) -> LockAdmissionProbe 
 
 #[cfg(unix)]
 fn lock_admission_outcome_from_franken_error(
+    db_path: &std::path::Path,
     err: &crate::franken_sync::FrankenError,
 ) -> LockAdmissionProbe {
     if matches!(
@@ -910,6 +885,14 @@ fn lock_admission_outcome_from_franken_error(
             | crate::franken_sync::FrankenError::LockFailed { .. }
             | crate::franken_sync::FrankenError::BusySnapshot { .. }
     ) {
+        LockAdmissionProbe::BusyOrLocked
+    } else if matches!(err, crate::franken_sync::FrankenError::BusyRecovery)
+        && !wal_sidecars_are_structurally_suspect(db_path)
+    {
+        // Match `observe_typed_contention`: `SQLITE_BUSY_RECOVERY`,
+        // `SQLITE_PROTOCOL`, and torn `-shm` headers during a live write map
+        // to `BusyRecovery`, while structurally corrupt sidecars stay
+        // `Unclassified` instead of masking as contention.
         LockAdmissionProbe::BusyOrLocked
     } else {
         LockAdmissionProbe::Unclassified
@@ -1016,6 +999,15 @@ fn wal_sidecars_are_structurally_suspect(db_path: &std::path::Path) -> bool {
         || shm_meta
             .as_ref()
             .is_some_and(|meta| !meta.file_type().is_file())
+    {
+        return true;
+    }
+    // A non-empty `-shm` smaller than the 136-byte SQLite wal-index header
+    // (two 48-byte header copies plus the 40-byte read-mark table) is
+    // structurally truncated and must not be reclassified as writer contention.
+    if shm_meta
+        .as_ref()
+        .is_some_and(|meta| meta.len() > 0 && meta.len() < 136)
     {
         return true;
     }

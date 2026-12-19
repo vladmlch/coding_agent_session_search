@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use super::{Connection, FileIdentity, FrankenError, Row, SqliteValue, compat};
 
 #[derive(Clone, Copy, Default)]
 struct LiveDbState {
+    snapshot_in_progress: bool,
     count: usize,
     rw_count: usize,
     strict_wal_ro_count: usize,
@@ -38,9 +39,56 @@ pub enum SqliteHeaderStamp {
 }
 
 static LIVE_DB_CONNECTIONS: OnceLock<Mutex<HashMap<FileIdentity, LiveDbState>>> = OnceLock::new();
+static SNAPSHOT_FINISHED: Condvar = Condvar::new();
 
 fn live_db_map() -> &'static Mutex<HashMap<FileIdentity, LiveDbState>> {
     LIVE_DB_CONNECTIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock_without_snapshot(
+    id: Option<FileIdentity>,
+) -> MutexGuard<'static, HashMap<FileIdentity, LiveDbState>> {
+    let mut map = live_db_map().lock().unwrap_or_else(|e| e.into_inner());
+    while id.is_some_and(|id| map.get(&id).is_some_and(|e| e.snapshot_in_progress)) {
+        map = SNAPSHOT_FINISHED.wait(map).unwrap_or_else(|e| e.into_inner());
+    }
+    map
+}
+
+/// Owns the interval in which raw descriptors on an offline source can close.
+/// Native opens must pre-register after this guard releases the same inode.
+pub(super) struct SnapshotGuard(Option<FileIdentity>);
+
+impl SnapshotGuard {
+    pub(super) fn acquire(path: &Path) -> Result<Self, FrankenError> {
+        let id = FileIdentity::from_path(path).map_err(FrankenError::Io)?;
+        let mut map = lock_without_snapshot(id);
+        if let Some(id) = id {
+            let entry = map.entry(id).or_default();
+            // A writer may have opened since the caller selected its snapshot
+            // plan. Fail closed before opening any raw source descriptor.
+            if entry.count != 0 {
+                return Err(FrankenError::BusyRecovery);
+            }
+            entry.snapshot_in_progress = true;
+        }
+        Ok(Self(id))
+    }
+}
+
+impl Drop for SnapshotGuard {
+    fn drop(&mut self) {
+        let mut map = live_db_map().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(id) = self.0
+            && let Some(entry) = map.get_mut(&id)
+        {
+            entry.snapshot_in_progress = false;
+            if entry.count == 0 {
+                map.remove(&id);
+            }
+        }
+        SNAPSHOT_FINISHED.notify_all();
+    }
 }
 
 pub(super) fn canonical_db_path(db_path: &Path) -> PathBuf {
@@ -78,10 +126,7 @@ pub(super) fn register_live_connection(
     is_strict_wal_ro: bool,
     known_stamp: Option<(i64, i64)>,
 ) -> LiveRegHandle {
-    let mut map = match live_db_map().lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    let mut map = lock_without_snapshot(Some(id));
     let entry = map.entry(id).or_default();
     entry.count = entry.count.saturating_add(1);
     if is_rw {
@@ -138,7 +183,7 @@ pub(super) fn unregister_live_connection(reg: LiveRegHandle) {
         if reg.is_strict_wal_ro {
             entry.strict_wal_ro_count = entry.strict_wal_ro_count.saturating_sub(1);
         }
-        if entry.count == 0 {
+        if entry.count == 0 && !entry.snapshot_in_progress {
             map.remove(&reg.id);
         }
     }
@@ -261,10 +306,7 @@ fn read_stamp_via_connection(
 pub fn probe_sqlite_header_stamp_safely(path: &Path) -> std::io::Result<SqliteHeaderStamp> {
     let db_id = FileIdentity::from_path(path)?;
     let (has_rw, has_strict_wal_ro, known_wal) = {
-        let map = match live_db_map().lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let map = lock_without_snapshot(db_id);
         if let Some(entry) = db_id.and_then(|id| map.get(&id).filter(|e| e.count > 0)) {
             if let Some((application_id, user_version)) = entry.known_stamp {
                 return Ok(SqliteHeaderStamp::Stamp {
@@ -372,12 +414,9 @@ impl LivePreRegistration {
                 is_strict_wal_ro: false,
             });
         };
-        let header_path =
-            fs_path.or_else(|| (!path_str.starts_with("file:")).then(|| Path::new(path_str)));
-        let mut map = match live_db_map().lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let inferred_path = filesystem_path_for_open(path_str)?;
+        let header_path = fs_path.or(inferred_path.as_deref());
+        let mut map = lock_without_snapshot(Some(db_id));
         let known_stamp = if map.get(&db_id).is_none_or(|e| e.count == 0) {
             header_path.and_then(read_header_stamp_from_file)
         } else {
@@ -398,10 +437,7 @@ impl LivePreRegistration {
         is_strict_wal_ro: bool,
     ) -> Self {
         if let Some(id) = id {
-            let mut map = match live_db_map().lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => poisoned.into_inner(),
-            };
+            let mut map = lock_without_snapshot(Some(id));
             return acquire_pre_reg_in_map(&mut map, Some(id), is_rw, is_strict_wal_ro, None);
         }
         Self {
@@ -451,18 +487,70 @@ pub(super) fn compute_open_identity(
     if let Some(path) = fs_path {
         return FileIdentity::from_path(path).map_err(FrankenError::Io);
     }
-    if path_str.is_empty() || path_str == ":memory:" {
+    let Some(path) = filesystem_path_for_open(path_str)? else {
         return Ok(None);
-    }
-    if path_str.starts_with("file:")
-        && (path_str.starts_with("file::memory:") || path_str.contains("mode=memory"))
-    {
-        return Ok(None);
-    }
-    match FileIdentity::from_path(Path::new(path_str)) {
+    };
+    match FileIdentity::from_path(&path) {
         Ok(identity) => Ok(identity),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(FrankenError::Io(error)),
+    }
+}
+
+fn filesystem_path_for_open(path: &str) -> Result<Option<PathBuf>, FrankenError> {
+    if path.is_empty() || path == ":memory:" {
+        return Ok(None);
+    }
+    let Some(uri) = path.strip_prefix("file:") else {
+        return Ok(Some(PathBuf::from(path)));
+    };
+    let uri = uri.split('#').next().unwrap_or(uri);
+    let (name, query) = uri.split_once('?').unwrap_or((uri, ""));
+    if name == ":memory:" || query.split('&').any(|pair| pair == "mode=memory") {
+        return Ok(None);
+    }
+    let name = if let Some(authority) = name.strip_prefix("//") {
+        let (host, tail) = authority.split_once('/').unwrap_or((authority, ""));
+        if !host.is_empty() && host != "localhost" {
+            return Err(FrankenError::Internal("unsupported SQLite URI authority".into()));
+        }
+        format!("/{tail}")
+    } else {
+        name.to_owned()
+    };
+    let mut decoded = Vec::with_capacity(name.len());
+    let mut bytes = name.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            let hi = bytes.next().and_then(|b| char::from(b).to_digit(16));
+            let lo = bytes.next().and_then(|b| char::from(b).to_digit(16));
+            let (Some(hi), Some(lo)) = (hi, lo) else {
+                return Err(FrankenError::Internal("invalid SQLite URI escape".into()));
+            };
+            decoded.push((hi * 16 + lo) as u8);
+        } else {
+            decoded.push(byte);
+        }
+    }
+    if decoded.contains(&0) {
+        return Err(FrankenError::Internal("NUL in SQLite URI path".into()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt as _;
+        Ok(Some(PathBuf::from(std::ffi::OsString::from_vec(decoded))))
+    }
+    #[cfg(not(unix))]
+    {
+        let path = String::from_utf8(decoded)
+            .map_err(|_| FrankenError::Internal("non-UTF8 SQLite URI path".into()))?;
+        #[cfg(windows)]
+        let path = if path.starts_with('/') && path.as_bytes().get(2) == Some(&b':') {
+            path[1..].to_owned()
+        } else {
+            path
+        };
+        Ok(Some(PathBuf::from(path)))
     }
 }
 
@@ -488,9 +576,30 @@ impl Connection {
     /// database inode, `.db`, `-journal`, and `-shm` are never opened via
     /// `std::fs::File::open` (closing a temporary descriptor would drop
     /// in-process POSIX `fcntl` locks).
+    /// Strict read-only open for bounded lock-admission probes: installs
+    /// `busy_timeout = 0` before any initial `PRAGMA schema_version;` probe so
+    /// external exclusive/recovery locks classify immediately instead of
+    /// sleeping in rusqlite's default 5-second busy handler.
+    pub fn open_strict_readonly_for_lock_probe(path: &str) -> Result<Self, FrankenError> {
+        Self::open_strict_readonly_with_busy_timeout(
+            path,
+            compat::OpenFlags::SQLITE_OPEN_READ_ONLY
+                | compat::OpenFlags::SQLITE_OPEN_STRICT_READ_ONLY,
+            Some(Duration::ZERO),
+        )
+    }
+
     pub(super) fn open_strict_readonly(
         path: &str,
         flags: compat::OpenFlags,
+    ) -> Result<Self, FrankenError> {
+        Self::open_strict_readonly_with_busy_timeout(path, flags, None)
+    }
+
+    fn open_strict_readonly_with_busy_timeout(
+        path: &str,
+        flags: compat::OpenFlags,
+        busy_timeout: Option<Duration>,
     ) -> Result<Self, FrankenError> {
         super::check_connection_admission()?;
         let db_path = Path::new(path);
@@ -533,10 +642,7 @@ impl Connection {
         let mut attempt = 0usize;
         let plan = loop {
             let step = {
-                let mut map = match live_db_map().lock() {
-                    Ok(guard) => guard,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
+                let mut map = lock_without_snapshot(db_id);
                 if let Some(known_wal) = db_id.and_then(|id| {
                     map.get(&id)
                         .filter(|entry| entry.count > 0)
@@ -645,10 +751,14 @@ impl Connection {
                 db_id,
                 known_wal,
                 flags,
+                busy_timeout,
             ),
             StrictPlan::Mode1Rollback(pre_reg) => {
                 let inner = rusqlite::Connection::open_with_flags(path, open_flags)
                     .map_err(|error| FrankenError::from_rusqlite(error, Some(db_path)))?;
+                if let Some(timeout) = busy_timeout {
+                    let _ = inner.busy_timeout(timeout);
+                }
                 Ok(Self::from_parts(
                     inner,
                     Some(PathBuf::from(path)),
@@ -657,11 +767,21 @@ impl Connection {
                     true,
                 ))
             }
-            StrictPlan::CleanWalSnapshot => Self::open_snapshot_copy(db_path),
+            StrictPlan::CleanWalSnapshot => Self::open_snapshot_copy(db_path).inspect(|conn| {
+                if let Some(timeout) = busy_timeout {
+                    let _ = conn.raw().busy_timeout(timeout);
+                }
+            }),
             #[cfg(unix)]
-            StrictPlan::Mode2Wal(pre_reg) => {
-                Self::open_wal_strict_in_place(&canonical_db, db_path, path, db_id, pre_reg, true)
-            }
+            StrictPlan::Mode2Wal(pre_reg) => Self::open_wal_strict_in_place(
+                &canonical_db,
+                db_path,
+                path,
+                db_id,
+                pre_reg,
+                true,
+                busy_timeout,
+            ),
         }
     }
 
@@ -714,10 +834,7 @@ impl Connection {
         }
 
         let plan = {
-            let mut map = match live_db_map().lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => poisoned.into_inner(),
-            };
+            let mut map = lock_without_snapshot(db_id);
             if let Some(entry) = db_id
                 .and_then(|id| map.get(&id).filter(|e| e.count > 0))
                 .copied()
@@ -878,6 +995,7 @@ impl Connection {
                             db_id,
                             LivePreRegistration::acquire_id_with_mode(db_id, false, true),
                             false,
+                            None,
                         );
                     }
                     let pre_reg = LivePreRegistration::acquire_id_with_mode(db_id, false, false);
@@ -925,6 +1043,7 @@ impl Connection {
         db_id: Option<FileIdentity>,
         known_wal: Option<bool>,
         flags: compat::OpenFlags,
+        busy_timeout: Option<Duration>,
     ) -> Result<Self, FrankenError> {
         let journal_path = sidecar_path(canonical_db, "-journal");
         if std::fs::metadata(&journal_path).is_ok_and(|meta| meta.is_file() && meta.len() > 0) {
@@ -943,6 +1062,9 @@ impl Connection {
                     let pre_reg = LivePreRegistration::acquire_id_with_mode(db_id, false, false);
                     let inner = rusqlite::Connection::open_with_flags(path, open_flags)
                         .map_err(|error| FrankenError::from_rusqlite(error, Some(db_path)))?;
+                    if let Some(timeout) = busy_timeout {
+                        let _ = inner.busy_timeout(timeout);
+                    }
                     Ok(Self::from_parts(
                         inner,
                         Some(PathBuf::from(path)),
@@ -981,6 +1103,7 @@ impl Connection {
                 db_id,
                 LivePreRegistration::acquire_id_with_mode(db_id, false, true),
                 false,
+                busy_timeout,
             );
         }
         #[cfg(not(unix))]
@@ -1002,6 +1125,7 @@ impl Connection {
         db_id: Option<FileIdentity>,
         pre_reg: LivePreRegistration,
         allow_clean_snapshot_fallback: bool,
+        busy_timeout: Option<Duration>,
     ) -> Result<Self, FrankenError> {
         let uri = read_only_uri(canonical_db);
         let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -1054,6 +1178,9 @@ impl Connection {
                 return Err(FrankenError::from_rusqlite(error, Some(db_path)));
             }
         };
+        if let Some(timeout) = busy_timeout {
+            let _ = inner.busy_timeout(timeout);
+        }
         // The schema read forces C SQLite to attach the wal-index now, so
         // a store that only fails on first access reports `BusyRecovery`
         // here instead of mid-scan.

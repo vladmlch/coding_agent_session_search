@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::fmt;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant};
@@ -21,6 +22,10 @@ use super::{
     AsyncView, DeadlineGuard, FileIdentity, FrankenError, PreparedStatement, Row, SqliteValue,
     check_connection_admission, compat,
 };
+
+#[cfg(test)]
+#[path = "snapshot_tests.rs"]
+mod snapshot_tests;
 
 // ---------------------------------------------------------------------------
 // Operation helpers
@@ -1113,6 +1118,10 @@ impl Connection {
         budget: &SnapshotBudget,
     ) -> Result<Self, FrankenError> {
         let canonical_db = super::sidecar_probes::canonical_db_path(db_path);
+        // Keep new native connections out until every raw source descriptor
+        // (including the header stamps) has closed. Existing live connections
+        // make this plan unsafe even if the caller observed an offline inode.
+        let _snapshot_guard = super::sidecar_probes::SnapshotGuard::acquire(&canonical_db)?;
         let file_name = canonical_db
             .file_name()
             .or_else(|| db_path.file_name())
@@ -1239,18 +1248,34 @@ impl SnapshotBudget {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct StableStamp {
     len: u64,
     mtime: std::time::SystemTime,
+    identity: Option<FileIdentity>,
+    // Includes the DB change counter/page count and WAL checkpoint sequence
+    // and salts. Same-size rewrites on coarse-mtime filesystems must invalidate
+    // a copy as well. Short WAL/journal files retain their exact prefix length.
+    header: [u8; 100],
+    header_len: usize,
 }
 
 fn stable_stamp(path: &Path) -> Result<Option<StableStamp>, FrankenError> {
-    match std::fs::metadata(path) {
-        Ok(meta) => Ok(Some(StableStamp {
-            len: meta.len(),
-            mtime: meta.modified().map_err(FrankenError::Io)?,
-        })),
+    match std::fs::File::open(path) {
+        Ok(mut file) => {
+            let meta = file.metadata().map_err(FrankenError::Io)?;
+            let mut header = [0; 100];
+            let header_len = usize::try_from(meta.len().min(header.len() as u64))
+                .expect("bounded header length fits usize");
+            file.read_exact(&mut header[..header_len]).map_err(FrankenError::Io)?;
+            Ok(Some(StableStamp {
+                len: meta.len(),
+                mtime: meta.modified().map_err(FrankenError::Io)?,
+                identity: FileIdentity::from_file(&file).map_err(FrankenError::Io)?,
+                header,
+                header_len,
+            }))
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(FrankenError::Io(error)),
     }
