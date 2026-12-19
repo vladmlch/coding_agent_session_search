@@ -143,7 +143,7 @@ use super::{
 // although the connector lifted every byte (an over-strict false
 // partial, never an under-strict miss: text the connector actually
 // drops keeps the partial).
-const EXTRACTOR_REVISION: &str = "antigravity-facts-v7";
+const EXTRACTOR_REVISION: &str = "antigravity-facts-v8";
 const SUPPORTED_KINDS: &[&str] = &[
     "USER_INPUT",
     "PLANNER_RESPONSE",
@@ -503,7 +503,8 @@ fn verify_raw_blocks(
                         record_content_accounted(value, event)
                     }
                 }
-                "thinking" | "error" => raw_text_field_accounted(value, extra.get(key)),
+                "thinking" => raw_text_field_accounted(value, extra.get(key)),
+                "error" => raw_error_accounted(value, event, extra.get(key)),
                 "tool_calls" => raw_tool_calls_accounted(event, value, extra),
                 // Any field outside the verified contract might carry
                 // text; unknown names stay unaccounted (never a silent
@@ -548,6 +549,24 @@ fn raw_text_field_accounted(value: &Value, packet_copy: Option<&Value>) -> bool 
     }
     match packet_copy {
         Some(Value::String(copy)) => copy.as_str() == text || copy.as_str() == text.trim(),
+        _ => false,
+    }
+}
+
+/// `error` accounting: the connector passes the failure text through verbatim
+/// under `extra.error` (F10) or, when the record's own content is empty, lifts
+/// it into the message content — the error-only fallback the `ERROR_MESSAGE`
+/// arm uses, mirrored here for a content-less MODEL step whose failure text
+/// became the message body. Either copy proves the text indexed (the message
+/// content lands in a chat/region lane); absent/null or blank error carries
+/// nothing. A failure text that reached neither copy genuinely vanished and
+/// stays unaccounted, so the strict gate is preserved.
+fn raw_error_accounted(value: &Value, event: &Event, packet_copy: Option<&Value>) -> bool {
+    if raw_text_field_accounted(value, packet_copy) {
+        return true;
+    }
+    match value {
+        Value::String(text) => event.content == text.as_str() || event.content == text.trim(),
         _ => false,
     }
 }

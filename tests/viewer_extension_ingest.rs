@@ -3846,8 +3846,9 @@ fn antigravity_facts_raw_user_wrapper_overlapping_blocks_mirror_connector_extrac
         )],
     );
     let publication = extract_session_facts(&overlapping, "antigravity");
-    // The receipt names the per-tag mirror so pre-v6 rows re-extract.
-    assert_eq!(publication.extractor, "antigravity-facts-v6");
+    // The current extractor retains the per-tag mirror and adds the ported
+    // metadata/error accounting; the global version invalidates old receipts.
+    assert_eq!(publication.extractor, "antigravity-facts-v8");
     let block = coverage(&publication, "block_inventory").expect("block_inventory");
     assert_eq!(block.state, "complete", "{block:?}");
     assert!(
@@ -4105,6 +4106,158 @@ fn antigravity_facts_raw_diverged_text_fields_keep_block_inventory_partial() {
         ],
     );
     let publication = extract_session_facts(&content_diverged, "antigravity");
+    let block = coverage(&publication, "block_inventory").expect("block_inventory");
+    assert_eq!(block.state, "partial", "{block:?}");
+    assert!(
+        block
+            .reasons
+            .iter()
+            .any(|r| r == "agy_raw_field_unaccounted"),
+        "{block:?}"
+    );
+}
+
+#[test]
+fn antigravity_facts_raw_empty_user_content_with_media_accounts_blocks() {
+    // F15 defensive accounting (req4 a): an attachment-only USER_INPUT turn
+    // whose extracted body is empty but whose archived record carries media
+    // refs. Media carries no text and the empty content indexes nothing, so
+    // every archived field is accounted and the record stays a known
+    // USER_INPUT shape — no false agy_raw_field_unaccounted / agy_record_unknown.
+    let media = json!([{"mime_type": "image/png", "uri": "file:///tmp/made-up-attachment.png"}]);
+    let p = packet(
+        "antigravity",
+        json!({"source": "antigravity"}),
+        vec![
+            // Keyset form: no agy_type envelope; media + agy_raw ride the
+            // canonical USER_INPUT key set, archived content blank.
+            agy_raw_keyset_msg(
+                0,
+                "user",
+                "",
+                json!({
+                    "step_index": 0, "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT", "status": "DONE",
+                    "created_at": "2026-06-11T20:14:42Z",
+                    "content": "",
+                    "media": media
+                }),
+                json!({"status": "DONE", "media": media}),
+            ),
+            // Envelope form with the archived content key ABSENT entirely.
+            agy_raw_envelope_msg(
+                1,
+                "user",
+                "USER_INPUT",
+                "",
+                json!({
+                    "step_index": 1, "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT", "status": "DONE",
+                    "created_at": "2026-06-11T20:14:43Z",
+                    "media": media
+                }),
+                json!({"status": "DONE", "media": media}),
+            ),
+        ],
+    );
+    let publication = extract_session_facts(&p, "antigravity");
+    assert!(
+        !publication
+            .coverage
+            .iter()
+            .any(|entry| entry.reasons.iter().any(|r| r == "agy_record_unknown")),
+        "coverage: {:?}",
+        publication.coverage
+    );
+    let block = coverage(&publication, "block_inventory").expect("block_inventory");
+    assert_eq!(block.state, "complete", "{block:?}");
+    assert!(block.reasons.is_empty(), "{block:?}");
+}
+
+#[test]
+fn antigravity_facts_raw_error_lifted_to_content_accounts_blocks() {
+    // F15 defensive accounting (req4 b): a tool-role MODEL step whose own
+    // content is empty/absent and whose failure text was lifted into the
+    // message content (the error-only fallback). The archived `error` text
+    // IS the indexed message content, so it is accounted even when the
+    // connector kept no separate `extra.error` copy — no false
+    // agy_raw_field_unaccounted.
+    let error_text = "made-up gyrocopter failure detail";
+    let p = packet(
+        "antigravity",
+        json!({"source": "antigravity"}),
+        vec![
+            msg(0, "user", "made-up request", json!({"status": "DONE"})),
+            // raw.content blank, error lifted to content, NO extra.error.
+            agy_raw_envelope_msg(
+                1,
+                "tool",
+                "GENERIC",
+                error_text,
+                json!({
+                    "step_index": 1, "source": "MODEL", "type": "GENERIC",
+                    "status": "ERROR", "created_at": "2026-06-11T20:14:44Z",
+                    "content": "",
+                    "error": error_text
+                }),
+                json!({"status": "ERROR"}),
+            ),
+            // raw.content ABSENT, error lifted to content, NO extra.error.
+            agy_raw_envelope_msg(
+                2,
+                "tool",
+                "GENERIC",
+                error_text,
+                json!({
+                    "step_index": 2, "source": "MODEL", "type": "GENERIC",
+                    "status": "ERROR", "created_at": "2026-06-11T20:14:45Z",
+                    "error": error_text
+                }),
+                json!({"status": "ERROR"}),
+            ),
+        ],
+    );
+    let publication = extract_session_facts(&p, "antigravity");
+    assert!(
+        !publication
+            .coverage
+            .iter()
+            .any(|entry| entry.reasons.iter().any(|r| r == "agy_record_unknown")),
+        "coverage: {:?}",
+        publication.coverage
+    );
+    let block = coverage(&publication, "block_inventory").expect("block_inventory");
+    assert_eq!(block.state, "complete", "{block:?}");
+    assert!(block.reasons.is_empty(), "{block:?}");
+}
+
+#[test]
+fn antigravity_facts_raw_error_absent_from_content_and_extra_stays_partial() {
+    // The error→content accounting must not over-accept: when the archived
+    // failure text is neither the message content nor a passthrough copy it
+    // genuinely vanished, so it keeps agy_raw_field_unaccounted (the strict
+    // gate is preserved, not weakened).
+    let p = packet(
+        "antigravity",
+        json!({"source": "antigravity"}),
+        vec![
+            msg(0, "user", "made-up request", json!({"status": "DONE"})),
+            agy_raw_envelope_msg(
+                1,
+                "tool",
+                "GENERIC",
+                "made-up unrelated step output",
+                json!({
+                    "step_index": 1, "source": "MODEL", "type": "GENERIC",
+                    "status": "ERROR", "created_at": "2026-06-11T20:14:44Z",
+                    "content": "",
+                    "error": "made-up vanished failure"
+                }),
+                json!({"status": "ERROR"}),
+            ),
+        ],
+    );
+    let publication = extract_session_facts(&p, "antigravity");
     let block = coverage(&publication, "block_inventory").expect("block_inventory");
     assert_eq!(block.state, "partial", "{block:?}");
     assert!(
@@ -7340,6 +7493,41 @@ fn publish_is_idempotent_replace_and_resolves_parent() -> Result<()> {
     ensure!(
         new_revision == changed_pub.source_revision,
         "replaced revision"
+    );
+    Ok(())
+}
+
+#[test]
+fn provider_port_version_replaces_unchanged_baseline_facts() -> Result<()> {
+    let db = db()?;
+    let conv = canonical_conversation(
+        "claude_code",
+        "facts-version-upgrade",
+        json!({}),
+        vec![can_msg(0, MessageRole::User, "hi", json!({}))],
+    );
+    let id = db
+        .storage
+        .insert_conversation_tree(db.agent_id, None, &conv)?
+        .conversation_id;
+    let current = extract_session_facts(&claude_packet(), "claude_code");
+    assert!(current.extractor_version > 14);
+    let mut baseline = current.clone();
+    baseline.extractor_version = 14;
+    baseline.is_subagent = None;
+    assert_eq!(
+        publish_session_facts(db.storage.raw(), id, &baseline)?,
+        FactPublishOutcome::Published
+    );
+    assert_eq!(
+        publish_session_facts(db.storage.raw(), id, &current)?,
+        FactPublishOutcome::Published,
+        "unchanged packet bytes must not preserve facts from the previous extractor"
+    );
+    assert_eq!(fact_row(&db, id)?.0, FACTS_EXTRACTOR_VERSION);
+    assert_eq!(
+        publish_session_facts(db.storage.raw(), id, &current)?,
+        FactPublishOutcome::SkippedUnchanged
     );
     Ok(())
 }

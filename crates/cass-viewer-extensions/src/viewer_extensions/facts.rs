@@ -148,7 +148,11 @@ pub use providers::classification::SessionQualityMetrics;
 /// `write_stdin`) parse the `Process exited with code N` trailer into
 /// recorded exit/error verdicts (facts + regions; REGION_VERSION moves
 /// to 7); `cass index --full` converges pre-existing rows onto v14.
-pub const FACTS_EXTRACTOR_VERSION: i64 = 14;
+/// v15: v14 plus pinned-FAD subagent metadata for Cursor, Antigravity and
+/// Devin, and Antigravity raw error text lifted into message content. The
+/// generation receipt must re-extract unchanged packets after these ports;
+/// changing only the provider's descriptive revision would leave old facts.
+pub const FACTS_EXTRACTOR_VERSION: i64 = 15;
 
 // ---------------------------------------------------------------------------
 // Ingest publication receipts (durable generation state)
