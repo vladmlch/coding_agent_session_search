@@ -27,7 +27,7 @@ use super::{
     events, json_text, text_id,
 };
 
-const EXTRACTOR_REVISION: &str = "cursor-facts-v2";
+const EXTRACTOR_REVISION: &str = "cursor-facts-v3";
 
 /// Canonical tool-name map (`providers/cursor/delta.py::CURSOR_TOOL_NAME_MAP`).
 fn cursor_tool_name(raw: &str) -> &str {
@@ -369,6 +369,23 @@ pub(crate) fn extract(packet: &ConversationPacket) -> ProviderExtraction {
         "boundary_records_not_normalized",
         "unavailable",
     );
+    // Cursor subagent verdicts arrive in metadata.is_subagent /
+    // metadata.parent_id (FAD feat/subagent-verdicts): the connector proves
+    // them from composerHeaders/composerData evidence, and parent_id is the
+    // parent composerId — the parent conversation's external_id. Absent
+    // metadata stays unknown, never fabricated.
+    let is_subagent = packet
+        .payload
+        .metadata_json
+        .get("is_subagent")
+        .and_then(Value::as_bool);
+    let parent_external_id = packet
+        .payload
+        .metadata_json
+        .get("parent_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
     ProviderExtraction {
         extractor: EXTRACTOR_REVISION,
         coverage,
@@ -377,8 +394,8 @@ pub(crate) fn extract(packet: &ConversationPacket) -> ProviderExtraction {
         thinking_block_count,
         compaction_count: None,
         model_set: models.into_iter().collect(),
-        is_subagent: None,
-        parent_external_id: None,
+        is_subagent,
+        parent_external_id,
         turn_count,
         step_count,
         first_prompt,

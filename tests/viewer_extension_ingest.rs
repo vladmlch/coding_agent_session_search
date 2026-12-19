@@ -72,6 +72,31 @@ fn coverage<'a>(
         .find(|entry| entry.field == field)
 }
 
+#[test]
+fn provider_subagent_verdicts_preserve_known_and_unknown_metadata() {
+    for provider in ["antigravity", "cursor", "devin"] {
+        for (metadata, expected_subagent, expected_parent) in [
+            (json!({}), None, None),
+            (json!({"is_subagent": false}), Some(false), None),
+            (
+                json!({"is_subagent": true, "parent_id": "parent-123"}),
+                Some(true),
+                Some("parent-123"),
+            ),
+            (json!({"is_subagent": "true", "parent_id": ""}), None, None),
+            (json!({"is_subagent": null, "parent_id": 42}), None, None),
+        ] {
+            let publication = extract_session_facts(&packet(provider, metadata, Vec::new()), provider);
+            assert_eq!(publication.is_subagent, expected_subagent, "{provider}");
+            assert_eq!(
+                publication.parent_external_id.as_deref(),
+                expected_parent,
+                "{provider}"
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Claude fixture: tool_use/tool_result pairing, streaming dedup, thinking,
 // conflicting uuid events, conflicting call IDs, orphan result.
