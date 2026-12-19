@@ -129,6 +129,11 @@ fn snapshot_source_fifos_fail_without_hanging_admission() {
     use std::process::{Child, Command, Stdio};
     use std::time::Instant;
 
+    if let Some(root) = std::env::var_os("CASS_SNAPSHOT_FIFO_CHILD_DIR") {
+        snapshot_fifo_child(std::path::Path::new(&root));
+        return;
+    }
+
     struct KillOnDrop(Option<Child>);
     impl Drop for KillOnDrop {
         fn drop(&mut self) {
@@ -145,8 +150,7 @@ fn snapshot_source_fifos_fail_without_hanging_admission() {
     let module = module_path!().split_once("::").unwrap().1;
     let mut child = KillOnDrop(Some(Command::new(std::env::current_exe().unwrap())
         .arg("--exact")
-        .arg(format!("{module}::snapshot_fifo_child"))
-        .arg("--ignored")
+        .arg(format!("{module}::snapshot_source_fifos_fail_without_hanging_admission"))
         .arg("--nocapture")
         .env("CASS_SNAPSHOT_FIFO_CHILD_DIR", dir.path())
         .stdout(Stdio::from(log.try_clone().unwrap()))
@@ -169,9 +173,7 @@ fn snapshot_source_fifos_fail_without_hanging_admission() {
 }
 
 #[cfg(unix)]
-#[test]
-#[ignore = "subprocess entry point; snapshot_source_fifos_fail_without_hanging_admission owns its deadline"]
-fn snapshot_fifo_child() {
+fn snapshot_fifo_child(root: &std::path::Path) {
     use std::os::unix::ffi::OsStrExt as _;
     use std::path::Path;
 
@@ -182,8 +184,6 @@ fn snapshot_fifo_child() {
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
     }
 
-    let root = std::path::PathBuf::from(std::env::var_os("CASS_SNAPSHOT_FIFO_CHILD_DIR")
-        .expect("parent supplies a private test directory"));
     let budget = SnapshotBudget { max_bytes: u64::MAX, free_bytes: u64::MAX };
     for role in ["db", "wal", "journal", "wal-link"] {
         eprintln!("checking FIFO {role}");
