@@ -315,6 +315,10 @@ pub fn changes_since(connection: &Connection, after_seq: i64, limit: usize) -> R
             }
         }
     }
+    // Replacing an earlier slot with its newest event changes its sequence.
+    // Stream consumers may resume after any delivered event, so emit the
+    // surviving events in sequence order, not first-key-seen order.
+    events.sort_by_key(|event| event.seq);
     page.events = events;
 
     // Only at the journal tail can we certify coverage: if the committed
@@ -1083,6 +1087,23 @@ mod tests {
         assert_eq!(page.events.len(), 1);
         assert_eq!(page.events[0].seq, Some(seq));
         assert_eq!(page.events[0].revision, 7);
+        Ok(())
+    }
+
+    #[test]
+    fn coalesced_interleaved_keys_keep_resume_cursors_monotonic() -> Result<()> {
+        let (_temp, _db, storage) = fixture();
+        let connection = storage.raw();
+        let before = max_seq(connection)?;
+        append_change_event(connection, kind::ANNOTATIONS_UPDATED, Some(101), 1, None)?;
+        let middle = append_change_event(connection, kind::ANNOTATIONS_UPDATED, Some(102), 1, None)?;
+        let newest = append_change_event(connection, kind::ANNOTATIONS_UPDATED, Some(101), 2, None)?;
+        let page = changes_since(connection, before, 64)?;
+        let sequences: Vec<_> = page.events.iter().filter_map(|event| event.seq).collect();
+        assert_eq!(sequences, vec![middle, newest]);
+        let resumed = changes_since(connection, sequences[0], 64)?;
+        assert!(resumed.events.iter().any(|event| event.seq == Some(newest)));
+        assert_eq!(page.next_seq, newest);
         Ok(())
     }
 
