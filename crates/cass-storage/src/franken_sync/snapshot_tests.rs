@@ -1,5 +1,7 @@
-use super::{Connection, SnapshotBudget, stable_stamp};
+use super::{Connection, SnapshotBudget, copy_snapshot_file, stable_stamp};
 use super::super::{FrankenError, compat};
+#[cfg(unix)]
+use super::super::compat::RowExt as _;
 use super::super::sidecar_probes::{SnapshotGuard, compute_open_identity};
 use std::io::{Seek, SeekFrom, Write};
 use std::sync::{Arc, Barrier, mpsc};
@@ -119,4 +121,149 @@ fn rollback_journal_counts_toward_snapshot_size_and_free_space_budgets() {
         assert_eq!(std::fs::read(&path).unwrap(), original);
         assert_eq!(std::fs::read(&journal).unwrap(), [0_u8; 4096]);
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn snapshot_source_fifos_fail_without_hanging_admission() {
+    use std::process::{Child, Command, Stdio};
+    use std::time::Instant;
+
+    struct KillOnDrop(Option<Child>);
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            if let Some(child) = self.0.as_mut() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let log_path = dir.path().join("child.log");
+    let log = std::fs::File::create(&log_path).unwrap();
+    let module = module_path!().split_once("::").unwrap().1;
+    let mut child = KillOnDrop(Some(Command::new(std::env::current_exe().unwrap())
+        .arg("--exact")
+        .arg(format!("{module}::snapshot_fifo_child"))
+        .arg("--ignored")
+        .arg("--nocapture")
+        .env("CASS_SNAPSHOT_FIFO_CHILD_DIR", dir.path())
+        .stdout(Stdio::from(log.try_clone().unwrap()))
+        .stderr(Stdio::from(log))
+        .spawn().unwrap()));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = child.0.as_mut().unwrap().try_wait().unwrap() {
+            let log = std::fs::read_to_string(&log_path).unwrap();
+            assert!(status.success(), "FIFO child failed: {log}");
+            assert!(log.contains("CASS_SNAPSHOT_FIFO_CHILD_COMPLETE"),
+                "the child test must actually execute every probe: {log}");
+            break;
+        }
+        assert!(Instant::now() < deadline,
+            "snapshot source open/copy or admission restoration hung: {}",
+            std::fs::read_to_string(&log_path).unwrap());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "subprocess entry point; snapshot_source_fifos_fail_without_hanging_admission owns its deadline"]
+fn snapshot_fifo_child() {
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::path::Path;
+
+    fn fifo(path: &Path) {
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: name is a live NUL-terminated CString pointing inside the
+        // private test directory; mkfifo does not retain its pointer.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    }
+
+    let root = std::path::PathBuf::from(std::env::var_os("CASS_SNAPSHOT_FIFO_CHILD_DIR")
+        .expect("parent supplies a private test directory"));
+    let budget = SnapshotBudget { max_bytes: u64::MAX, free_bytes: u64::MAX };
+    for role in ["db", "wal", "journal", "wal-link"] {
+        eprintln!("checking FIFO {role}");
+        let dir = root.join(role);
+        std::fs::create_dir(&dir).unwrap();
+        let db = dir.join("source.db");
+        Connection::open(db.to_str().unwrap()).unwrap()
+            .execute_batch("CREATE TABLE t(x);").unwrap();
+        let original = std::fs::read(&db).unwrap();
+        let named = match role {
+            "db" => db.clone(),
+            "journal" => super::super::sidecar_probes::sidecar_path(&db, "-journal"),
+            _ => super::super::sidecar_probes::sidecar_path(&db, "-wal"),
+        };
+        if role == "db" {
+            std::fs::remove_file(&db).unwrap();
+        }
+        let fifo_path = if role == "wal-link" { dir.join("pipe") } else { named.clone() };
+        fifo(&fifo_path);
+        if role == "wal-link" {
+            std::os::unix::fs::symlink(&fifo_path, &named).unwrap();
+        }
+        let error = Connection::open_snapshot_copy_with_budget(&db, &budget).unwrap_err();
+        assert!(matches!(error, FrankenError::Io(ref error)
+            if error.kind() == std::io::ErrorKind::InvalidInput));
+        std::fs::remove_file(&named).unwrap();
+        if role == "wal-link" {
+            std::fs::remove_file(&fifo_path).unwrap();
+        }
+        if role == "db" {
+            std::fs::write(&db, &original).unwrap();
+        }
+        assert_eq!(std::fs::read(&db).unwrap(), original);
+        // Both explicit snapshot admission and a native writer must resume.
+        // A leaked snapshot flag hangs this child and fails the parent deadline.
+        drop(SnapshotGuard::acquire(&db).unwrap());
+        let writer = Connection::open(db.to_str().unwrap()).unwrap();
+        writer.execute_batch("INSERT INTO t VALUES (1);").unwrap();
+        writer.close().unwrap();
+        let snapshot = Connection::open_snapshot_copy_with_budget(&db, &budget).unwrap();
+        assert_eq!(snapshot.query_row("SELECT COUNT(*) FROM t").unwrap()
+            .get_typed::<i64>(0).unwrap(), 1);
+        snapshot.close().unwrap();
+    }
+
+    // Replacement after a successful stamp must not reintroduce a blocking
+    // pathname open in the copy phase. The destination must remain private.
+    let source = root.join("replace-before-copy");
+    let destination = root.join("copy-output");
+    std::fs::write(&source, [7_u8; 100]).unwrap();
+    let stamp = stable_stamp(&source).unwrap().unwrap();
+    std::fs::remove_file(&source).unwrap();
+    fifo(&source);
+    let error = copy_snapshot_file(&source, &destination, stamp).unwrap_err();
+    assert!(matches!(error, FrankenError::Io(ref error)
+        if error.kind() == std::io::ErrorKind::InvalidInput));
+    assert!(!destination.exists());
+    std::fs::remove_file(&source).unwrap();
+    std::fs::write(&source, [7_u8; 100]).unwrap();
+    let stamp = stable_stamp(&source).unwrap().unwrap();
+    copy_snapshot_file(&source, &destination, stamp).unwrap();
+    assert_eq!(std::fs::read(&destination).unwrap(), [7_u8; 100]);
+    eprintln!("CASS_SNAPSHOT_FIFO_CHILD_COMPLETE");
+}
+
+#[cfg(unix)]
+#[test]
+fn snapshot_copy_preserves_regular_symlink_sources_and_refuses_changed_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("regular");
+    let link = dir.path().join("regular-link");
+    let destination = dir.path().join("copied");
+    std::fs::write(&source, [9_u8; 128]).unwrap();
+    std::os::unix::fs::symlink(&source, &link).unwrap();
+    let stamp = stable_stamp(&link).unwrap().unwrap();
+    assert_eq!(Some(stamp), stable_stamp(&source).unwrap());
+    copy_snapshot_file(&link, &destination, stamp).unwrap();
+    assert_eq!(std::fs::read(&destination).unwrap(), [9_u8; 128]);
+    std::fs::write(&source, [9_u8; 256]).unwrap();
+    assert!(matches!(copy_snapshot_file(&link, &dir.path().join("changed"), stamp),
+        Err(FrankenError::BusyRecovery)));
+    assert!(!dir.path().join("changed").exists());
 }
