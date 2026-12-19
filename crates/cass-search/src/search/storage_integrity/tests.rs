@@ -1,5 +1,33 @@
 use super::*;
 
+#[cfg(unix)]
+#[test]
+fn native_writer_probe_does_not_substitute_lossy_path_bytes() {
+    use std::os::unix::ffi::OsStringExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let replacement = dir.path().join("archive\u{fffd}.db");
+    let healthy = crate::franken_sync::Connection::open(replacement.to_str().unwrap()).unwrap();
+    healthy.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t(x);").unwrap();
+    healthy.close_without_checkpoint().unwrap();
+    let original = dir.path().join(std::ffi::OsString::from_vec(b"archive\xff.db".to_vec()));
+    let created_invalid = match std::fs::write(&original, b"not a SQLite archive") {
+        Ok(()) => true,
+        // macOS APFS forbids invalid-UTF-8 directory entries (EILSEQ); still
+        // verify that probing the non-UTF-8 path is rejected rather than
+        // substituting the healthy `archive\u{fffd}.db` neighbor.
+        Err(err) if err.raw_os_error() == Some(libc::EILSEQ) => false,
+        Err(err) => panic!("unexpected write error for invalid UTF-8 test path: {err}"),
+    };
+    assert_eq!(inspect_native_writer_lock(&original), LockAdmissionProbe::Unclassified);
+    assert_eq!(
+        inspect_schema_state_from_isolated_snapshot(&original, std::time::Duration::from_millis(200)),
+        SchemaSnapshotProbe::Unclassified
+    );
+    if created_invalid {
+        assert_eq!(std::fs::read(&original).unwrap(), b"not a SQLite archive");
+    }
+}
+
 const ALL_STATES: &[StorageState] = &[
     StorageState::Ok,
     StorageState::DerivedOnlyDrift,

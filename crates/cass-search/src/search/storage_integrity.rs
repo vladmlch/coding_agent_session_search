@@ -685,9 +685,11 @@ fn inspect_schema_state_from_isolated_snapshot(
 ) -> SchemaSnapshotProbe {
     use crate::franken_sync::compat::{ConnectionExt as _, RowExt as _};
 
-    let path_str = db_path.to_string_lossy();
+    let Some(path_str) = db_path.to_str() else {
+        return SchemaSnapshotProbe::Unclassified;
+    };
     let mut conn = match crate::franken_sync::Connection::open_schema_only_with_wal_index_recovery(
-        path_str.as_ref(),
+        path_str,
     ) {
         Ok(conn) => conn,
         Err(_) => return SchemaSnapshotProbe::Unclassified,
@@ -799,6 +801,12 @@ fn probe_writer_lock_state(
 
 #[cfg(unix)]
 fn inspect_native_writer_lock(db_path: &std::path::Path) -> LockAdmissionProbe {
+    // The registered facade accepts UTF-8 paths. A lossy conversion can point
+    // at a different, healthy archive and falsely certify this one.
+    let Some(path_str) = db_path.to_str() else {
+        return LockAdmissionProbe::Unclassified;
+    };
+
     if wal_sidecars_are_structurally_suspect(db_path) {
         return LockAdmissionProbe::Unclassified;
     }
@@ -813,9 +821,8 @@ fn inspect_native_writer_lock(db_path: &std::path::Path) -> LockAdmissionProbe {
         // The dedicated helper installs `busy_timeout = 0` before its initial
         // `PRAGMA schema_version;` probe so live writer/recovery contention
         // returns immediately instead of hitting rusqlite's 5 s default wait.
-        let path_str = db_path.to_string_lossy();
         let conn = match crate::franken_sync::Connection::open_strict_readonly_for_lock_probe(
-            path_str.as_ref(),
+            path_str,
         ) {
             Ok(conn) => conn,
             Err(err) => return lock_admission_outcome_from_franken_error(db_path, &err),
@@ -839,9 +846,8 @@ fn inspect_native_writer_lock(db_path: &std::path::Path) -> LockAdmissionProbe {
             Ok(total) if total <= SCHEMA_SNAPSHOT_MAX_BYTES => {}
             _ => return LockAdmissionProbe::Unclassified,
         }
-        let path_str = db_path.to_string_lossy();
         let mut conn = match crate::franken_sync::Connection::open_strict_readonly_for_lock_probe(
-            path_str.as_ref(),
+            path_str,
         ) {
             Ok(conn) => conn,
             Err(err) => return lock_admission_outcome_from_franken_error(db_path, &err),

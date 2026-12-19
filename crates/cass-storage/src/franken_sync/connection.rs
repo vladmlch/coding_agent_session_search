@@ -1121,7 +1121,8 @@ impl Connection {
         // Keep new native connections out until every raw source descriptor
         // (including the header stamps) has closed. Existing live connections
         // make this plan unsafe even if the caller observed an offline inode.
-        let _snapshot_guard = super::sidecar_probes::SnapshotGuard::acquire(&canonical_db)?;
+        let snapshot_guard = super::sidecar_probes::SnapshotGuard::acquire(&canonical_db)?;
+        let source_identity = snapshot_guard.identity();
         let file_name = canonical_db
             .file_name()
             .or_else(|| db_path.file_name())
@@ -1134,6 +1135,9 @@ impl Connection {
         let wal_path = super::sidecar_probes::sidecar_path(&canonical_db, "-wal");
         let journal_path = super::sidecar_probes::sidecar_path(&canonical_db, "-journal");
         for attempt in 0..2 {
+            if FileIdentity::from_path(&canonical_db).map_err(FrankenError::Io)? != source_identity {
+                return Err(FrankenError::BusyRecovery);
+            }
             let before_db = stable_stamp(&canonical_db)?;
             let before_wal = stable_stamp(&wal_path)?;
             let before_journal = stable_stamp(&journal_path)?;
@@ -1142,8 +1146,9 @@ impl Connection {
                     path: db_path.to_path_buf(),
                 });
             };
-            let source_identity =
-                FileIdentity::from_path(&canonical_db).map_err(FrankenError::Io)?;
+            if before_db.identity != source_identity {
+                return Err(FrankenError::BusyRecovery);
+            }
             let wal_bytes = before_wal.map_or(0, |wal| wal.len);
             let journal_bytes = before_journal.map_or(0, |journal| journal.len);
             let total_bytes = before_db.len.saturating_add(wal_bytes).saturating_add(journal_bytes);

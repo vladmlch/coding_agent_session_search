@@ -60,6 +60,10 @@ fn lock_without_snapshot(
 pub(super) struct SnapshotGuard(Option<FileIdentity>);
 
 impl SnapshotGuard {
+    pub(super) fn identity(&self) -> Option<FileIdentity> {
+        self.0
+    }
+
     pub(super) fn acquire(path: &Path) -> Result<Self, FrankenError> {
         let id = FileIdentity::from_path(path).map_err(FrankenError::Io)?;
         let mut map = lock_without_snapshot(id);
