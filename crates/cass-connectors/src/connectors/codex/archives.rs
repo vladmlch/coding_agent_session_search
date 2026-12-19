@@ -155,6 +155,17 @@ pub(super) fn session_id(ctx: &ScanContext, source: &DiscoveredSourceFile) -> Op
         .map(str::to_owned)
 }
 
+fn is_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
 fn native_session_id(path: &Path) -> Option<String> {
     // A compressed rollout (GH #513) names the same session as its plain form.
     let session = rollout_session_path(path);
@@ -162,16 +173,12 @@ fn native_session_id(path: &Path) -> Option<String> {
     let suffix = stem.strip_prefix("rollout-")?;
     let timestamp = suffix.get(..19)?;
     chrono::NaiveDateTime::parse_from_str(timestamp, "%Y-%m-%dT%H-%M-%S").ok()?;
-    let uuid = suffix.get(19..)?.strip_prefix('-')?;
-    if uuid.len() != 36
-        || !uuid.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
-    {
+    let uuid_tail = suffix.get(19..)?.strip_prefix('-')?;
+    let thread_uuid = match uuid_tail.rsplit_once('_') {
+        Some((thread_uuid, rollout_id)) if is_uuid(rollout_id) => thread_uuid,
+        _ => uuid_tail,
+    };
+    if !is_uuid(thread_uuid) {
         return None;
     }
     Path::new(timestamp.get(..4)?)

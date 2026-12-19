@@ -228,6 +228,24 @@ fn unfinished_archive_does_not_hide_active_or_other_archived_history() -> Result
 }
 
 #[test]
+fn native_session_id_preserves_valid_paginated_and_compressed_rollout_identity() {
+    let thread = "01a1d1b4-5529-7cd3-97db-d52326514bc2";
+    let page = "01a1d1ba-a4da-7b00-92b0-0368cfada0b2";
+    for suffix in [thread.to_string(), format!("{thread}_{page}")] {
+        let stem = format!("rollout-2026-11-13T10-00-00-{suffix}");
+        let expected = format!("2026/11/13/{stem}");
+        for extension in [".jsonl", ".jsonl.zst"] {
+            let filename = format!("{stem}{extension}");
+            assert_eq!(native_session_id(Path::new(&filename)), Some(expected.clone()));
+        }
+    }
+    for tail in [format!("{thread}_short"), format!("{thread}_{page}_{page}")] {
+        let filename = format!("rollout-2026-11-13T10-00-00-{tail}.jsonl");
+        assert!(native_session_id(Path::new(&filename)).is_none());
+    }
+}
+
+#[test]
 fn invalid_native_archive_names_do_not_get_invented_active_ids() {
     for name in [
         "rollout-private.jsonl",
