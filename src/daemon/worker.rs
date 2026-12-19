@@ -123,6 +123,11 @@ pub struct EmbeddingWorkerHandle {
 }
 
 impl EmbeddingWorkerHandle {
+    /// Includes queued jobs, owned running jobs and durable cancellation work.
+    pub fn has_pending_or_active_work(&self) -> bool {
+        self.sender.has_pending_or_active_work()
+    }
+
     /// Admit a job without waiting for queue space. Identical pending requests
     /// coalesce; full queues return a retryable admission failure to the daemon.
     pub fn submit(&self, config: EmbeddingJobConfig) -> Result<(), String> {
