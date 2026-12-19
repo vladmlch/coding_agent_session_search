@@ -932,10 +932,9 @@ fn streaming_consumer_watch_lane_never_latches_republish_deferral() -> Result<()
 
     // Run 2 — the same above-threshold stale archive through the WATCH
     // lane. The writer the watch loop would inherit must stay
-    // unlatched, and per-event convergence must still republish every
-    // mark: the consumer's final drain is itself gated on the latch
-    // flag, so a false flag plus zero pending marks proves convergence
-    // happened per batch, not in one deferred drain.
+    // unlatched, so future watch events can continue converging per batch.
+    // The consumer also drains prior-run debt at its final commit, even
+    // without the latch; that does not change the watch writer's policy.
     run_streaming_consumer_over_sessions(&storage, &data_dir, &mut index, convs, false)?;
 
     assert!(
@@ -960,6 +959,43 @@ fn streaming_consumer_watch_lane_never_latches_republish_deferral() -> Result<()
         .is_empty(),
         "no session may remain pending on the watch lane"
     );
+    Ok(())
+}
+
+#[test]
+fn streaming_consumer_empty_scan_drains_prior_pending_marks_without_latching() -> Result<()> {
+    let tmp = TempDir::new()?;
+    let data_dir = tmp.path().join("data");
+    fs::create_dir_all(&data_dir)?;
+    let storage = FrankenStorage::open(&data_dir.join("agent_search.db"))?;
+    ensure_fts_schema(&storage);
+    let index_path = index_dir(&data_dir)?;
+    let mut index = TantivyIndex::open_or_create(&index_path)?;
+    run_streaming_consumer_over_sessions(
+        &storage,
+        &data_dir,
+        &mut index,
+        vec![grind_stream_session(0)],
+        true,
+    )?;
+    let expected_docs = index.doc_count()?;
+    storage.raw().execute(
+        "UPDATE viewer_search_region_marks SET docs_state = 'pending'",
+    )?;
+    drop(index);
+    let mut resumed = TantivyIndex::open_or_create(&index_path)?;
+    assert!(!resumed.region_doc_convergence_deferred_to_final_drain());
+    run_streaming_consumer_over_sessions(&storage, &data_dir, &mut resumed, Vec::new(), true)?;
+    assert!(!resumed.region_doc_convergence_deferred_to_final_drain());
+    assert!(
+        crate::viewer_extensions::search_regions::pending_region_doc_sessions(
+            storage.raw(),
+            i64::MAX,
+        )?
+        .is_empty(),
+        "an empty new scan must still recover pending marks from an interrupted run"
+    );
+    assert_eq!(resumed.doc_count()?, expected_docs);
     Ok(())
 }
 

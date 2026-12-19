@@ -1169,16 +1169,10 @@ pub(in crate::indexer) fn run_streaming_consumer(
     if let Some(t_index) = t_index
         && !ingest_outcome.lexical_update_deferred
     {
-        // Whole-archive republish deferral: this run's persist batches
-        // staged no region documents (the per-batch prelude skipped on the
-        // latched writer); converge everything they left `pending` in ONE
-        // bounded pass now — a handful of upserts and publishes for the
-        // whole run — and let the commit below stamp them all `published`
-        // together. Not draining here would leave the run's region marks
-        // pending; the drain is a no-op when the latch was never set.
-        if t_index.region_doc_convergence_deferred_to_final_drain() {
-            t_index.converge_pending_search_region_docs(storage.raw(), i64::MAX)?;
-        }
+        // Drain both this run's deferred work and pending marks left by a
+        // prior interrupted run. Already-staged sessions are idempotent and an
+        // empty pending set does no work, regardless of the deferral latch.
+        t_index.converge_pending_search_region_docs(storage.raw(), i64::MAX)?;
         // Final streaming commit seals every region document staged
         // during the run — the queued marks stamps land `published`
         // only after the commit succeeds.

@@ -580,6 +580,23 @@ impl TantivyIndex {
         self.capture_publication_floor(db)?;
         let pending =
             crate::viewer_extensions::search_regions::pending_region_doc_sessions(db, limit)?;
+        let unstaged_pending = pending
+            .iter()
+            .filter(|id| !self.staged_region_doc_sessions.contains(id))
+            .count();
+        if unstaged_pending >= 64
+            && self.pending_region_doc_stamps.is_empty()
+            && !Self::lexical_maintenance_skipped_for_test()
+            && self.segment_count() > 64
+        {
+            self.commit()?;
+            self.maybe_fold_segments_for_bulk_region_ops(
+                "converge_pending_search_region_docs",
+                unstaged_pending,
+                64,
+                64,
+            );
+        }
         self.stage_region_doc_sessions_batched(db, &pending)?;
         Ok(pending.len())
     }

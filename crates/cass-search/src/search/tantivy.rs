@@ -487,6 +487,61 @@ impl TantivyIndex {
         Ok(stamped)
     }
 
+    fn lexical_maintenance_skipped_for_test() -> bool {
+        dotenvy::var("CASS_TEST_SKIP_POST_RUN_LEXICAL_MAINTENANCE")
+            .ok()
+            .is_some_and(|raw| matches!(raw.trim(), "1" | "true" | "yes"))
+    }
+
+    fn maybe_fold_segments_for_bulk_region_ops(
+        &mut self,
+        op: &'static str,
+        item_count: usize,
+        min_items: usize,
+        min_segments: usize,
+    ) {
+        if item_count < min_items || Self::lexical_maintenance_skipped_for_test() {
+            return;
+        }
+        let segments_before = self.segment_count();
+        if segments_before <= min_segments {
+            return;
+        }
+        if let Ok(avail) = fs2::available_space(self.inner.path())
+            && avail < (2_u64 << 30)
+        {
+            tracing::warn!(
+                target: "coding_agent_search::search::tantivy",
+                op,
+                item_count,
+                segments_before,
+                available_bytes = avail,
+                "skipping pre-bulk-region segment fold due to low free disk space"
+            );
+            return;
+        }
+        let started = std::time::Instant::now();
+        match self.fold_segments_without_compaction() {
+            Ok(()) => tracing::info!(
+                target: "coding_agent_search::search::tantivy",
+                op,
+                item_count,
+                segments_before,
+                segments_after = self.segment_count(),
+                merge_ms = started.elapsed().as_millis() as u64,
+                "folded fragmented Quill segments before bulk region operation"
+            ),
+            Err(error) => tracing::warn!(
+                target: "coding_agent_search::search::tantivy",
+                op,
+                item_count,
+                segments_before,
+                error = %format!("{error:#}"),
+                "pre-bulk-region segment fold failed; continuing unmerged"
+            ),
+        }
+    }
+
     /// The stamp half of [`Self::commit_region_doc_stamps`] WITHOUT the
     /// post-commit certification — for the authoritative lexical rebuild,
     /// whose candidate still folds and re-commits after the stamps land,
@@ -523,6 +578,15 @@ impl TantivyIndex {
         stale_ids.sort();
         stale_ids.dedup();
         if !stale_ids.is_empty() {
+            self.inner
+                .commit()
+                .context("committing writer before deleting staged search-region stale identities")?;
+            self.maybe_fold_segments_for_bulk_region_ops(
+                "replay_region_doc_stamps_delete",
+                stale_ids.len(),
+                1_024,
+                64,
+            );
             self.inner
                 .delete_cass_document_ids(&stale_ids)
                 .context("deleting staged search-region stale identities")?;
@@ -672,6 +736,13 @@ impl TantivyIndex {
     /// Use sparingly - blocks until merge finishes.
     pub fn force_merge(&mut self) -> Result<()> {
         self.inner.force_merge()?;
+        self.inner.note_merged(now_unix_millis());
+        Ok(())
+    }
+
+    /// Fold consecutive small segments without running tombstone compaction.
+    pub fn fold_segments_without_compaction(&mut self) -> Result<()> {
+        self.inner.fold_segments_without_compaction()?;
         self.inner.note_merged(now_unix_millis());
         Ok(())
     }

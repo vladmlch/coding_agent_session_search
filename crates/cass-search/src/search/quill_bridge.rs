@@ -854,6 +854,23 @@ impl QuillCassIndex {
         Ok(())
     }
 
+    /// Fold consecutive small segments under the configured output cap without
+    /// tombstone compaction, before a bulk region upsert or delete.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the committed snapshot or a concat merge fails.
+    pub fn fold_segments_without_compaction(&mut self) -> Result<()> {
+        let runs = plan_capped_merge_runs(
+            &self.published_segment_fold_profile()?,
+            lexical_merge_max_output_bytes(),
+        );
+        for run in runs {
+            self.concat_merge_run(&run)?;
+        }
+        Ok(())
+    }
+
     /// The fold profile of every published segment, in manifest (docid)
     /// order: what the merge-output cap plans against.
     fn published_segment_fold_profile(&self) -> Result<Vec<SegmentFoldProfile>> {
@@ -1346,6 +1363,70 @@ mod region_convergence_tests {
             3 * sessions as u64,
             "recovery converges to one live document per identity"
         );
+        Ok(())
+    }
+
+    fn fixture_doc_identity(conversation_id: i64, slot: i64) -> String {
+        let source_path = format!("/fixture/{conversation_id}.jsonl");
+        frankensearch::quill::cass::cass_document_identity(
+            "local",
+            frankensearch::quill::cass::CassConversationKey {
+                source_path: &source_path,
+                id: Some(conversation_id),
+            },
+            slot as u64,
+        )
+    }
+
+    #[test]
+    fn converge_pending_and_stamp_deletes_fold_fragmented_segments() -> Result<()> {
+        let (temp, storage) = fixture();
+        let db = storage.raw();
+        let agent = agent_id(&storage);
+        let sessions = 70_i64;
+        let mut index =
+            crate::search::tantivy::TantivyIndex::open_or_create(&temp.path().join("index"))?;
+        for id in 1..=sessions {
+            insert_conversation(db, id, agent);
+            insert_marks(db, id, "[]");
+            insert_region(db, id, 0, base(0), Some("first region"));
+            insert_region(db, id, 1, base(1), Some("second region"));
+            assert_eq!(index.converge_pending_search_region_docs(db, i64::MAX)?, 1);
+            index.commit_with_region_doc_stamps(db)?;
+        }
+        assert!(index.segment_count() > 64);
+        for id in 1..=sessions {
+            let stale: Vec<String> = (0..20)
+                .map(|k| fixture_doc_identity(id, base(100 + k)))
+                .collect();
+            db.facts_execute(
+                "UPDATE viewer_search_region_marks \
+                 SET docs_state = 'pending', pending_doc_deletes = ?1 \
+                 WHERE conversation_id = ?2",
+                &[
+                    ParamValue::from(serde_json::to_string(&stale)?),
+                    ParamValue::from(id),
+                ],
+            )?;
+        }
+        assert_eq!(
+            index.converge_pending_search_region_docs(db, i64::MAX)?,
+            sessions as usize
+        );
+        index.commit_with_region_doc_stamps(db)?;
+        assert!(index.segment_count() <= 16);
+        let marks = db.facts_query_map(
+            "SELECT docs_state, pending_doc_deletes FROM viewer_search_region_marks ORDER BY conversation_id",
+            &[],
+            |row| Ok((row.get_typed::<String>(0)?, row.get_typed::<String>(1)?)),
+        )?;
+        assert_eq!(marks.len(), sessions as usize);
+        assert!(
+            marks
+                .iter()
+                .all(|(state, deletes)| state == "published" && deletes == "[]")
+        );
+        assert_eq!(index.doc_count()?, 3 * sessions as u64);
         Ok(())
     }
 }
