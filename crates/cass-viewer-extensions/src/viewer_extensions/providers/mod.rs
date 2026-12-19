@@ -3,8 +3,8 @@
 //! Each provider module consumes the normalized packet's `extra_json`
 //! evidence (raw source records the connector preserved verbatim) and emits
 //! a [`ProviderExtraction`]. New providers land by adding a module and one
-//! dispatch arm below — junie/qoder are stubs returning
-//! `extractor_unavailable` until their wave ships.
+//! dispatch arm below. Qoder uses the pinned connector's Claude-compatible
+//! records; providers without a connector remain unavailable.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -849,13 +849,12 @@ impl ProviderExtraction {
 
 /// Provider dispatch. `provider` is the canonical `agent_slug`.
 ///
-/// `junie` and `qoder` intentionally stay `extractor_unavailable`: the
-/// feature matrix (`docs/superpowers/cass/cass-owned-feature-matrix.md`)
-/// records that no CASS/FAD connector exists for either, so there is no
-/// canonical input to extract from — speculative extractors are forbidden.
+/// `junie` stays `extractor_unavailable` without a canonical connector input.
+/// The pinned Qoder connector already uses the Claude record parser, so its
+/// retained records share the Claude facts extractor.
 pub(crate) fn extract(packet: &ConversationPacket, provider: &str) -> ProviderExtraction {
     match provider.to_ascii_lowercase().as_str() {
-        "claude_code" | "claude" => claude::extract(packet),
+        "claude_code" | "claude" | "qoder" => claude::extract(packet),
         "codex" => codex::extract(packet),
         "antigravity" => antigravity::extract(packet),
         "devin" => devin::extract(packet),

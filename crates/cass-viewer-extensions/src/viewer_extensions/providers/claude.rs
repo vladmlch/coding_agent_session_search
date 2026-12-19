@@ -15,7 +15,7 @@ use super::{
     events, explicit_status, is_compacted_extra, json_text, recorded_text, text_id,
 };
 
-const EXTRACTOR_REVISION: &str = "claude-facts-v3";
+const EXTRACTOR_REVISION: &str = "claude-facts-v4";
 const BLOCK_TYPES: &[&str] = &[
     "text",
     "thinking",
@@ -557,6 +557,14 @@ pub(crate) fn extract(packet: &ConversationPacket) -> ProviderExtraction {
     }
 
     let metadata = &packet.payload.metadata_json;
+    if models.is_empty()
+        && let Some(model) = metadata
+            .get("model")
+            .and_then(Value::as_str)
+            .filter(|model| !model.trim().is_empty())
+    {
+        models.insert(model.to_string());
+    }
     let is_subagent = metadata
         .get("is_subagent")
         .or_else(|| metadata.get("sidechain"))

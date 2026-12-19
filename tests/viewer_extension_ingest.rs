@@ -74,7 +74,7 @@ fn coverage<'a>(
 
 #[test]
 fn provider_subagent_verdicts_preserve_known_and_unknown_metadata() {
-    for provider in ["antigravity", "cursor", "devin"] {
+    for provider in ["antigravity", "cursor", "devin", "qoder"] {
         for (metadata, expected_subagent, expected_parent) in [
             (json!({}), None, None),
             (json!({"is_subagent": false}), Some(false), None),
@@ -95,6 +95,35 @@ fn provider_subagent_verdicts_preserve_known_and_unknown_metadata() {
             );
         }
     }
+}
+
+#[test]
+fn qoder_facts_use_retained_claude_records_and_metadata_model_fallback() {
+    let make = |record_model: Option<&str>| {
+        let mut record = json!({
+            "type": "assistant", "uuid": "qoder-message", "requestId": "qoder-request",
+            "message": {"id": "qoder-reply", "role": "assistant", "content": [
+                {"type": "text", "text": "A retained Qoder answer"}
+            ]}
+        });
+        if let Some(model) = record_model {
+            record["message"]["model"] = json!(model);
+        }
+        packet(
+            "qoder",
+            json!({"source": "qoder_jsonl", "is_subagent": false, "model": "runtime-model"}),
+            vec![msg(0, "assistant", "A retained Qoder answer", record)],
+        )
+    };
+    let fallback = extract_session_facts(&make(None), "qoder");
+    assert_eq!(fallback.provider, "qoder");
+    assert_ne!(fallback.extractor, "extractor_unavailable");
+    assert_eq!(fallback.model_set, vec!["runtime-model"]);
+    assert_eq!(fallback.is_subagent, Some(false));
+    assert!(fallback.parent_external_id.is_none());
+    assert_eq!(coverage(&fallback, "chat").expect("chat").state, "complete");
+    let recorded = extract_session_facts(&make(Some("recorded-model")), "qoder");
+    assert_eq!(recorded.model_set, vec!["recorded-model"]);
 }
 
 // ---------------------------------------------------------------------------

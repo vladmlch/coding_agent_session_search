@@ -152,7 +152,9 @@ pub use providers::classification::SessionQualityMetrics;
 /// Devin, and Antigravity raw error text lifted into message content. The
 /// generation receipt must re-extract unchanged packets after these ports;
 /// changing only the provider's descriptive revision would leave old facts.
-pub const FACTS_EXTRACTOR_VERSION: i64 = 15;
+/// v16: route the already-registered Qoder connector's Claude-compatible
+/// packets into facts, including its runtime model metadata fallback.
+pub const FACTS_EXTRACTOR_VERSION: i64 = 16;
 
 // ---------------------------------------------------------------------------
 // Ingest publication receipts (durable generation state)
