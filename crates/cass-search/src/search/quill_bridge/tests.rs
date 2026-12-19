@@ -375,6 +375,16 @@ fn bridge_nests_without_reentering_one_runtime() {
 }
 
 #[test]
+fn drive_passes_the_runtime_owned_context() {
+    drive(|cx| async move {
+        let current = Cx::current().expect("bridge runtime context");
+        assert_eq!(cx.task_id(), current.task_id());
+        assert_eq!(cx.region_id(), current.region_id());
+        assert_eq!(cx.capabilities(), current.capabilities());
+    });
+}
+
+#[test]
 fn lexical_round_trip_restores_full_and_restricted_callers() {
     let runtime = RuntimeBuilder::current_thread()
         .build()

@@ -226,10 +226,9 @@ pub fn shutdown_thread_local_bridge_runtimes() -> bool {
 
 /// Drive one Quill future to completion on the calling thread.
 ///
-/// The closure receives a per-call [`Cx`]. A fresh `Cx` per bridge call is
-/// deliberate: a `Cx` carries cancellation and deadline state scoped to one
-/// request, and reusing one across independent engine calls would let an
-/// earlier cancellation silently poison a later unrelated call.
+/// The closure receives the [`Cx`] installed by this call's runtime boundary.
+/// Never mint a context with test-only constructors: those bypass the runtime's
+/// capability mask and cancellation ownership.
 fn drive<T, F>(call: impl FnOnce(Cx) -> F) -> T
 where
     F: Future<Output = T>,
@@ -279,7 +278,7 @@ where
         .as_ref()
         .expect("sync-bridge runtime is present for the duration of the call")
         .block_on(async {
-            let cx = Cx::for_request();
+            let cx = Cx::current().expect("Quill bridge runtime installs a request context");
             call(cx).await
         });
     drop(guard);

@@ -68,7 +68,7 @@ zstd = { version = "0.13", default-features = false }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt", "ansi", "json"] }
 proptest = "1.11.0"
 serial_test = "4.0.1"
-asupersync = { version = "=0.5.0", features = ["test-internals"] }
+asupersync = { version = "=0.5.0" }
 rusqlite = { version = "=0.40.2", features = ["bundled", "modern_sqlite"] }
 frankensearch = { version = "=0.7.1", default-features = false, features = ["hash", "cass-compat", "quill", "ann", "native"] }
 franken-agent-detection = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "0821edad49b474efa92eaa30c0a2293578c3d042", features = ["connectors", "cursor", "chatgpt", "opencode", "devin", "codex-zstd", "qoder-sqlite"] }
@@ -286,6 +286,8 @@ toml = { workspace = true }
 
 [dev-dependencies]
 cass-test-support.workspace = true
+# Internal context constructors are available only to our test targets.
+asupersync = { workspace = true, features = ["test-internals"] }
 aes-gcm = "0.11"
 portable-pty = "0.9.0"
 assert_cmd = { workspace = true }
@@ -452,14 +454,14 @@ frankensearch-quill = { git = "https://github.com/vladmlch/frankensearch", rev =
 #
 # rusqlite is a plain crates.io pin: it has no sibling-path override, and
 # build.rs validates the exact registry requirement and feature set.
-# [patch."https://github.com/Dicklesworthstone/franken_agent_detection"]
+# [patch."https://github.com/vladmlch/franken_agent_detection"]
 # franken-agent-detection = { path = "../franken_agent_detection" }
 #
 # Enable strict validation before uncommenting any additional sibling path overrides:
 # cargo check --features strict-path-dep-validation
 # LOCAL DEV ONLY (CASS->Quill flip). Must be re-commented before commit: a path
 # patch on a shared branch breaks every other checkout.
-# [patch."https://github.com/Dicklesworthstone/frankensearch"]
+# [patch."https://github.com/vladmlch/frankensearch"]
 # frankensearch = { path = "../frankensearch/frankensearch" }
 # frankensearch-core = { path = "../frankensearch/crates/frankensearch-core" }
 # frankensearch-index = { path = "../frankensearch/crates/frankensearch-index" }

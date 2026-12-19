@@ -241,7 +241,7 @@ members = ["crates/cass-model"]
 [workspace.dependencies]
 rusqlite = {{ version = "={rusqlite}", features = ["bundled", "modern_sqlite"] }}
 franken-agent-detection = {{ version = "={fad_ver}", git = "https://github.com/vladmlch/franken_agent_detection", rev = "{fad_rev}", features = ["connectors"] }}
-asupersync = {{ version = "={asupersync}", features = ["test-internals"] }}
+asupersync = {{ version = "={asupersync}" }}
 frankensearch = {{ version = "={frankensearch}", default-features = false, features = ["hash"] }}
 toon = {{ version = "={toon}", package = "tru" }}
 

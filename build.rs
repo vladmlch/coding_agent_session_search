@@ -98,7 +98,7 @@ const CONTRACTS: &[DependencyContract] = &[
         expected_default_features: None,
         repo_rel: "../franken_agent_detection",
         manifest_rel: "Cargo.toml",
-        patch_url: Some("https://github.com/Dicklesworthstone/franken_agent_detection"),
+        patch_url: Some("https://github.com/vladmlch/franken_agent_detection"),
         patch_key: Some("franken-agent-detection"),
         mode: ValidationMode::StrictOptIn,
     },
@@ -120,7 +120,9 @@ const CONTRACTS: &[DependencyContract] = &[
         expected_version: "0.5.0",
         // tls-native-roots was removed with the local-only conversion: the
         // runtime no longer needs a root-certificate bundle for remote calls.
-        expected_features: &["test-internals"],
+        // The bridge uses the context installed by Runtime::block_on. Internal
+        // context constructors belong only in the dev-dependency feature set.
+        expected_features: &[],
         expected_default_features: None,
         repo_rel: "../asupersync",
         manifest_rel: "Cargo.toml",
