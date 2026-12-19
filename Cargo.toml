@@ -261,6 +261,9 @@ workspace = true
 [features]
 default = []
 backtrace = []
+# Explicit fault-injection builds for viewer publication integration tests.
+# Never enable this feature in distributed or production binaries.
+viewer-test-hooks = ["cass-viewer-extensions/viewer-test-hooks"]
 # NOTE: the former `semantic` feature was retired (bead tg5o9). It had become
 # vacuous after cass#308: the pure-Rust `frankensearch/native` backend
 # (frankentorch tensors, runtime-dispatched SIMD) ships in the always-on

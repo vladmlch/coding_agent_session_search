@@ -12,6 +12,9 @@ test = true
 [features]
 default = []
 test-support = []
+# Explicit fault-injection builds for viewer publication integration tests.
+# Never enable this feature in distributed or production binaries.
+viewer-test-hooks = []
 
 [dependencies]
 cass-model.workspace = true

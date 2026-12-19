@@ -140,12 +140,16 @@ pub fn generation_markers_visible(
 /// stays honest for its own revision).
 fn generation_crash_probe() -> bool {
     #[cfg(any(test, feature = "test-support"))]
-    if test_generation_crash_probe_override() {
-        return true;
-    }
-    dotenvy::var("CASS_TEST_VIEWER_GENERATION_CRASH")
+    let overridden = test_generation_crash_probe_override();
+    #[cfg(not(any(test, feature = "test-support")))]
+    let overridden = false;
+    #[cfg(any(test, feature = "viewer-test-hooks"))]
+    let env_enabled = dotenvy::var("CASS_TEST_VIEWER_GENERATION_CRASH")
         .map(|value| !value.is_empty() && value != "0")
-        .unwrap_or(false)
+        .unwrap_or(false);
+    #[cfg(not(any(test, feature = "viewer-test-hooks")))]
+    let env_enabled = false;
+    overridden || env_enabled
 }
 
 /// Bounded re-resolve attempts for the evidence-guarded tie write. A
@@ -163,12 +167,16 @@ const TIE_EVIDENCE_RACE_ATTEMPTS: usize = 3;
 /// without its structure.
 fn generation_fail_probe() -> bool {
     #[cfg(any(test, feature = "test-support"))]
-    if test_generation_fail_probe_override() {
-        return true;
-    }
-    dotenvy::var("CASS_TEST_VIEWER_GENERATION_FAIL")
+    let overridden = test_generation_fail_probe_override();
+    #[cfg(not(any(test, feature = "test-support")))]
+    let overridden = false;
+    #[cfg(any(test, feature = "viewer-test-hooks"))]
+    let env_enabled = dotenvy::var("CASS_TEST_VIEWER_GENERATION_FAIL")
         .map(|value| !value.is_empty() && value != "0")
-        .unwrap_or(false)
+        .unwrap_or(false);
+    #[cfg(not(any(test, feature = "viewer-test-hooks")))]
+    let env_enabled = false;
+    overridden || env_enabled
 }
 
 // ---------------------------------------------------------------------------
@@ -246,9 +254,14 @@ pub fn test_set_generation_fail_probe(enabled: bool) {
 /// publication: the conversations trigger NULLs `tie_key`, and the
 /// evidence-guarded write must refuse the stale key rather than persist it.
 fn tie_race_probe() -> Option<String> {
-    dotenvy::var("CASS_TEST_VIEWER_TIE_RACE_SQL")
-        .ok()
-        .filter(|sql| !sql.is_empty())
+    #[cfg(any(test, feature = "viewer-test-hooks"))]
+    {
+        dotenvy::var("CASS_TEST_VIEWER_TIE_RACE_SQL")
+            .ok()
+            .filter(|sql| !sql.is_empty())
+    }
+    #[cfg(not(any(test, feature = "viewer-test-hooks")))]
+    None
 }
 
 /// Compute the whole extension generation for one committed canonical
