@@ -12,7 +12,7 @@ use crate::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use crate::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::{cli_app::*, cli_root::*, lib_doctor::*, *};
+use crate::{lib_doctor::*, *};
 #[allow(unused_imports)]
 use anyhow::Result;
 #[allow(unused_imports)]
@@ -42,7 +42,7 @@ use tracing::{info, warn};
 mod doctor_baseline_path_safety_tests {
     use super::*;
     #[allow(unused_imports)]
-    use crate::{cli_app::*, cli_root::*, lib_doctor::*, *};
+    use crate::{lib_doctor::*, *};
     #[allow(unused_imports)]
     use std::collections::BTreeSet;
     #[allow(unused_imports)]
@@ -87,7 +87,7 @@ mod doctor_baseline_path_safety_tests {
 mod doctor_archive_export_path_safety_tests {
     use super::*;
     #[allow(unused_imports)]
-    use crate::{cli_app::*, cli_root::*, lib_doctor::*, *};
+    use crate::{lib_doctor::*, *};
     #[allow(unused_imports)]
     use std::collections::BTreeSet;
     #[allow(unused_imports)]
@@ -324,7 +324,7 @@ mod doctor_archive_export_path_safety_tests {
 mod doctor_support_bundle_path_safety_tests {
     use super::*;
     #[allow(unused_imports)]
-    use crate::{cli_app::*, cli_root::*, lib_doctor::*, *};
+    use crate::{lib_doctor::*, *};
     #[allow(unused_imports)]
     use std::collections::BTreeSet;
     #[allow(unused_imports)]

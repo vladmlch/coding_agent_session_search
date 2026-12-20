@@ -212,4 +212,35 @@ mod tests {
             assert_eq!(cached["messages"], payload["messages"]);
         }
     }
+
+    #[test]
+    fn index_idempotency_cache_rejects_non_objects_and_preserves_valid_results() {
+        for invalid in [
+            "",
+            "{",
+            "null",
+            "true",
+            "false",
+            "42",
+            "1.5",
+            "\"cached\"",
+            "[]",
+            "[{}]",
+        ] {
+            assert_eq!(crate::cached_index_payload(invalid, "retry-key"), None);
+        }
+        assert_eq!(
+            crate::cached_index_payload(
+                r#"{"ok":true,"messages":3,"nested":{"value":[1,2]},"cached":false,"idempotency_key":"old-key"}"#,
+                "retry-key",
+            ),
+            Some(serde_json::json!({
+                "ok": true,
+                "messages": 3,
+                "nested": {"value": [1, 2]},
+                "cached": true,
+                "idempotency_key": "retry-key",
+            }))
+        );
+    }
 }

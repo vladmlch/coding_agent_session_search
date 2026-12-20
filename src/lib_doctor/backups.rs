@@ -10,7 +10,7 @@ use crate::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use crate::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::{cli_app::*, cli_root::*, lib_doctor::*, *};
+use crate::{lib_doctor::*, *};
 #[allow(unused_imports)]
 use anyhow::Result;
 #[allow(unused_imports)]
@@ -58,12 +58,9 @@ pub(crate) const DOCTOR_BACKUP_RESTORE_PLAN_PREFIX: &str = "doctor-backup-restor
 
 #[cfg(test)]
 #[allow(unused_imports)]
-use crate::{
-    cli_root::doctor_sqlite_sidecar_path,
-    lib_doctor::{
-        candidate_reconstruct::doctor_candidate_promotion_root,
-        fs_mutation_executor::file_blake3_hex,
-    },
+use crate::lib_doctor::{
+    candidate_reconstruct::doctor_candidate_promotion_root,
+    doctor_forensics::doctor_sqlite_sidecar_path, fs_mutation_executor::file_blake3_hex,
 };
 #[cfg(test)]
 #[path = "../doctor_backup_restore_tests.rs"]

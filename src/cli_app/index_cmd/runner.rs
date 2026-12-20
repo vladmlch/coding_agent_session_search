@@ -1415,3 +1415,155 @@ pub(crate) fn emit_indexing_exclusion_notice(
         }
     }
 }
+
+#[cfg(test)]
+mod idempotency_cache_tests {
+    use super::*;
+
+    fn idempotency_test_bundle_bytes(db_path: &Path) -> Vec<Option<Vec<u8>>> {
+        ["", "-wal", "-shm"]
+            .into_iter()
+            .map(|suffix| {
+                let mut path = db_path.as_os_str().to_owned();
+                path.push(suffix);
+                match std::fs::read(Path::new(&path)) {
+                    Ok(bytes) => Some(bytes),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                    Err(error) => panic!("reading cache fixture {path:?}: {error}"),
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn gh515_idempotency_lookup_never_creates_or_expires_archive_state() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let data_dir = temp.path().join("data");
+        let db_path = temp.path().join("archive-parent/archive.db");
+        assert_eq!(read_index_idempotency_cache(&db_path, "missing", 0), None);
+        assert!(!db_path.parent().unwrap().exists());
+
+        std::fs::create_dir_all(db_path.parent().unwrap())?;
+        let conn = crate::franken_sync::Connection::open(db_path.to_string_lossy())?;
+        conn.execute("PRAGMA application_id = 0x43415353;")?;
+        conn.execute("PRAGMA user_version = 1;")?;
+        conn.execute("CREATE TABLE archive_identity (content TEXT)")?;
+        conn.execute("INSERT INTO archive_identity VALUES ('keep this archive')")?;
+        conn.close()?;
+        let before = idempotency_test_bundle_bytes(&db_path);
+        assert_eq!(read_index_idempotency_cache(&db_path, "missing", 0), None);
+        assert_eq!(idempotency_test_bundle_bytes(&db_path), before);
+        assert!(!data_dir.exists());
+        assert!(!db_path.parent().unwrap().join("doctor").exists());
+
+        let payload = serde_json::json!({"success": true, "messages": 1});
+        store_index_idempotency_result(&data_dir, &db_path, "expired", 7, &payload, 0)?;
+        store_index_idempotency_result(&data_dir, &db_path, "live", 7, &payload, 100)?;
+        let before = idempotency_test_bundle_bytes(&db_path);
+        let now_ms = 24 * 60 * 60 * 1000;
+        assert_eq!(
+            read_index_idempotency_cache(&db_path, "expired", now_ms),
+            None
+        );
+        assert_eq!(
+            read_index_idempotency_cache(&db_path, "unknown", now_ms),
+            None
+        );
+        assert_eq!(
+            read_index_idempotency_cache(&db_path, "live", now_ms),
+            Some(("7".to_string(), payload.to_string()))
+        );
+        assert_eq!(idempotency_test_bundle_bytes(&db_path), before);
+        let storage = crate::storage::sqlite::FrankenStorage::open_strict_readonly(&db_path)?;
+        assert_eq!(
+            storage
+                .raw()
+                .query_row("SELECT COUNT(*) FROM idempotency_keys")?
+                .get_typed::<i64>(0)?,
+            2,
+            "TTL lookup must leave expired rows for an admitted cache writer"
+        );
+        assert_eq!(
+            storage
+                .raw()
+                .query_row("SELECT content FROM archive_identity")?
+                .get_typed::<String>(0)?,
+            "keep this archive"
+        );
+        storage.close_without_checkpoint()?;
+        Ok(())
+    }
+
+    #[test]
+    fn gh515_idempotency_persistence_obeys_archive_owner_and_recovers() -> Result<()> {
+        use crate::search::asset_state::SearchMaintenanceJobKind;
+
+        let temp = tempfile::tempdir()?;
+        let owner_data = temp.path().join("owner-data");
+        let cache_data = temp.path().join("cache-data");
+        let db_path = temp.path().join("archive.db");
+        let conn = crate::franken_sync::Connection::open(db_path.to_string_lossy())?;
+        conn.execute("PRAGMA application_id = 0x43415353;")?;
+        conn.execute("PRAGMA user_version = 1;")?;
+        conn.execute("CREATE TABLE archive_identity (content TEXT)")?;
+        conn.execute("INSERT INTO archive_identity VALUES ('keep this archive')")?;
+        conn.close()?;
+        let payload = serde_json::json!({"success": true, "messages": 1});
+        let owner = crate::indexer::acquire_search_maintenance_mutation_lock(
+            &owner_data,
+            &db_path,
+            SearchMaintenanceJobKind::SemanticRebuild,
+        )?;
+        let before = idempotency_test_bundle_bytes(&db_path);
+        assert!(
+            store_index_idempotency_result(&cache_data, &db_path, "expired", 7, &payload, 0)
+                .is_err()
+        );
+        assert_eq!(read_index_idempotency_cache(&db_path, "expired", 0), None);
+        assert_eq!(idempotency_test_bundle_bytes(&db_path), before);
+        assert!(std::fs::read(cache_data.join("index-run.lock"))?.is_empty());
+        drop(owner);
+
+        store_index_idempotency_result(&cache_data, &db_path, "expired", 7, &payload, 0)?;
+        store_index_idempotency_result(&cache_data, &db_path, "live", 7, &payload, 100)?;
+        let owner = crate::indexer::acquire_search_maintenance_mutation_lock(
+            &owner_data,
+            &db_path,
+            SearchMaintenanceJobKind::SemanticRebuild,
+        )?;
+        let now_ms = 24 * 60 * 60 * 1000;
+        let before = idempotency_test_bundle_bytes(&db_path);
+        assert!(
+            store_index_idempotency_result(&cache_data, &db_path, "retry", 7, &payload, now_ms)
+                .is_err()
+        );
+        assert_eq!(idempotency_test_bundle_bytes(&db_path), before);
+        drop(owner);
+
+        store_index_idempotency_result(&cache_data, &db_path, "retry", 7, &payload, now_ms)?;
+        assert_eq!(
+            read_index_idempotency_cache(&db_path, "retry", now_ms),
+            Some(("7".to_string(), payload.to_string()))
+        );
+        assert!(std::fs::read(cache_data.join("index-run.lock"))?.is_empty());
+        let storage = crate::storage::sqlite::FrankenStorage::open_strict_readonly(&db_path)?;
+        let keys = storage.raw().query_map_collect(
+            "SELECT key FROM idempotency_keys ORDER BY key",
+            &[],
+            |row| row.get_typed::<String>(0),
+        )?;
+        assert_eq!(keys, ["live", "retry"]);
+        assert_eq!(
+            storage
+                .raw()
+                .query_row("SELECT content FROM archive_identity")?
+                .get_typed::<String>(0)?,
+            "keep this archive"
+        );
+        for row in storage.raw().query("PRAGMA integrity_check")? {
+            assert_eq!(row.get_typed::<String>(0)?, "ok");
+        }
+        storage.close_without_checkpoint()?;
+        Ok(())
+    }
+}

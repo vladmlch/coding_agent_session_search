@@ -12,11 +12,14 @@ use crate::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use crate::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::{cli_app::*, cli_root::*, lib_doctor::*, *};
+use crate::{lib_doctor::*, *};
 #[allow(unused_imports)]
 use anyhow::Result;
 #[allow(unused_imports)]
 use base64::prelude::*;
+use cass_model::subsystem_coverage_matrix::source_scanners::{
+    lib_split_production_concat_source, lib_split_production_sources,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -1166,8 +1169,8 @@ fn count_fn_defs(src: &str, fn_name: &str) -> usize {
 
 #[test]
 fn doctor_cleanup_apply_cannot_bypass_fs_mutation_executor_for_pruning() {
-    let prod_sources = crate::lib_split_production_sources();
-    let prod_concat = crate::lib_split_production_concat_source();
+    let prod_sources = lib_split_production_sources();
+    let prod_concat = lib_split_production_concat_source();
     assert_eq!(
         count_fn_defs(&prod_concat, "apply_diag_quarantine_cleanup"),
         1,
@@ -1250,8 +1253,8 @@ fn doctor_cleanup_apply_cannot_bypass_fs_mutation_executor_for_pruning() {
 
 #[test]
 fn run_doctor_stale_lock_removal_cannot_bypass_fs_mutation_executor() {
-    let prod_sources = crate::lib_split_production_sources();
-    let prod_concat = crate::lib_split_production_concat_source();
+    let prod_sources = lib_split_production_sources();
+    let prod_concat = lib_split_production_concat_source();
     assert_eq!(
         count_fn_defs(&prod_concat, "run_doctor_impl"),
         1,
