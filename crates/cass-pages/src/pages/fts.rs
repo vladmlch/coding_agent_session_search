@@ -13,7 +13,7 @@
 /// # Examples
 ///
 /// ```
-/// use coding_agent_search::pages::fts::escape_fts5_query;
+/// use cass_pages::pages::fts::escape_fts5_query;
 ///
 /// // Simple query
 /// assert_eq!(escape_fts5_query("hello world"), r#""hello" "world""#); // ubs:ignore[rust.panic.assert-macros] — doctest example
@@ -71,7 +71,7 @@ pub enum Fts5SearchMode {
 /// # Examples
 ///
 /// ```
-/// use coding_agent_search::pages::fts::{detect_search_mode, Fts5SearchMode};
+/// use cass_pages::pages::fts::{detect_search_mode, Fts5SearchMode};
 ///
 /// assert_eq!(detect_search_mode("hello world"), Fts5SearchMode::NaturalLanguage); // ubs:ignore[rust.panic.assert-macros] — doctest example
 /// assert_eq!(detect_search_mode("my_function"), Fts5SearchMode::Code); // ubs:ignore[rust.panic.assert-macros] — doctest example
@@ -156,7 +156,7 @@ fn has_camel_case(s: &str) -> bool {
 /// # Examples
 ///
 /// ```
-/// use coding_agent_search::pages::fts::{format_fts5_query, Fts5SearchMode};
+/// use cass_pages::pages::fts::{format_fts5_query, Fts5SearchMode};
 ///
 /// let (table, query) = format_fts5_query("error handling", Fts5SearchMode::NaturalLanguage);
 /// assert_eq!(table, "messages_fts"); // ubs:ignore[rust.panic.assert-macros] — doctest example
@@ -248,7 +248,7 @@ WHERE {fts_table} MATCH ?"#
 /// # Examples
 ///
 /// ```
-/// use coding_agent_search::pages::fts::validate_fts5_query;
+/// use cass_pages::pages::fts::validate_fts5_query;
 ///
 /// assert_eq!(validate_fts5_query("  hello  "), Some("hello".to_string())); // ubs:ignore[rust.panic.assert-macros] — doctest example
 /// assert_eq!(validate_fts5_query("   "), None); // ubs:ignore[rust.panic.assert-macros] — doctest example
