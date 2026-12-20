@@ -256,6 +256,21 @@ pub(crate) fn run_export(
     };
 
     if let Some(out_path) = output {
+        crate::export::ensure_export_output_does_not_alias_inputs(out_path, &db_path, path).map_err(
+            |e| CliError {
+                code: 4,
+                kind: CliErrorKind::OutputNotWritable.kind_str(),
+                message: format!(
+                    "Refusing to export to {} because it aliases an input artifact: {e:#}",
+                    out_path.display()
+                ),
+                hint: Some(
+                    "Choose an output path distinct from the archive database, its SQLite sidecars, and the source session file."
+                        .to_string(),
+                ),
+                retryable: false,
+            },
+        )?;
         let mut out_file = File::create(out_path).map_err(|e| CliError {
             code: 9,
             kind: CliErrorKind::FileCreate.kind_str(),
