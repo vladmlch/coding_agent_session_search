@@ -39,20 +39,59 @@ pub(super) fn serialize_json_to_msgpack(value: &serde_json::Value) -> Option<Vec
 }
 
 /// Deserialize MessagePack bytes to a JSON value.
-/// Returns default Value::Object({}) on error or empty input.
-pub(super) fn deserialize_msgpack_to_json(bytes: &[u8]) -> serde_json::Value {
+///
+/// Empty input keeps the historical empty-object meaning. `None` marks a
+/// non-empty payload that failed to decode so callers can fall back to the
+/// JSON shadow column instead of masking that data with `{}`.
+pub(super) fn deserialize_msgpack_to_json(bytes: &[u8]) -> Option<serde_json::Value> {
     if bytes.is_empty() {
-        return serde_json::Value::Object(serde_json::Map::new());
+        return Some(serde_json::Value::Object(serde_json::Map::new()));
     }
-    rmp_serde::from_slice(bytes).unwrap_or_else(|e| {
-        tracing::debug!(
-            target: "coding_agent_search::storage::sqlite::backup_and_integrity",
-            error = %e,
-            bytes_len = bytes.len(),
-            "Failed to deserialize metadata - returning empty object"
-        );
-        serde_json::Value::Object(serde_json::Map::new())
-    })
+    rmp_serde::from_slice(bytes)
+        .map_err(|e| {
+            tracing::debug!(
+                target: "coding_agent_search::storage::sqlite::backup_and_integrity",
+                error = %e,
+                bytes_len = bytes.len(),
+                "Failed to deserialize MessagePack payload"
+            );
+            e
+        })
+        .ok()
+}
+
+/// Read the JSON metadata shadow column as an object, defaulting malformed or
+/// absent JSON to the historical empty object.
+fn read_metadata_json_column(row: &FrankenRow, json_idx: usize) -> serde_json::Value {
+    if let Ok(Some(json_str)) = row.get_typed::<Option<String>>(json_idx) {
+        return serde_json::from_str(&json_str)
+            .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()));
+    }
+
+    serde_json::Value::Object(serde_json::Map::new())
+}
+
+/// Read metadata from a SQLite Row, preferring binary (msgpack) over JSON.
+/// The boolean reports a non-empty binary payload that failed MessagePack
+/// decoding; the value is then read from the JSON shadow when possible.
+fn franken_read_metadata_compat_with_decode_status(
+    row: &FrankenRow,
+    json_idx: usize,
+    bin_idx: usize,
+) -> (serde_json::Value, bool) {
+    // Try binary column first (new format). A corrupt non-empty payload must
+    // not mask a valid JSON shadow with an empty object.
+    if let Ok(Some(bytes)) = row.get_typed::<Option<Vec<u8>>>(bin_idx)
+        && !bytes.is_empty()
+    {
+        if let Some(value) = deserialize_msgpack_to_json(&bytes) {
+            return (value, false);
+        }
+        return (read_metadata_json_column(row, json_idx), true);
+    }
+
+    // Fall back to JSON column (old format or migration in progress)
+    (read_metadata_json_column(row, json_idx), false)
 }
 
 /// Read metadata from a SQLite Row, preferring binary (msgpack) over JSON.
@@ -61,20 +100,7 @@ pub(super) fn franken_read_metadata_compat(
     json_idx: usize,
     bin_idx: usize,
 ) -> serde_json::Value {
-    // Try binary column first (new format)
-    if let Ok(Some(bytes)) = row.get_typed::<Option<Vec<u8>>>(bin_idx)
-        && !bytes.is_empty()
-    {
-        return deserialize_msgpack_to_json(&bytes);
-    }
-
-    // Fall back to JSON column (old format or migration in progress)
-    if let Ok(Some(json_str)) = row.get_typed::<Option<String>>(json_idx) {
-        return serde_json::from_str(&json_str)
-            .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()));
-    }
-
-    serde_json::Value::Object(serde_json::Map::new())
+    franken_read_metadata_compat_with_decode_status(row, json_idx, bin_idx).0
 }
 
 /// One canonical `conversations` row as read by
@@ -226,6 +252,13 @@ pub fn recovery_conversation_row_from_lenient_columns(row: &FrankenRow) -> Recov
     }
     let (source_id, _, origin_host) =
         normalized_storage_source_parts(raw_source_id.as_deref(), None, raw_origin_host.as_deref());
+    let (metadata_json, metadata_bin_decode_failed) =
+        franken_read_metadata_compat_with_decode_status(row, 9, 12);
+    if metadata_bin_decode_failed {
+        coercions.push(
+            "metadata_bin: undecodable MessagePack; metadata_json fallback used".to_string(),
+        );
+    }
     RecoveryConversationRow::Readable {
         conversation: Box::new(Conversation {
             id: Some(id),
@@ -237,8 +270,7 @@ pub fn recovery_conversation_row_from_lenient_columns(row: &FrankenRow) -> Recov
             started_at,
             ended_at,
             approx_tokens,
-            // Already tolerant: falls back to an empty object on any decode error.
-            metadata_json: franken_read_metadata_compat(row, 9, 12),
+            metadata_json,
             messages: Vec::new(),
             source_id,
             origin_host,
@@ -254,8 +286,9 @@ pub(super) fn franken_read_message_extra_compat(
 ) -> serde_json::Value {
     if let Ok(Some(bytes)) = row.get_typed::<Option<Vec<u8>>>(bin_idx)
         && !bytes.is_empty()
+        && let Some(value) = deserialize_msgpack_to_json(&bytes)
     {
-        return deserialize_msgpack_to_json(&bytes);
+        return value;
     }
 
     if let Ok(Some(json_str)) = row.get_typed::<Option<String>>(json_idx) {

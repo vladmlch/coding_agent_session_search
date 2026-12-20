@@ -8,6 +8,7 @@ pub(in crate::storage::sqlite::tests) use super::backup_and_integrity::{
     FTS_FRANKEN_REBUILD_META_KEY, FTS_INDEXED_CANONICAL_INTERSECTION_SQL,
     backup_vacuum_error_requires_consistent_retry, copy_database_bundle,
     deserialize_msgpack_to_json, franken_fts_schema_rows, franken_read_message_extra_compat,
+    franken_read_metadata_compat,
     is_backup_root_name, serialize_json_to_msgpack, sqlite3_cli_launch_error,
     vacuum_stage_backup_path,
 };

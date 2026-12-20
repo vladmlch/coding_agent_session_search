@@ -33,7 +33,7 @@ fn msgpack_roundtrip_basic_object() {
     });
 
     let bytes = serialize_json_to_msgpack(&value).expect("should serialize");
-    let recovered = deserialize_msgpack_to_json(&bytes);
+    let recovered = deserialize_msgpack_to_json(&bytes).expect("valid MessagePack");
 
     assert_eq!(value, recovered);
 }
@@ -394,7 +394,7 @@ fn reconstruct_source_jsonl_for_conversation_orders_by_idx() {
 fn msgpack_serializes_non_empty_array() {
     let value = serde_json::json!([1, 2, 3]);
     let bytes = serialize_json_to_msgpack(&value).expect("should serialize array");
-    let recovered = deserialize_msgpack_to_json(&bytes);
+    let recovered = deserialize_msgpack_to_json(&bytes).expect("valid MessagePack array");
     assert_eq!(value, recovered);
 }
 
@@ -518,16 +518,75 @@ fn insert_conversation_tree_rehydrates_append_tail_state_cache_after_manual_clea
 
 #[test]
 fn msgpack_deserialize_empty_returns_default() {
-    let recovered = deserialize_msgpack_to_json(&[]);
+    let recovered = deserialize_msgpack_to_json(&[]).expect("empty input keeps the empty object");
     assert_eq!(recovered, serde_json::Value::Object(serde_json::Map::new()));
 }
 
 #[test]
-fn msgpack_deserialize_garbage_returns_default() {
+fn msgpack_deserialize_garbage_returns_none() {
     // Use truncated msgpack data that will fail to parse
     // 0x85 indicates a fixmap with 5 elements, but we don't provide them
-    let recovered = deserialize_msgpack_to_json(&[0x85]);
-    assert_eq!(recovered, serde_json::Value::Object(serde_json::Map::new()));
+    assert!(deserialize_msgpack_to_json(&[0x85]).is_none());
+}
+
+#[test]
+fn corrupt_binary_extras_fall_back_to_valid_json_columns() {
+    let dir = TempDir::new().unwrap();
+    let storage = SqliteStorage::open(&dir.path().join("test.db")).unwrap();
+
+    let metadata = storage
+        .conn
+        .query_row_map(
+            "SELECT '{\"recovered\":true}', X'85'",
+            fparams![],
+            |row| Ok(franken_read_metadata_compat(row, 0, 1)),
+        )
+        .unwrap();
+    assert_eq!(metadata, serde_json::json!({"recovered": true}));
+
+    let extra = storage
+        .conn
+        .query_row_map(
+            "SELECT '{\"call_id\":\"call-json\"}', X'85'",
+            fparams![],
+            |row| Ok(franken_read_message_extra_compat(row, 0, 1)),
+        )
+        .unwrap();
+    assert_eq!(extra, serde_json::json!({"call_id": "call-json"}));
+}
+
+#[test]
+fn recovery_corrupt_metadata_bin_uses_json_shadow_and_records_coercion() {
+    let dir = TempDir::new().unwrap();
+    let storage = SqliteStorage::open(&dir.path().join("test.db")).unwrap();
+
+    let rows: Vec<RecoveryConversationRow> = storage
+        .conn
+        .query_map_collect(
+            "SELECT 1, 'codex', NULL, 'ext', 'title', '/tmp/session.jsonl', \
+                    1000, 1001, NULL, '{\"recovered\":true}', 'local', NULL, X'85'",
+            fparams![],
+            |row| Ok(recovery_conversation_row_from_lenient_columns(row)),
+        )
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    let RecoveryConversationRow::Readable {
+        conversation,
+        coercions,
+    } = &rows[0]
+    else {
+        panic!("corrupt metadata shadow must still produce a readable row");
+    };
+    assert_eq!(
+        conversation.metadata_json,
+        serde_json::json!({"recovered": true})
+    );
+    assert!(
+        coercions
+            .iter()
+            .any(|coercion| coercion.contains("metadata_bin: undecodable MessagePack")),
+        "metadata corruption must be recorded: {coercions:?}"
+    );
 }
 
 #[test]
