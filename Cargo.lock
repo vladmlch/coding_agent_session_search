@@ -548,6 +548,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-search"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "asupersync",
+ "blake3",
+ "cass-connectors",
+ "cass-model",
+ "cass-storage",
+ "cass-viewer-extensions",
+ "chrono",
+ "clap",
+ "crc32fast",
+ "crossbeam-channel",
+ "dotenvy",
+ "franken-agent-detection",
+ "frankensearch",
+ "fs2",
+ "half",
+ "hex",
+ "itoa",
+ "libc",
+ "lru 0.18.5",
+ "once_cell",
+ "parking_lot",
+ "proptest",
+ "pulldown-cmark",
+ "rand 0.10.3",
+ "rayon",
+ "regex",
+ "ring",
+ "rusqlite",
+ "same-file",
+ "serde",
+ "serde_json",
+ "serial_test",
+ "sha2 0.11.0",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "tru",
+ "unicode-normalization",
+ "wait-timeout",
+ "walkdir",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "cass-storage"
 version = "0.11.0"
 dependencies = [
@@ -837,6 +886,7 @@ dependencies = [
  "bytemuck",
  "cass-connectors",
  "cass-model",
+ "cass-search",
  "cass-storage",
  "cass-test-support",
  "cass-viewer-extensions",
