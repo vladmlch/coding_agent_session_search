@@ -1,14 +1,14 @@
 // Per coding_agent_session_search-vz9t8.7. Validates the browser-side
 // Trust-On-First-Use fingerprint enforcement for HTML exports.
 //
-// The TOFU logic lives in src/pages_assets/auth.js::verifyTofu(currentFingerprint, storageKey).
+// The TOFU logic lives in crates/cass-pages/src/pages_assets/auth.js::verifyTofu(currentFingerprint, storageKey).
 // This spec exercises it via a page.evaluate() bridge, simulating localStorage
 // state for each scenario.
 
 import { expect, test } from "@playwright/test";
 
 // Inline the verifyTofu function under test. This MUST stay in sync with
-// src/pages_assets/auth.js::verifyTofu — when that file changes, regenerate
+// crates/cass-pages/src/pages_assets/auth.js::verifyTofu — when that file changes, regenerate
 // this constant. Embedding the source rather than fetching avoids requiring
 // a built export to test.
 const VERIFY_TOFU_SOURCE = `

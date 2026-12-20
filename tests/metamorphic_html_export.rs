@@ -1,7 +1,7 @@
 //! Metamorphic test: HTML export from the same source must produce
 //! byte-identical output across runs.
 //!
-//! `coding_agent_session_search-afam7`: src/html_export/ renders
+//! `coding_agent_session_search-afam7`: crates/cass-pages/src/html_export/ renders
 //! Markdown/JSON conversation data into static HTML. The renderer
 //! iterates HashMap-backed metadata in places (workspace_original,
 //! source_id origin_kind) and uses BTreeMap or sorted Vec elsewhere.

@@ -1,7 +1,7 @@
 // Per coding_agent_session_search-vz9t8.8. Virtual-list 10K-items-in-<16ms p95
 // performance gate plus correctness/edge-case coverage.
 //
-// The virtual list lives in src/pages_assets/virtual-list.js. These tests
+// The virtual list lives in crates/cass-pages/src/pages_assets/virtual-list.js. These tests
 // inject the module into about:blank so the perf path is exercised directly
 // without requiring a full export render.
 

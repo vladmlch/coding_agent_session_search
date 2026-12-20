@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import vm from "node:vm";
 
-const sourceText = await readFile(new URL("../src/pages_assets/database.js", import.meta.url), "utf8");
+const sourceText = await readFile(new URL("../crates/cass-pages/src/pages_assets/database.js", import.meta.url), "utf8");
 
 async function fixture(records = []) {
   const native = new DatabaseSync(":memory:");

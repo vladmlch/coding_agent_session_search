@@ -121,10 +121,10 @@ jq -r '.data[0].files[] |
         case "$filename" in
             src/lib.rs|src/cli_root/*|src/lib_doctor/*|src/cli_app/*) category="CLI entry point" ;;
             src/ui/*) category="UI" ;;
-            src/pages/wizard*) category="Export wizard" ;;
-            src/pages/secret*) category="Security" ;;
-            src/pages/deploy*) category="Deploy" ;;
-            src/pages/*) category="Pages" ;;
+            src/pages/wizard*|crates/cass-pages/src/pages/wizard*) category="Export wizard" ;;
+            src/pages/secret*|crates/cass-pages/src/pages/secret*) category="Security" ;;
+            src/pages/deploy*|crates/cass-pages/src/pages/deploy*) category="Deploy" ;;
+            src/pages/*|crates/cass-pages/src/pages/*) category="Pages" ;;
             crates/cass-connectors/src/sources/*|src/sources/*) category="Sources" ;;
             crates/cass-search/src/*|src/search/*) category="Search" ;;
             crates/cass-viewer-extensions/src/*) category="Viewer extensions" ;;

@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 const databaseFile = process.env.CASS_PAGES_TEST_DATABASE_JS ||
-  fileURLToPath(new URL("../../src/pages_assets/database.js", import.meta.url));
+  fileURLToPath(new URL("../../crates/cass-pages/src/pages_assets/database.js", import.meta.url));
 const source = readFileSync(databaseFile, "utf8");
 
 async function fixture(t) {

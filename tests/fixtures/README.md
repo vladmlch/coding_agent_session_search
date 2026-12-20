@@ -179,7 +179,7 @@ Fixtures follow the project's **no-mock policy** — see `TESTING.md`.
 | OpenCode | `opencode_rust_cli.jsonl` |
 | Pi Agent | `pi_agent_personal_assistant.jsonl` |
 
-**Tested by:** `tests/html_export_e2e.rs`, `src/html_export/`
+**Tested by:** `tests/html_export_e2e.rs`, `crates/cass-pages/src/html_export/`
 
 ---
 

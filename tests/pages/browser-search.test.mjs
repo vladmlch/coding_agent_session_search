@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
 
-const source = await readFile(new URL("../../src/pages_assets/database.js", import.meta.url), "utf8");
+const source = await readFile(new URL("../../crates/cass-pages/src/pages_assets/database.js", import.meta.url), "utf8");
 // Expose only the existing handle-injection seam in this test's private module.
 // Production exports and the browser's sqlite-wasm loader are unchanged.
 const databaseUrl = `data:text/javascript;base64,${Buffer.from(

@@ -23,6 +23,7 @@ pub use cass_search::{
     crash_replay, explainability, policy_registry, query_cost_planner, root_cause_projection,
     search, search_quality_eval,
 };
+pub use cass_pages::{html_export, pages, privacy_exposure};
 
 pub mod connector_ingest_diagnostics;
 pub mod conversation_view;
@@ -38,11 +39,8 @@ pub(crate) mod doctor_runs;
 pub(crate) mod doctor_undo;
 pub mod export;
 mod followup_coordinates;
-pub mod html_export;
 mod index_result;
 pub mod indexer;
-pub mod pages;
-pub mod privacy_exposure;
 pub(crate) mod recipes_robot_docs;
 pub(crate) mod recovery_support_bundle;
 mod timeline_json;

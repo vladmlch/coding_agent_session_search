@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { webcrypto } from "node:crypto";
 import { test } from "node:test";
 
-const source = await readFile(new URL("../../src/pages_assets/attachments.js", import.meta.url), "utf8");
+const source = await readFile(new URL("../../crates/cass-pages/src/pages_assets/attachments.js", import.meta.url), "utf8");
 const dek = new Uint8Array(32).fill(7);
 const exportId = new Uint8Array(16).fill(9);
 const hash = (n) => n.toString(16).padStart(64, "0");

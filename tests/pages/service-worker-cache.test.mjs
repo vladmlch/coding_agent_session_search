@@ -9,7 +9,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const source = readFileSync(process.env.CASS_SW_SOURCE ||
-  new URL("../../src/pages_assets/sw.js", import.meta.url), "utf8");
+  new URL("../../crates/cass-pages/src/pages_assets/sw.js", import.meta.url), "utf8");
 const scope = "https://example.invalid/archive/";
 const turn = () => new Promise(resolve => setImmediate(resolve));
 

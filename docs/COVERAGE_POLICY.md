@@ -111,9 +111,9 @@ Certain code paths are intentionally excluded from coverage requirements. These 
 
 | Path Pattern | Reason | Target Date |
 |--------------|--------|-------------|
-| `src/pages/wizard.rs` | Complex UI flow, needs E2E | 2026-07-01 |
+| `crates/cass-pages/src/pages/wizard.rs` | Complex UI flow, needs E2E | 2026-07-01 |
 | `src/ui/tui.rs:8000+` | TUI rendering (covered by snapshots) | 2026-10-01 |
-| `src/html_export/` | Template rendering (needs fixture tests) | 2026-07-01 |
+| `crates/cass-pages/src/html_export/` | Template rendering (needs fixture tests) | 2026-07-01 |
 
 ### Platform-Specific Code
 

@@ -74,7 +74,7 @@ No whole-file deletions this task. Removed in place:
 - `docs/VERSION_HISTORY.md` — 0.11.0 breaking-change entry + matrix row.
 
 Deferred-orphan evaluation (D-deferred): `src/dependency_pin_correlation.rs`
-and the `SwarmEvidence*` API in `src/pages/redact.rs` are exported pure-logic
+and the `SwarmEvidence*` API in `crates/cass-pages/src/pages/redact.rs` are exported pure-logic
 diagnostic surfaces with zero in-tree consumers; retained as public library
 API (file deletion is out of scope without explicit authorization).
 `with_verified_bundle_for_deployment` is consumed by in-module tests.
@@ -556,7 +556,7 @@ Machine: macOS (Darwin arm64, Apple Silicon). Rust nightly-2026-08-31 (pinned).
 | 2026-11-05 | `cargo test --locked --lib -- removed_invocation_tests` | ok: 9 passed |
 | 2026-11-05 | `cargo test --locked --lib -- pages::docs:: pages::preview::` | ok: 31 passed — includes `test_preview_listener_binds_loopback_only` asserting the listener is loopback |
 | 2026-11-05 | `cargo test --locked --test html_export_e2e` | 29 passed, 3 pre-existing failures — `export_redaction_{parity_for_live_and_archived_sources,policy_applies_before_encryption,raw_fidelity_requires_explicit_sensitive_option}` shell out to `cass sources reingest`, removed by Task 9 (`bb8bd8ad`); test file untouched by this diff and fails identically without it |
-| 2026-11-05 | `rg 'TcpListener::bind|UdpSocket::bind'` | only `src/pages/preview.rs:391` binds TCP outside tests, on `127.0.0.1` (plus the loopback-bind unit test); all other listeners are Unix sockets (daemon, viewer bridge, test helpers) |
+| 2026-11-05 | `rg 'TcpListener::bind|UdpSocket::bind'` | only `crates/cass-pages/src/pages/preview.rs:391` binds TCP outside tests, on `127.0.0.1` (plus the loopback-bind unit test); all other listeners are Unix sockets (daemon, viewer bridge, test helpers) |
 | 2026-11-05 | browser lane `scripts/browser_e2e_lane.sh` | not run — Playwright deps not provisioned on this machine; the lane now exits 2 with manual install guidance instead of auto-running `npm ci`/`playwright install`, invokes `npx --no-install playwright`, and builds via `run_cargo` |
 
 Notes:
@@ -569,7 +569,7 @@ Notes:
 - `PagesDeployTarget` now has a single `Local` variant so hosted values can
   never appear in `--help`; `github`/`cloudflare` are rejected by
   `REMOVED_FLAGS` on raw args before clap parses.
-- `src/pages_assets/index.html` footer GitHub link replaced with plain text;
+- `crates/cass-pages/src/pages_assets/index.html` footer GitHub link replaced with plain text;
   generated README says "This directory" and points to `cass pages --preview`
   / `index.html`.
 - Config `deployment.{repo,branch,account_id,api_token}` fields survive only
@@ -679,12 +679,12 @@ Machine: macOS (Darwin 27.0.0 arm64, sw_vers 27.0.1). Rust nightly-2026-08-31 (p
   non-loopback `TcpStream::connect`/`TcpListener::bind`/`UdpSocket`, no
   `0.0.0.0`/`INADDR_ANY` literal.
 - `pages_assets_load_only_archive_local_resources` — every text asset
-  under `src/pages_assets/**` incl. `vendor/**` (minus
+  under `crates/cass-pages/src/pages_assets/**` incl. `vendor/**` (minus
   `vendor/manifest.json` + comments): no `http(s)://`/`//` arg to
   `src=`, restricted `rel=`, `@import`, `url(`, `fetch(`,
   `importScripts(`, `new Worker(`, `import(`, `location=`.
 - `export_templates_reference_no_external_resources` — same patterns on
-  `src/html_export/*.rs` production code.
+  `crates/cass-pages/src/html_export/*.rs` production code.
 - `scripts_and_docs_carry_no_remote_instructions` — `scripts/**`,
   `docs/**` (.md/.txt/.sh/.py/.ps1/.toml), `AGENTS.md`, `README.md`,
   `SKILL.md`, `.config/nextest.toml`, `.cargo/config.toml`,

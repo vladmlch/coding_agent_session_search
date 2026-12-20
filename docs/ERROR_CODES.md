@@ -1,7 +1,7 @@
 # Error Codes Reference
 
 > **Status (checked 2026-09-24; bead 2l1b0.59).** The `E1xxx`–`E5xxx` codes
-> below are defined for the Pages export and viewer in `src/pages/errors.rs`,
+> below are defined for the Pages export and viewer in `crates/cass-pages/src/pages/errors.rs`,
 > but no user-facing path displays them today: `error_code()` is called only
 > from that module's tests. The messages, causes and resolutions below remain
 > accurate guidance for the same failures. CLI errors are identified instead

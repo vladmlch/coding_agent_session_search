@@ -40,7 +40,7 @@ one complete buffer using the existing worker protocol.
 
 ```sh
 node --test tests/pages/crypto-worker-admission.test.mjs tests/pages_crypto_prefetch.mjs
-node --check src/pages_assets/crypto_worker.js
+node --check crates/cass-pages/src/pages_assets/crypto_worker.js
 ```
 
 The new tests run the production worker with real WebCrypto AES-GCM/HKDF and raw

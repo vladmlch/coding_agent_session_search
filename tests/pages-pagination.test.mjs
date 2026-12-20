@@ -11,7 +11,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 
 const databaseSource = await readFile(
-  new URL("../src/pages_assets/database.js", import.meta.url),
+  new URL("../crates/cass-pages/src/pages_assets/database.js", import.meta.url),
   "utf8",
 );
 
@@ -441,7 +441,7 @@ async function searchFixture(t, count = 137) {
     },
     { context: db.context },
   );
-  const source = await readFile(new URL("../src/pages_assets/search.js", import.meta.url), "utf8");
+  const source = await readFile(new URL("../crates/cass-pages/src/pages_assets/search.js", import.meta.url), "utf8");
   const search = new vm.SourceTextModule(source, { context: db.context });
   await search.link((name) => {
     const dependency = {
@@ -813,7 +813,7 @@ test("workspace changes and archive lock supersede pending pages before SQL or s
 
 test("workspace shared routes round-trip exact identities through the real router and controller", async (t) => {
   const f = await searchFixture(t);
-  const routerSource = await readFile(new URL("../src/pages_assets/router.js", import.meta.url), "utf8");
+  const routerSource = await readFile(new URL("../crates/cass-pages/src/pages_assets/router.js", import.meta.url), "utf8");
   const routerModule = new vm.SourceTextModule(routerSource, {
     context: vm.createContext({ URLSearchParams, console }),
   });

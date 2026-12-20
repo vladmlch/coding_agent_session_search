@@ -97,8 +97,8 @@ pub fn resolve_workspace_source(rel_path: &str) -> PathBuf {
     direct
 }
 
-/// Read an embedded web asset from `src/pages_assets/<name>` or the extracted
-/// `crates/cass-pages/` locations.
+/// Read an embedded web asset from `crates/cass-pages/src/pages_assets/<name>`,
+/// with legacy monolith/extracted fallback locations.
 #[allow(dead_code)]
 pub fn read_pages_asset(name: &str) -> String {
     let root = workspace_root();

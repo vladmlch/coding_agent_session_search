@@ -131,7 +131,7 @@ fn test_pages_verify_secret_leak_fails() {
 #[test]
 fn test_attachment_object_urls_are_cached_per_mime_type() {
     let script = r#"
-        import { loadBlobAsUrl, reset } from './src/pages_assets/attachments.js';
+        import { loadBlobAsUrl, reset } from './crates/cass-pages/src/pages_assets/attachments.js';
 
         const hash = 'b'.repeat(64);
         const dek = new Uint8Array([1, 2, 3, 4]);

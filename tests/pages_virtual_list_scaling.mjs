@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import { afterEach, beforeEach, test } from "node:test";
 
 const source = await readFile(
-  process.env.VIRTUAL_LIST_MODULE || new URL("../src/pages_assets/virtual-list.js", import.meta.url),
+  process.env.VIRTUAL_LIST_MODULE || new URL("../crates/cass-pages/src/pages_assets/virtual-list.js", import.meta.url),
   "utf8",
 );
 const { VariableHeightVirtualList } = await import(

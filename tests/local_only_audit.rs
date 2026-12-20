@@ -8,8 +8,8 @@
 //!   `reqwest`/`ssh2`, spawn `ssh`/`scp`/`sftp`/`rsync`/`tailscale`/`gh`/
 //!   `wrangler`/`curl`/`wget`, or bind/connect a socket anywhere but
 //!   loopback.
-//! * `src/pages_assets/**` (including `vendor/**`, minus `vendor/manifest.json`
-//!   and comments) and the export templates under `src/html_export/` must not
+//! * `crates/cass-pages/src/pages_assets/**` (including `vendor/**`, minus `vendor/manifest.json`
+//!   and comments) and the export templates under `crates/cass-pages/src/html_export/` must not
 //!   load remote resources: no absolute `http(s)://` or protocol-relative
 //!   `//` argument to `src=`, `rel=stylesheet|preconnect|preload|modulepreload`
 //!   `href`, `@import`, CSS `url(`, `fetch(`, `importScripts(`, `new Worker(`,
@@ -444,7 +444,7 @@ const SRC_DIAGNOSTIC_ALLOWLIST: &[&str] = &[
     "src/sources/provenance.rs",
     "src/search/semantic_manifest.rs",
     "src/search/model_acquisition.rs",
-    "src/pages/config_input.rs",
+    "crates/cass-pages/src/pages/config_input.rs",
 ];
 
 /// src/ path suffixes that are test-only modules (compiled under
@@ -957,7 +957,7 @@ fn export_templates_reference_no_external_resources() {
     files.retain(|p| p.extension().map(|e| e == "rs").unwrap_or(false));
     assert!(
         !files.is_empty(),
-        "audit: src/html_export/*.rs scan set is empty"
+        "audit: crates/cass-pages/src/html_export/*.rs scan set is empty"
     );
     let mut violations = Vec::new();
     for file in &files {

@@ -531,6 +531,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-pages"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "asupersync",
+ "cass-model",
+ "cass-storage",
+ "chrono",
+ "clap",
+ "console",
+ "dialoguer",
+ "directories",
+ "dotenvy",
+ "dunce",
+ "hex",
+ "indicatif",
+ "once_cell",
+ "pulldown-cmark",
+ "regex",
+ "ring",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
+ "thiserror 2.0.18",
+ "toml",
+ "tracing",
+ "urlencoding",
+]
+
+[[package]]
 name = "cass-search"
 version = "0.11.0"
 dependencies = [
@@ -804,6 +836,7 @@ dependencies = [
  "bytemuck",
  "cass-connectors",
  "cass-model",
+ "cass-pages",
  "cass-search",
  "cass-storage",
  "cass-viewer-extensions",

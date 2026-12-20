@@ -16,7 +16,7 @@ This checklist is used for systematic security review of all cryptographic and s
 
 | Item | Status | Evidence |
 |------|--------|----------|
-| Argon2id parameters meet minimum security (m>=64MB, t>=3, p>=4) | PASS | `src/pages/encrypt.rs:34-36` - m=65536KB, t=3, p=4 |
+| Argon2id parameters meet minimum security (m>=64MB, t>=3, p>=4) | PASS | `crates/cass-pages/src/pages/encrypt.rs:34-36` - m=65536KB, t=3, p=4 |
 | Salt is unique per archive (not reused) | PASS | Salt generated via `SaltString::generate()` |
 | Salt length is at least 16 bytes | PASS | SaltString generates 22 base64 chars (~16 bytes) |
 | Password is properly encoded (UTF-8) | PASS | Rust strings are UTF-8 by default |
@@ -223,10 +223,10 @@ None - all issues addressed during audit.
 
 ## Files Reviewed
 
-- `src/pages/encrypt.rs` - Main encryption engine
+- `crates/cass-pages/src/pages/encrypt.rs` - Main encryption engine
 - `src/encryption.rs` - Basic crypto primitives
-- `src/pages_assets/crypto_worker.js` - JavaScript decryption
-- `src/pages_assets/auth.js` - Authentication and fingerprinting
-- `src/pages_assets/session.js` - Session management
-- `src/pages_assets/sw.js` - Service worker
-- `src/pages_assets/index.html` - CSP and HTML structure
+- `crates/cass-pages/src/pages_assets/crypto_worker.js` - JavaScript decryption
+- `crates/cass-pages/src/pages_assets/auth.js` - Authentication and fingerprinting
+- `crates/cass-pages/src/pages_assets/session.js` - Session management
+- `crates/cass-pages/src/pages_assets/sw.js` - Service worker
+- `crates/cass-pages/src/pages_assets/index.html` - CSP and HTML structure

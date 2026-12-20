@@ -10,7 +10,7 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
 
-const sourceText = await readFile(new URL("../src/pages_assets/viewer.js", import.meta.url), "utf8");
+const sourceText = await readFile(new URL("../crates/cass-pages/src/pages_assets/viewer.js", import.meta.url), "utf8");
 
 class Events {
   listeners = new Map();
@@ -186,7 +186,7 @@ async function fixture(realRows = null) {
       },
       close() { native.close(); },
     };
-    const databaseText = await readFile(new URL("../src/pages_assets/database.js", import.meta.url), "utf8");
+    const databaseText = await readFile(new URL("../crates/cass-pages/src/pages_assets/database.js", import.meta.url), "utf8");
     const dbModule = new vm.SourceTextModule(databaseText + `
       export function installFixture(handle) { db = handle; isInitialized = true; lifecycleGeneration++; }
     `, { context });

@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const source = await readFile(new URL("../src/pages_assets/database.js", import.meta.url), "utf8");
+const source = await readFile(new URL("../crates/cass-pages/src/pages_assets/database.js", import.meta.url), "utf8");
 
 async function fixture(t, count = 2003, content = (index) => `Message ${index}`, globals = {}) {
   const sqlite = new DatabaseSync(":memory:");
@@ -370,7 +370,7 @@ async function viewerFixture(t, count = 2003) {
     );
   }
   const viewerSource = await readFile(
-    new URL("../src/pages_assets/conversation.js", import.meta.url),
+    new URL("../crates/cass-pages/src/pages_assets/conversation.js", import.meta.url),
     "utf8",
   );
   const viewer = new vm.SourceTextModule(viewerSource, { context: db.context });

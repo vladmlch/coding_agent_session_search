@@ -57,7 +57,7 @@ Run the production worker's tests together:
 ```sh
 node --test tests/pages/crypto-worker-admission.test.mjs \
   tests/pages_crypto_prefetch.mjs tests/pages/crypto-worker-unlock.test.mjs
-node --check src/pages_assets/crypto_worker.js
+node --check crates/cass-pages/src/pages_assets/crypto_worker.js
 ```
 
 The unlock tests execute real WebCrypto AES-GCM and HKDF. Argon2 execution and

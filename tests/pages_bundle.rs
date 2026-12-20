@@ -310,7 +310,7 @@ mod tests {
 
         assert_eq!(manifest.version, 1);
         // BundleBuilder embeds every first-party page asset from
-        // src/pages/bundle.rs::PAGES_ASSETS plus the export's payload file.
+        // crates/cass-pages/src/pages/bundle.rs::PAGES_ASSETS plus the export's payload file.
         // Missing an imported module produces a publishable bundle whose
         // viewer fails only at browser runtime, so the test names the
         // complete asset set instead of checking a loose count.
@@ -604,8 +604,8 @@ mod tests {
     fn test_pages_share_and_router_reject_malformed_routes() -> Result<()> {
         run_node_module_assertions(
             r#"
-                import { Router } from './src/pages_assets/router.js';
-                import { parseShareLink } from './src/pages_assets/share.js';
+                import { Router } from './crates/cass-pages/src/pages_assets/router.js';
+                import { parseShareLink } from './crates/cass-pages/src/pages_assets/share.js';
 
                 const router = new Router({ autoInit: false });
                 const invalidPaths = [
@@ -710,7 +710,7 @@ mod tests {
     fn test_conversation_fallback_sanitizer_blocks_unsafe_link_schemes() -> Result<()> {
         run_node_module_assertions(
             r#"
-                import { sanitizeDestinationUrl } from './src/pages_assets/conversation.js';
+                import { sanitizeDestinationUrl } from './crates/cass-pages/src/pages_assets/conversation.js';
 
                 const blocked = [
                     'javascript:alert(1)',
@@ -756,7 +756,7 @@ mod tests {
     fn test_search_result_card_ids_are_unique_per_hit() -> Result<()> {
         run_node_module_assertions(
             r#"
-                import { buildResultCardId } from './src/pages_assets/search.js';
+                import { buildResultCardId } from './crates/cass-pages/src/pages_assets/search.js';
 
                 const sameConversationDifferentMessages = [
                     buildResultCardId({ conversation_id: 12, message_id: 34 }, 0),
@@ -795,7 +795,7 @@ mod tests {
     fn test_search_paths_round_trip_symbolic_time_filters() -> Result<()> {
         run_node_module_assertions(
             r#"
-                import { buildSearchPath, parseSearchParams } from './src/pages_assets/router.js';
+                import { buildSearchPath, parseSearchParams } from './crates/cass-pages/src/pages_assets/router.js';
 
                 const path = buildSearchPath('auth bug', {
                     agent: 'claude',
@@ -843,7 +843,7 @@ mod tests {
     fn test_search_paths_preserve_explicit_zero_timestamp_filters() -> Result<()> {
         run_node_module_assertions(
             r#"
-                import { buildSearchPath } from './src/pages_assets/router.js';
+                import { buildSearchPath } from './crates/cass-pages/src/pages_assets/router.js';
 
                 const path = buildSearchPath('', {
                     since: 0,
@@ -868,8 +868,8 @@ mod tests {
     fn test_route_query_split_preserves_question_marks_inside_values() -> Result<()> {
         run_node_module_assertions(
             r#"
-                import { Router } from './src/pages_assets/router.js';
-                import { parseShareLink } from './src/pages_assets/share.js';
+                import { Router } from './crates/cass-pages/src/pages_assets/router.js';
+                import { parseShareLink } from './crates/cass-pages/src/pages_assets/share.js';
 
                 const router = new Router({ autoInit: false });
                 const parsedRoute = router._parseHash('/search?q=why?now&agent=codex');
@@ -1093,7 +1093,7 @@ mod tests {
                 globalThis.atob = (value) => Buffer.from(value, 'base64').toString('binary');
 
                 try {
-                    const { SessionManager, SESSION_CONFIG } = await import('./src/pages_assets/session.js');
+                    const { SessionManager, SESSION_CONFIG } = await import('./crates/cass-pages/src/pages_assets/session.js');
 
                     const seedManager = new SessionManager({
                         storage: SESSION_CONFIG.STORAGE_SESSION,
@@ -1192,7 +1192,7 @@ mod tests {
                 });
 
                 try {
-                    const { clearAllStorage, getArchiveScopeId } = await import('./src/pages_assets/storage.js');
+                    const { clearAllStorage, getArchiveScopeId } = await import('./crates/cass-pages/src/pages_assets/storage.js');
                     const scopeId = getArchiveScopeId();
                     const otherScopeId = scopeId === 'deadbeef' ? 'feedface' : 'deadbeef';
 
@@ -1279,7 +1279,7 @@ mod tests {
                     writable: true,
                 });
 
-                const { formatBytes } = await import('./src/pages_assets/storage.js');
+                const { formatBytes } = await import('./crates/cass-pages/src/pages_assets/storage.js');
                 const cases = [
                     [0, '0 B'],
                     [-1, '0 B'],
@@ -1369,7 +1369,7 @@ mod tests {
                 globalThis.cancelAnimationFrame = () => {};
 
                 try {
-                    const { VariableHeightVirtualList } = await import('./src/pages_assets/virtual-list.js');
+                    const { VariableHeightVirtualList } = await import('./crates/cass-pages/src/pages_assets/virtual-list.js');
 
                     const container = new FixtureElement();
                     const list = new VariableHeightVirtualList({
@@ -1476,7 +1476,7 @@ mod tests {
                 };
 
                 try {
-                    const { VirtualList } = await import('./src/pages_assets/virtual-list.js');
+                    const { VirtualList } = await import('./crates/cass-pages/src/pages_assets/virtual-list.js');
 
                     const container = new FixtureElement();
                     const list = new VirtualList({
@@ -2010,7 +2010,7 @@ mod tests {
                 };
 
                 try {
-                    const { initStats, renderStatsDashboard, clearStatsCache } = await import('./src/pages_assets/stats.js');
+                    const { initStats, renderStatsDashboard, clearStatsCache } = await import('./crates/cass-pages/src/pages_assets/stats.js');
 
                     clearStatsCache();
                     initStats(container);
@@ -2123,7 +2123,7 @@ mod tests {
                 };
 
                 try {
-                    const { initStats, renderStatsDashboard, clearStatsCache } = await import('./src/pages_assets/stats.js');
+                    const { initStats, renderStatsDashboard, clearStatsCache } = await import('./crates/cass-pages/src/pages_assets/stats.js');
 
                     clearStatsCache();
                     initStats(container);
@@ -2228,7 +2228,7 @@ mod tests {
                     loadBlobAsUrl,
                     reset,
                     getCacheStats,
-                } from './src/pages_assets/attachments.js';
+                } from './crates/cass-pages/src/pages_assets/attachments.js';
 
                 const hash = 'a'.repeat(64);
                 const dek = new Uint8Array([1, 2, 3, 4]);
@@ -2415,7 +2415,7 @@ mod tests {
                 URL.revokeObjectURL = () => {};
 
                 try {
-                    const { createAttachmentElement, reset } = await import('./src/pages_assets/attachments.js');
+                    const { createAttachmentElement, reset } = await import('./crates/cass-pages/src/pages_assets/attachments.js');
 
                     reset();
 
@@ -2471,7 +2471,7 @@ mod tests {
                 import fs from 'node:fs';
                 import vm from 'node:vm';
 
-                const source = fs.readFileSync('./src/pages_assets/auth.js', 'utf8');
+                const source = fs.readFileSync('./crates/cass-pages/src/pages_assets/auth.js', 'utf8');
                 const start = source.indexOf('async function readResponseBytesExact(');
                 const end = source.indexOf('\nfunction getUnencryptedPayloadPath()', start);
                 if (start < 0 || end < 0) {
@@ -2568,7 +2568,7 @@ mod tests {
                 import fs from 'node:fs';
                 import vm from 'node:vm';
 
-                const source = fs.readFileSync('./src/pages_assets/auth.js', 'utf8');
+                const source = fs.readFileSync('./crates/cass-pages/src/pages_assets/auth.js', 'utf8');
                 const start = source.indexOf('async function loadUnencryptedDatabase(');
                 const end = source.indexOf('\nfunction getUnencryptedPayloadSize()', start);
                 if (start < 0 || end < 0) {
@@ -2608,7 +2608,7 @@ mod tests {
                 import fs from 'node:fs';
                 import vm from 'node:vm';
 
-                const source = fs.readFileSync('./src/pages_assets/auth.js', 'utf8');
+                const source = fs.readFileSync('./crates/cass-pages/src/pages_assets/auth.js', 'utf8');
                 const start = source.indexOf('function normalizeUnencryptedPayloadPath(');
                 const end = source.indexOf('\nasync function loadViewerModule(', start);
                 if (start < 0 || end < 0) {
@@ -2698,9 +2698,9 @@ mod tests {
 
         let attrs = fs::read_to_string(crate::ws_paths_1c::workspace_root().join(".gitattributes"))
             .expect("read .gitattributes");
-        assert!(attrs.contains("src/pages_assets/vendor/sqlite3.mjs whitespace=-trailing-space"));
+        assert!(attrs.contains("crates/cass-pages/src/pages_assets/vendor/sqlite3.mjs whitespace=-trailing-space"));
         assert!(attrs.contains(
-            "src/pages_assets/vendor/sqlite3-opfs-async-proxy.js whitespace=-trailing-space"
+            "crates/cass-pages/src/pages_assets/vendor/sqlite3-opfs-async-proxy.js whitespace=-trailing-space"
         ));
 
         let sw_js = crate::ws_paths_1c::read_pages_asset("sw.js");

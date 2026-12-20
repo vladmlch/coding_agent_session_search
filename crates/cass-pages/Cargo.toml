@@ -1,0 +1,49 @@
+[package]
+name = "cass-pages"
+version = "0.11.0"
+edition = "2024"
+description = "CASS Wave 3.5 extracted pages crate"
+license-file = "../../LICENSE"
+publish = false
+
+[features]
+default = []
+test-support = []
+
+[dependencies]
+cass-model.workspace = true
+cass-storage.workspace = true
+anyhow.workspace = true
+asupersync.workspace = true
+chrono.workspace = true
+clap.workspace = true
+console = "0.16.3"
+dialoguer = "0.12.0"
+directories.workspace = true
+dotenvy.workspace = true
+dunce.workspace = true
+hex.workspace = true
+indicatif = "0.18.4"
+once_cell.workspace = true
+pulldown-cmark.workspace = true
+regex.workspace = true
+ring.workspace = true
+rmp-serde.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tracing.workspace = true
+urlencoding = "2.1.3"
+
+[dev-dependencies]
+cass-model = { workspace = true, features = ["test-support"] }
+cass-storage = { workspace = true, features = ["test-support"] }
+cass-connectors = { workspace = true, features = ["test-support"] }
+tracing-subscriber.workspace = true
+walkdir.workspace = true
+
+[lints]
+workspace = true

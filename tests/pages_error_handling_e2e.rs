@@ -683,7 +683,7 @@ fn browser_storage_clear_reports_partial_failures_and_continues_cleanup() {
         });
 
         try {
-            const { clearAllStorage, getArchiveScopeId } = await import('./src/pages_assets/storage.js');
+            const { clearAllStorage, getArchiveScopeId } = await import('./crates/cass-pages/src/pages_assets/storage.js');
             const scopeId = getArchiveScopeId();
             const otherScopeId = scopeId === 'deadbeef' ? 'feedface' : 'deadbeef';
             const failedSessionKey = `cass_session_dek_${scopeId}`;
@@ -807,7 +807,7 @@ fn browser_storage_fallback_and_migration_preserve_logical_write_order() {
                 removeItem,
                 setItem,
                 setStorageMode,
-            } = await import('./src/pages_assets/storage.js');
+            } = await import('./crates/cass-pages/src/pages_assets/storage.js');
             const prefix = `cass-archive-${getArchiveScopeId()}-data-`;
 
             for (const [mode, backend] of [
@@ -993,7 +993,7 @@ fn browser_opfs_cleanup_is_scope_bound_and_truthful() {
         globalThis.localStorage = new StorageMock();
 
         try {
-            const { clearOPFS, getArchiveScopeId, getStorageStats } = await import('./src/pages_assets/storage.js');
+            const { clearOPFS, getArchiveScopeId, getStorageStats } = await import('./crates/cass-pages/src/pages_assets/storage.js');
             const scopeId = getArchiveScopeId();
             const otherScopeId = scopeId === 'deadbeef' ? 'feedface' : 'deadbeef';
             const currentDb = `cass-archive-${scopeId}.sqlite3`;
@@ -1125,7 +1125,7 @@ fn browser_cache_and_registration_cleanup_are_scope_bound() {
                 getArchiveScopeId,
                 getArchiveScopeUrl,
                 unregisterServiceWorker,
-            } = await import('./src/pages_assets/storage.js');
+            } = await import('./crates/cass-pages/src/pages_assets/storage.js');
             const scopeId = getArchiveScopeId();
             const otherScopeId = scopeId === 'deadbeef' ? 'feedface' : 'deadbeef';
             const currentCacheV1 = `cass-archive-${scopeId}-v1`;
@@ -1270,8 +1270,8 @@ fn browser_session_teardown_survives_partial_storage_failures() {
         globalThis.sessionStorage = new StorageMock();
 
         try {
-            const { SessionManager, SESSION_CONFIG } = await import('./src/pages_assets/session.js');
-            const { getArchiveScopeId } = await import('./src/pages_assets/storage.js');
+            const { SessionManager, SESSION_CONFIG } = await import('./crates/cass-pages/src/pages_assets/session.js');
+            const { getArchiveScopeId } = await import('./crates/cass-pages/src/pages_assets/storage.js');
             const scopeId = getArchiveScopeId();
             const tokenKey = `${SESSION_CONFIG.KEY_SESSION_TOKEN}_${scopeId}`;
             const expiryKey = `${SESSION_CONFIG.KEY_EXPIRY}_${scopeId}`;
@@ -1416,8 +1416,8 @@ fn browser_session_rejects_invalid_or_uncommitted_state() {
 
         try {
             const { SessionManager, SESSION_CONFIG, createSessionManager } =
-                await import('./src/pages_assets/session.js');
-            const { getArchiveScopeId } = await import('./src/pages_assets/storage.js');
+                await import('./crates/cass-pages/src/pages_assets/session.js');
+            const { getArchiveScopeId } = await import('./crates/cass-pages/src/pages_assets/storage.js');
             const scopeId = getArchiveScopeId();
             const tokenKey = `${SESSION_CONFIG.KEY_SESSION_TOKEN}_${scopeId}`;
             const expiryKey = `${SESSION_CONFIG.KEY_EXPIRY}_${scopeId}`;

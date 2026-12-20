@@ -9,9 +9,9 @@ import test from "node:test";
 import vm from "node:vm";
 
 const conversationSource = readFileSync(process.env.CASS_CONVERSATION_SOURCE ||
-  new URL("../../src/pages_assets/conversation.js", import.meta.url), "utf8");
+  new URL("../../crates/cass-pages/src/pages_assets/conversation.js", import.meta.url), "utf8");
 const shareSource = readFileSync(process.env.CASS_SHARE_SOURCE ||
-  new URL("../../src/pages_assets/share.js", import.meta.url), "utf8");
+  new URL("../../crates/cass-pages/src/pages_assets/share.js", import.meta.url), "utf8");
 const MAX = 8 * 1024 * 1024;
 
 async function fixture(t, { count = 301, native, onYield, failQuery, promiseClipboard = true, rejectItem = false,

@@ -8,7 +8,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const source = readFileSync(process.env.CASS_SHARE_SOURCE ||
-  new URL("../../src/pages_assets/share.js", import.meta.url), "utf8");
+  new URL("../../crates/cass-pages/src/pages_assets/share.js", import.meta.url), "utf8");
 
 function deferred() {
   let resolve, reject;

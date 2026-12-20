@@ -9,7 +9,7 @@ import vm from 'node:vm';
 import { DatabaseSync } from 'node:sqlite';
 
 const source = readFileSync(process.env.CASS_DATABASE_SOURCE ||
-  new URL('../../src/pages_assets/database.js', import.meta.url), 'utf8');
+  new URL('../../crates/cass-pages/src/pages_assets/database.js', import.meta.url), 'utf8');
 const DAY = Date.parse('2026-10-15T00:00:00Z');
 const ids = rows => Array.from(rows, row => row.conversation_id ?? row.id);
 

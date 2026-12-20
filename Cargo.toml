@@ -12,7 +12,7 @@ default-run = "cass"
 publish = false
 
 [workspace]
-members = [".", "crates/cass-model", "crates/cass-connectors", "crates/cass-storage", "crates/cass-test-support", "crates/cass-viewer-extensions", "crates/cass-search"]
+members = [".", "crates/cass-model", "crates/cass-connectors", "crates/cass-storage", "crates/cass-test-support", "crates/cass-viewer-extensions", "crates/cass-search", "crates/cass-pages"]
 default-members = ["."]
 exclude = ["fuzz"]
 resolver = "2"
@@ -24,6 +24,7 @@ cass-storage = { path = "crates/cass-storage", version = "0.11.0" }
 cass-test-support = { path = "crates/cass-test-support", version = "0.11.0" }
 cass-viewer-extensions = { path = "crates/cass-viewer-extensions", version = "0.11.0" }
 cass-search = { path = "crates/cass-search", version = "0.11.0" }
+cass-pages = { path = "crates/cass-pages", version = "0.11.0" }
 base64 = ">=0.21"
 half = { version = "2.7.1", features = ["bytemuck"] }
 lru = "0.18"
@@ -258,6 +259,9 @@ workspace = true
 [dependencies.cass-search]
 workspace = true
 
+[dependencies.cass-pages]
+workspace = true
+
 [features]
 default = []
 backtrace = []
@@ -326,6 +330,10 @@ workspace = true
 features = ["test-support"]
 
 [dev-dependencies.cass-search]
+workspace = true
+features = ["test-support"]
+
+[dev-dependencies.cass-pages]
 workspace = true
 features = ["test-support"]
 
