@@ -90,8 +90,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use coding_agent_search::franken_sync::Connection;
-use coding_agent_search::viewer_extensions::changes as journal;
+use cass_storage::franken_sync::Connection;
+use cass_viewer_extensions::viewer_extensions::changes as journal;
 use serde_json::{Value, json};
 
 /// Subscribers per bridge — a viewer needs one; eight bounds the fan-out
@@ -824,5 +824,5 @@ fn pump_loop(db: &Path, inbox: Receiver<TcpStream>, shutdown: Arc<AtomicBool>, p
     // Best-effort thread-local engine runtime teardown; the connection was
     // created on this thread so its driver lives here too.
     drop(connection);
-    let _ = coding_agent_search::search::quill_bridge::shutdown_thread_local_bridge_runtimes();
+    let _ = cass_search::search::quill_bridge::shutdown_thread_local_bridge_runtimes();
 }

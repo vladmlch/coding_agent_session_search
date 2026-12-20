@@ -32,7 +32,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use anyhow::Result;
-use coding_agent_search::franken_sync::{Connection, FrankenError, SqliteValue};
+use cass_storage::franken_sync::{Connection, FrankenError, SqliteValue};
 use serde_json::{Map, Value, json};
 
 use super::facts_bag;

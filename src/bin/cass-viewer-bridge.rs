@@ -6,10 +6,7 @@
 //! `<db>.viewer_events.addr` endpoint sidecar; journal replay is truth).
 #![forbid(unsafe_code)]
 
-#[path = "../viewer_bridge/mod.rs"]
-mod viewer_bridge;
-
 fn main() -> std::process::ExitCode {
     coding_agent_search::ensure_runtime_hooks_registered();
-    viewer_bridge::run(std::env::args_os().collect())
+    cass_viewer_bridge::viewer_bridge::run(std::env::args_os().collect())
 }

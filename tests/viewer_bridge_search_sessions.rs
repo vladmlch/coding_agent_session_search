@@ -6,16 +6,11 @@
 //! witnesses, generation-bound cursors without duplicate sessions across
 //! pages, and typed refusals for unsupported shapes/modes.
 #![allow(clippy::missing_errors_doc)]
-#[path = "../src/viewer_bridge/protocol.rs"]
-#[allow(dead_code)]
-mod protocol;
-#[path = "../src/viewer_bridge/revisions.rs"]
-#[allow(dead_code)]
-mod revisions;
 #[path = "viewer_bridge_support/mod.rs"]
 mod support;
 
 use anyhow::{Result, ensure};
+use cass_viewer_bridge::viewer_bridge::test_support::revisions;
 use coding_agent_search::franken_sync::compat::{RowExt, param_slice_to_values};
 use coding_agent_search::franken_sync::{Connection, params};
 use coding_agent_search::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};

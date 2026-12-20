@@ -1,16 +1,16 @@
 //! Separate additive Viewer adapter. All existing CASS files remain untouched.
 //!
 //! Request deadlines are cooperative first: the long ops (`search_sessions`,
-//! `rank_begin`/`rank_next`) check the request's [`deadline::Deadline`] at
+//! `rank_begin`/`rank_next`) check the request's `deadline::Deadline` at
 //! their loop boundaries and answer THAT request with the typed, retryable
 //! `deadline_exceeded` refusal — the process keeps serving the next request.
 //! The watchdog remains only as the last-resort backstop for a request that
-//! stops making progress: it fires [`deadline::BACKSTOP_GRACE_MS`] past the
+//! stops making progress: it fires `deadline::BACKSTOP_GRACE_MS` past the
 //! same deadline and exits 70.
 #[cfg(not(test))]
-use coding_agent_search::dependency_pin_correlation::build_metadata::current as current_build_metadata;
+use cass_model::dependency_pin_correlation::build_metadata::current as current_build_metadata;
 #[cfg(test)]
-use coding_agent_search::dependency_pin_correlation::build_metadata::current_for_unit_test as current_build_metadata;
+use cass_model::dependency_pin_correlation::build_metadata::current_for_unit_test as current_build_metadata;
 mod analytics;
 mod annotations;
 mod catalog;
@@ -30,6 +30,25 @@ mod search_cursor;
 mod search_sessions;
 mod writer;
 
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support {
+    pub mod protocol {
+        pub use crate::viewer_bridge::protocol::{ListFilters, Refusal};
+    }
+    pub mod query {
+        pub use crate::viewer_bridge::query::{list_sessions, planned_page_sql};
+    }
+    pub mod reader {
+        pub use crate::viewer_bridge::reader::{
+            StrictArchive, meta_token_probe, meta_token_trusted,
+        };
+    }
+    pub mod revisions {
+        pub use crate::viewer_bridge::revisions::{Counter, bump, ensure_observers, generation};
+    }
+}
+
 use std::ffi::OsString;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -38,7 +57,7 @@ use std::rc::Rc;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use coding_agent_search::franken_sync::compat::RowExt;
+use cass_storage::franken_sync::compat::RowExt;
 use serde_json::{Value, json};
 
 use protocol::{Frame, Request, refuse};
@@ -109,14 +128,14 @@ struct Args {
 /// even a purely read-only serving lane reports honest logical revisions.
 fn init_extensions(db: &Path) -> Result<()> {
     let connection =
-        coding_agent_search::franken_sync::Connection::open(db.to_string_lossy().as_ref())?;
-    coding_agent_search::viewer_extensions::schema::ensure_schema(&connection)?;
+        cass_storage::franken_sync::Connection::open(db.to_string_lossy().as_ref())?;
+    cass_viewer_extensions::viewer_extensions::schema::ensure_schema(&connection)?;
     revisions::ensure_observers(&connection)?;
     // Schema v5: the sort-row mirrors are trigger-maintained, but the
     // public tie key needs the canonical-identity recomputation the
     // triggers cannot express — converge every pending row now so the
     // first browse page is never blocked on `facts_pending` ties.
-    let sort = coding_agent_search::viewer_extensions::sort::repair_sort_keys(&connection)
+    let sort = cass_viewer_extensions::viewer_extensions::sort::repair_sort_keys(&connection)
         .context("converging browse sort tie keys")?;
     if sort.resolved + sort.refused > 0 {
         eprintln!(
@@ -157,10 +176,10 @@ fn init_extensions(db: &Path) -> Result<()> {
 /// profile and observers are ensured first so the flag alone repairs the
 /// archive.
 fn backfill_viewer_extensions(db: &Path, limit: Option<u64>) -> Result<()> {
-    use coding_agent_search::viewer_extensions::backfill;
+    use cass_viewer_extensions::viewer_extensions::backfill;
     let connection =
-        coding_agent_search::franken_sync::Connection::open(db.to_string_lossy().as_ref())?;
-    coding_agent_search::viewer_extensions::schema::ensure_schema(&connection)?;
+        cass_storage::franken_sync::Connection::open(db.to_string_lossy().as_ref())?;
+    cass_viewer_extensions::viewer_extensions::schema::ensure_schema(&connection)?;
     revisions::ensure_observers(&connection)?;
     let options = backfill::BackfillOptions {
         batch_size: backfill::DEFAULT_BATCH_SIZE,
@@ -182,9 +201,9 @@ fn backfill_viewer_extensions(db: &Path, limit: Option<u64>) -> Result<()> {
     // One post-commit maintenance pass for the whole run: any observer-
     // journaled events (a concurrent canonical writer) coalesce into a
     // single canonical_ready instead of one marker per batch.
-    coding_agent_search::viewer_extensions::changes::notify_committed_change(&connection, 0)?;
+    cass_viewer_extensions::viewer_extensions::changes::notify_committed_change(&connection, 0)?;
     // Wakeup-only: a listening bridge's poll fallback rechecks anyway.
-    coding_agent_search::viewer_extensions::changes::send_bridge_wakeup_best_effort(db);
+    cass_viewer_extensions::viewer_extensions::changes::send_bridge_wakeup_best_effort(db);
     eprintln!(
         "cass-viewer-bridge: backfill complete: scanned={} \
          facts=+{}/skip{} structure=+{}/skip{} failures={}{}",
@@ -272,6 +291,7 @@ fn converge_worker_main(
         Ok(writer) => Some(writer),
         Err(error) => {
             tracing::warn!(
+                target: "coding_agent_search::viewer_bridge",
                 error = %format!("{error:#}"),
                 "converge worker writer open deferred to first command"
             );
@@ -293,7 +313,7 @@ fn converge_worker_main(
                 // return `converge_search_region_docs` performs; a
                 // fabricated region-only index is never created.
                 let index_ready =
-                    coding_agent_search::search::tantivy::searchable_index_fingerprint(&index_dir)
+                    cass_search::search::tantivy::searchable_index_fingerprint(&index_dir)
                         .map(|fingerprint| fingerprint.is_some())
                         .unwrap_or(false);
                 if !index_ready {
@@ -304,6 +324,7 @@ fn converge_worker_main(
                         Ok(opened) => writer = Some(opened),
                         Err(error) => {
                             tracing::warn!(
+                                target: "coding_agent_search::viewer_bridge",
                                 error = %format!("{error:#}"),
                                 "converge worker writer open failed; durable marks stay pending"
                             );
@@ -341,6 +362,7 @@ fn converge_worker_main(
                             }
                             Err(error) => {
                                 tracing::warn!(
+                                    target: "coding_agent_search::viewer_bridge",
                                     error = %format!("{error:#}"),
                                     "pending region-doc probe failed in worker; retry deferred"
                                 );
@@ -351,6 +373,7 @@ fn converge_worker_main(
                     }
                     if let Err(error) = writer.converge_search_region_docs(&index_dir) {
                         tracing::warn!(
+                            target: "coding_agent_search::viewer_bridge",
                             error = %format!("{error:#}"),
                             "deferred region-doc converge failed; durable marks stay pending"
                         );
@@ -367,7 +390,7 @@ fn converge_worker_main(
                 // or never-ran converge journals nothing, so it wakes
                 // nothing.
                 if committed {
-                    coding_agent_search::viewer_extensions::changes::send_bridge_wakeup_best_effort(
+                    cass_viewer_extensions::viewer_extensions::changes::send_bridge_wakeup_best_effort(
                         &db,
                     );
                 }
@@ -417,7 +440,7 @@ struct Session {
     event_poll: std::time::Duration,
     /// Request-total whole-body verification byte ceiling for
     /// `search_sessions` (`--text-verification-budget-bytes`, default
-    /// [`search_sessions::MAX_TEXT_VERIFICATION_BYTES`]).
+    /// `search_sessions::MAX_TEXT_VERIFICATION_BYTES`).
     verification_budget_bytes: usize,
     /// Test-only stuck-op hook (`CASS_TEST_VIEWER_BRIDGE_STUCK_OP`): when
     /// set, `handle` parks the serve thread before the named op runs, so
@@ -491,7 +514,7 @@ impl Session {
             return true;
         }
         let db = self.db.clone();
-        let index_dir = coding_agent_search::search::tantivy::expected_index_dir(&self.data_dir);
+        let index_dir = cass_search::search::tantivy::expected_index_dir(&self.data_dir);
         let (tx, rx) = std::sync::mpsc::sync_channel::<ConvergeCmd>(CONVERGE_QUEUE);
         match std::thread::Builder::new()
             .name("viewer-region-doc-converge".to_owned())
@@ -503,6 +526,7 @@ impl Session {
             }
             Err(error) => {
                 tracing::warn!(
+                    target: "coding_agent_search::viewer_bridge",
                     error = %format!("{error:#}"),
                     "converge worker spawn failed; converging inline"
                 );
@@ -524,7 +548,7 @@ impl Session {
         }
         if !self.ensure_converge_worker() {
             let index_dir =
-                coding_agent_search::search::tantivy::expected_index_dir(&self.data_dir);
+                cass_search::search::tantivy::expected_index_dir(&self.data_dir);
             match self
                 .writer()
                 .and_then(|writer| writer.converge_search_region_docs(&index_dir))
@@ -534,12 +558,13 @@ impl Session {
                     self.converge_needed = false;
                     // The inline converge committed a real publication —
                     // same post-commit wakeup the deferred lane sends.
-                    coding_agent_search::viewer_extensions::changes::send_bridge_wakeup_best_effort(
+                    cass_viewer_extensions::viewer_extensions::changes::send_bridge_wakeup_best_effort(
                         &self.db,
                     );
                 }
                 Err(error) => {
                     tracing::warn!(
+                        target: "coding_agent_search::viewer_bridge",
                         error = %format!("{error:#}"),
                         "search-region doc convergence after annotation edit deferred"
                     );
@@ -625,7 +650,7 @@ impl Session {
         if !self.converge_needed {
             return;
         }
-        let index_dir = coding_agent_search::search::tantivy::expected_index_dir(&self.data_dir);
+        let index_dir = cass_search::search::tantivy::expected_index_dir(&self.data_dir);
         match self
             .writer()
             .and_then(|writer| writer.converge_search_region_docs(&index_dir))
@@ -637,12 +662,13 @@ impl Session {
                 // post-commit wakeup the deferred lane sends, so
                 // `index_ready`/`lexical_generation` do not lag one
                 // `event_poll_ms` tick behind the commit.
-                coding_agent_search::viewer_extensions::changes::send_bridge_wakeup_best_effort(
+                cass_viewer_extensions::viewer_extensions::changes::send_bridge_wakeup_best_effort(
                     &self.db,
                 );
             }
             Err(error) => {
                 tracing::warn!(
+                    target: "coding_agent_search::viewer_bridge",
                     error = %format!("{error:#}"),
                     "search-region doc convergence before read deferred"
                 );
@@ -1132,7 +1158,7 @@ impl Session {
                 // Task 12: the commit already journaled annotations_updated
                 // via the extension triggers; the wakeup merely shortens a
                 // listening pump's (possibly another bridge's) poll wait.
-                coding_agent_search::viewer_extensions::changes::send_bridge_wakeup_best_effort(
+                cass_viewer_extensions::viewer_extensions::changes::send_bridge_wakeup_best_effort(
                     &self.db,
                 );
                 result
@@ -1310,11 +1336,11 @@ impl Session {
 fn is_sql_interrupted(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause
-            .downcast_ref::<coding_agent_search::franken_sync::FrankenError>()
+            .downcast_ref::<cass_storage::franken_sync::FrankenError>()
             .is_some_and(|e| {
                 matches!(
                     e,
-                    coding_agent_search::franken_sync::FrankenError::Interrupted
+                    cass_storage::franken_sync::FrankenError::Interrupted
                 )
             })
             || cause.downcast_ref::<rusqlite::Error>().is_some_and(|e| {
@@ -1330,7 +1356,7 @@ fn is_sql_interrupted(error: &anyhow::Error) -> bool {
 fn is_sql_error(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause
-            .downcast_ref::<coding_agent_search::franken_sync::FrankenError>()
+            .downcast_ref::<cass_storage::franken_sync::FrankenError>()
             .is_some()
             || cause.downcast_ref::<rusqlite::Error>().is_some()
     })
@@ -1538,7 +1564,7 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
         &mut io::stdout().lock(),
     );
     drop(session);
-    if !coding_agent_search::search::quill_bridge::shutdown_thread_local_bridge_runtimes() {
+    if !cass_search::search::quill_bridge::shutdown_thread_local_bridge_runtimes() {
         eprintln!("cass-viewer-bridge: engine runtime cleanup did not complete");
         return ExitCode::FAILURE;
     }

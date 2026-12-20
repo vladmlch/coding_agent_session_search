@@ -85,7 +85,7 @@ const EXTRA_SOURCE_PATHS: &[&str] = &[
     "src/doctor_undo.rs",
     "src/doctor_runs.rs",
     // `process::exit(70)` for the viewer-bridge hard deadline lives here.
-    "src/viewer_bridge/deadline.rs",
+    "crates/cass-viewer-bridge/src/viewer_bridge/deadline.rs",
     // `process::exit(70)` for the indexer checkpoint stall watchdog — the
     // cass-side "index stalled and aborted" emitter.
     "src/indexer/checkpoint_deadline.rs",

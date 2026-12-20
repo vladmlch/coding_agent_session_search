@@ -36,8 +36,8 @@
 use std::borrow::Cow;
 
 use anyhow::Result;
-use coding_agent_search::franken_sync::compat::{RowExt, param_slice_to_values};
-use coding_agent_search::franken_sync::{Connection, params};
+use cass_storage::franken_sync::compat::{RowExt, param_slice_to_values};
+use cass_storage::franken_sync::{Connection, params};
 use serde_json::{Map, Value, json};
 
 use super::annotations;
@@ -666,7 +666,7 @@ fn projection_marker(connection: &Connection, conversation_id: i64) -> Result<Op
     };
     let version: i64 = row.get_typed(0)?;
     Ok(Some(
-        version < coding_agent_search::viewer_extensions::projection::PROJECTION_VERSION,
+        version < cass_viewer_extensions::viewer_extensions::projection::PROJECTION_VERSION,
     ))
 }
 
@@ -769,7 +769,7 @@ fn steps_section(connection: &Connection, conversation_id: i64) -> Result<Value>
     Ok(json!({
         "state": "available",
         "items": steps,
-        "projection_version": coding_agent_search::viewer_extensions::projection::PROJECTION_VERSION,
+        "projection_version": cass_viewer_extensions::viewer_extensions::projection::PROJECTION_VERSION,
     }))
 }
 

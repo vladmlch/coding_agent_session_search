@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
-use coding_agent_search::franken_sync::compat::RowExt;
-use coding_agent_search::franken_sync::{Connection, SqliteValue};
-use coding_agent_search::viewer_extensions::facts::is_source_absent_gap;
+use cass_storage::franken_sync::compat::RowExt;
+use cass_storage::franken_sync::{Connection, SqliteValue};
+use cass_viewer_extensions::viewer_extensions::facts::is_source_absent_gap;
 use serde_json::Value;
 
 use super::super::deadline::Deadline;
@@ -611,7 +611,7 @@ fn session_ctx_from_parts(
     // session's region set cannot prove `False` — it degrades to honest
     // pending coverage instead of silently missing hits.
     let docs_pending =
-        docs_state != Some(coding_agent_search::viewer_extensions::search_regions::DOCS_PUBLISHED);
+        docs_state != Some(cass_viewer_extensions::viewer_extensions::search_regions::DOCS_PUBLISHED);
     // Fast-lane convergence: `published` marks under the CURRENT
     // REGION_VERSION. A version-skew mark means the persisted region rows
     // predate the current chunking/packing contract, so their session×scope
@@ -619,7 +619,7 @@ fn session_ctx_from_parts(
     // the whole query on the legacy lane (see [`super::engine::search_sessions`]).
     let session_docs_current = !docs_pending
         && docs_version
-            == Some(coding_agent_search::viewer_extensions::search_regions::REGION_VERSION);
+            == Some(cass_viewer_extensions::viewer_extensions::search_regions::REGION_VERSION);
     let inventory_partial = docs_pending;
     if inventory_partial {
         coverage.insert("block_inventory".to_owned(), "pending".to_owned());
@@ -700,7 +700,7 @@ fn session_ctx_from_parts(
 
 pub(super) fn region_from(
     conversation_id: i64,
-    row: coding_agent_search::viewer_extensions::search_regions::RegionRow,
+    row: cass_viewer_extensions::viewer_extensions::search_regions::RegionRow,
 ) -> Region {
     Region {
         key: row.region_key,
@@ -890,7 +890,7 @@ pub(super) fn load_sessions_indexed(
     deadline.check("hydrate", "universe region rows read")?;
     let region_rows = if load_universe_regions {
         Some(
-            coding_agent_search::viewer_extensions::search_regions::regions_for_universe_subquery(
+            cass_viewer_extensions::viewer_extensions::search_regions::regions_for_universe_subquery(
                 connection,
                 id_subquery,
                 id_params,

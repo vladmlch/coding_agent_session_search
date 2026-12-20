@@ -15,10 +15,10 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use coding_agent_search::franken_sync::compat::{
+use cass_storage::franken_sync::compat::{
     OpenFlags, RowExt, open_with_flags, param_slice_to_values,
 };
-use coding_agent_search::franken_sync::{Connection, TransactionBehavior, params};
+use cass_storage::franken_sync::{Connection, TransactionBehavior, params};
 use serde_json::{Value, json};
 
 use super::annotations;
@@ -63,7 +63,7 @@ impl OwnedWriter {
         // `lexical_tracking: bound` while certification silently no-ops —
         // self-upgrade here. ensure_schema is additive idempotent DDL, so
         // a current archive pays one schema-version read.
-        coding_agent_search::viewer_extensions::schema::ensure_schema(&connection).map_err(
+        cass_viewer_extensions::viewer_extensions::schema::ensure_schema(&connection).map_err(
             |e| {
                 refuse(
                     "viewer_extensions_missing",
@@ -239,7 +239,7 @@ impl OwnedWriter {
             // Quill meta document can only produce an unverifiable hit,
             // never membership) — and `docs_state` flips to
             // `meta_pending` until the index lane replaces the docs.
-            coding_agent_search::viewer_extensions::search_regions::replace_meta_regions(
+            cass_viewer_extensions::viewer_extensions::search_regions::replace_meta_regions(
                 connection,
                 conversation_id,
             )?;
@@ -278,14 +278,14 @@ impl OwnedWriter {
     /// empty hit set as false negatives. `meta_pending` survives for the
     /// next ingest-time converge instead.
     pub fn converge_search_region_docs(&mut self, index_path: &Path) -> Result<()> {
-        if coding_agent_search::search::tantivy::searchable_index_fingerprint(index_path)
+        if cass_search::search::tantivy::searchable_index_fingerprint(index_path)
             .context("reading the published index fingerprint for region-doc convergence")?
             .is_none()
         {
             return Ok(());
         }
         let mut index =
-            coding_agent_search::search::tantivy::TantivyIndex::open_or_create(index_path)
+            cass_search::search::tantivy::TantivyIndex::open_or_create(index_path)
                 .context("opening the published lexical index for region-doc convergence")?;
         index.converge_pending_search_region_docs(&self.connection, i64::MAX)?;
         index

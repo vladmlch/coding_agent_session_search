@@ -11,18 +11,9 @@
 //! writer that crashes after commit but before notify still left a fully
 //! replayable journal.
 //!
-//! The bridge modules are compiled into the `cass-viewer-bridge` binary,
-//! not the library; the read-side surface is included under its original
-//! module names so `#[path]` wiring matches `tests/viewer_bridge_extensions.rs`
-//! (Task 12 owns `mod changes;` + the RPC binding).
-#[path = "../src/viewer_bridge/changes.rs"]
-mod changes;
-#[path = "../src/viewer_bridge/protocol.rs"]
-#[allow(dead_code)]
-mod protocol;
-#[path = "../src/viewer_bridge/revisions.rs"]
-#[allow(dead_code)]
-mod revisions;
+//! The revision surface is imported from the extracted bridge crate's
+//! default-off test-support facade; the journal itself remains canonical
+//! viewer-extensions API.
 #[path = "viewer_bridge_support/mod.rs"]
 mod support;
 
@@ -33,6 +24,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, ensure};
+use cass_viewer_bridge::viewer_bridge::test_support::revisions;
 use coding_agent_search::franken_sync::compat::{RowExt, param_slice_to_values};
 use coding_agent_search::franken_sync::{Connection, params};
 use coding_agent_search::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};

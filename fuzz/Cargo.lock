@@ -661,6 +661,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-viewer-bridge"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "cass-connectors",
+ "cass-model",
+ "cass-search",
+ "cass-storage",
+ "cass-viewer-extensions",
+ "clap",
+ "dotenvy",
+ "frankensearch",
+ "rand 0.10.1",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "cass-viewer-extensions"
 version = "0.11.0"
 dependencies = [
@@ -862,6 +883,7 @@ dependencies = [
  "cass-pages",
  "cass-search",
  "cass-storage",
+ "cass-viewer-bridge",
  "cass-viewer-extensions",
  "chrono",
  "clap",

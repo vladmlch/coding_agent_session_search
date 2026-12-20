@@ -1,0 +1,40 @@
+[package]
+name = "cass-viewer-bridge"
+version = "0.11.0"
+edition = "2024"
+description = "CASS Wave 3.5 extracted viewer-bridge crate"
+license-file = "../../LICENSE"
+publish = false
+
+[features]
+default = []
+test-support = []
+viewer-test-hooks = ["test-support"]
+
+[dependencies]
+cass-model.workspace = true
+cass-connectors.workspace = true
+cass-storage.workspace = true
+cass-viewer-extensions.workspace = true
+cass-search.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+clap.workspace = true
+dotenvy.workspace = true
+frankensearch.workspace = true
+rand.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+cass-model = { workspace = true, features = ["test-support"] }
+cass-connectors = { workspace = true, features = ["test-support"] }
+cass-storage = { workspace = true, features = ["test-support"] }
+cass-viewer-extensions = { workspace = true, features = ["test-support"] }
+cass-search = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -2,8 +2,8 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use coding_agent_search::franken_sync::compat::{RowExt, param_slice_to_values};
-use coding_agent_search::franken_sync::{Connection, Row, params};
+use cass_storage::franken_sync::compat::{RowExt, param_slice_to_values};
+use cass_storage::franken_sync::{Connection, Row, params};
 use serde_json::{Map, Value, json};
 
 use super::extra;

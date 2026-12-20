@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
-use coding_agent_search::franken_sync::Connection;
+use cass_storage::franken_sync::Connection;
 use serde_json::Value;
 
 use super::super::annotations;

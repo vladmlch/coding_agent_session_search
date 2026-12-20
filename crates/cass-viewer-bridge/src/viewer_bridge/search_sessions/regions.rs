@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
-use coding_agent_search::franken_sync::compat::RowExt;
-use coding_agent_search::franken_sync::{Connection, SqliteValue};
-use coding_agent_search::viewer_extensions::facts::is_source_absent_gap;
+use cass_storage::franken_sync::compat::RowExt;
+use cass_storage::franken_sync::{Connection, SqliteValue};
+use cass_viewer_extensions::viewer_extensions::facts::is_source_absent_gap;
 use serde_json::Value;
 
 use super::super::deadline::Deadline;
@@ -71,7 +71,7 @@ impl Region {
         !self.has_fragment
             && self.message_id.is_some()
             && self.text_source
-                == coding_agent_search::viewer_extensions::search_regions::TEXT_SOURCE_CHAT
+                == cass_viewer_extensions::viewer_extensions::search_regions::TEXT_SOURCE_CHAT
     }
 }
 
@@ -201,7 +201,7 @@ pub(super) fn prefetch_gated_message_texts(
                 if gate.contains(&region.quill_idx)
                     && !region.has_fragment
                     && region.text_source
-                        == coding_agent_search::viewer_extensions::search_regions::TEXT_SOURCE_CHAT
+                        == cass_viewer_extensions::viewer_extensions::search_regions::TEXT_SOURCE_CHAT
                     && let Some(message_id) = region.message_id
                 {
                     pending.insert(message_id);
@@ -544,7 +544,7 @@ pub(super) fn prefetch_region_fragments(
 /// literal's `(conversation_id, quill_idx)` set (the same gate maps
 /// `prefetch_gated_message_texts` and `eval_literal` filter by), read
 /// through one indexed seek per conversation chunk
-/// ([`coding_agent_search::viewer_extensions::search_regions::regions_for_quill_slots`]).
+/// ([`cass_viewer_extensions::viewer_extensions::search_regions::regions_for_quill_slots`]).
 /// Every consumer of `session.regions` on this lane is gate-filtered
 /// (`eval_literal` skips non-gated rows; `prefetch_gated_message_texts`
 /// re-checks each literal's own gate; witnesses and snippets only
@@ -591,7 +591,7 @@ pub(super) fn attach_gated_regions(
         "hydrate",
         format!("gated region seeks for {} session(s)", slots.len()),
     )?;
-    let rows = coding_agent_search::viewer_extensions::search_regions::regions_for_quill_slots(
+    let rows = cass_viewer_extensions::viewer_extensions::search_regions::regions_for_quill_slots(
         connection, &slots,
     )?;
     let mut by_cid: HashMap<i64, usize> = HashMap::with_capacity(sessions.len());
@@ -625,7 +625,7 @@ pub(super) fn region_text(
 ) -> Result<Option<String>> {
     stats.regions_hydrated += 1;
     if region.text_source
-        == coding_agent_search::viewer_extensions::search_regions::TEXT_SOURCE_CHAT
+        == cass_viewer_extensions::viewer_extensions::search_regions::TEXT_SOURCE_CHAT
         && !region.has_fragment
     {
         stats.messages_hydrated += 1;

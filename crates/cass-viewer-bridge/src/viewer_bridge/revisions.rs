@@ -55,8 +55,8 @@ use std::fmt::Write as _;
 
 use anyhow::Result;
 
-use coding_agent_search::franken_sync::Connection;
-use coding_agent_search::franken_sync::compat::RowExt;
+use cass_storage::franken_sync::Connection;
+use cass_storage::franken_sync::compat::RowExt;
 
 use super::protocol::Generation;
 
@@ -458,7 +458,7 @@ pub fn bump(connection: &Connection, counter: Counter, now_ms: i64) -> Result<i6
             "UPDATE viewer_revisions SET {column} = {column} + 1, updated_at_ms = ?1 WHERE id = 1",
             column = counter.column()
         ),
-        &[coding_agent_search::franken_sync::SqliteValue::Integer(
+        &[cass_storage::franken_sync::SqliteValue::Integer(
             now_ms,
         )],
     )?;

@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 
 use anyhow::Result;
-use coding_agent_search::franken_sync::{Connection, FrankenError, SqliteValue};
+use cass_storage::franken_sync::{Connection, FrankenError, SqliteValue};
 use serde_json::{Value, json};
 
 use super::protocol::refuse;

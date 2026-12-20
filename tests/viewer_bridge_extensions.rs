@@ -3,10 +3,9 @@
 //! mutation, and the strict schema-22 bridge profile must still open.
 #[path = "viewer_bridge_support/mod.rs"]
 mod support;
-// `revisions` (the bin-side canonical-observer installer) is `#[path]`-
-// included further down with the other bridge modules; the Task-14 backfill
-// tests reuse it to run the exact ensure_schema + ensure_observers pair
-// --init-extensions runs.
+// `revisions` comes from the extracted bridge crate's default-off
+// test-support facade; the Task-14 backfill tests reuse it to run the exact
+// ensure_schema + ensure_observers pair --init-extensions runs.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -14,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Result, ensure};
+use cass_viewer_bridge::viewer_bridge::test_support::{protocol, query, reader, revisions};
 use coding_agent_search::franken_sync::compat::RowExt;
 use coding_agent_search::franken_sync::compat::param_slice_to_values;
 use coding_agent_search::franken_sync::{Connection, SqliteValue, params};
@@ -2017,39 +2017,11 @@ fn revisions_engine_trigger_semantics_probe() -> Result<()> {
 // Task 5: first-class indexed list (`list_sessions`) and annotations
 // ---------------------------------------------------------------------------
 //
-// The bridge modules are compiled into the `cass-viewer-bridge` binary, not
-// the library; for the SQL-plan audit we include the pure modules directly
-// under their original names so `super::` paths resolve (same pattern as
-// tests/viewer_bridge_identity.rs).
-#[path = "../src/viewer_bridge/annotations.rs"]
-#[allow(dead_code)]
-mod annotations;
-#[path = "../src/viewer_bridge/extra.rs"]
-#[allow(dead_code)]
-mod extra;
-#[path = "../src/viewer_bridge/facts_bag.rs"]
-#[allow(dead_code)]
-mod facts_bag;
-#[path = "../src/viewer_bridge/identity.rs"]
-#[allow(dead_code)]
-mod identity;
-#[path = "../src/viewer_bridge/protocol.rs"]
-#[allow(dead_code)]
-mod protocol;
-#[path = "../src/viewer_bridge/query.rs"]
-#[allow(dead_code)]
-mod query;
-#[path = "../src/viewer_bridge/revisions.rs"]
-#[allow(dead_code)]
-mod revisions;
-// The strict reader's open-time capability probe is exercised below; it
-// needs the same `super::` sibling set the reader itself names.
-#[path = "../src/viewer_bridge/catalog.rs"]
-#[allow(dead_code)]
-mod catalog;
-#[path = "../src/viewer_bridge/reader.rs"]
-#[allow(dead_code)]
-mod reader;
+// The extracted bridge crate exposes the SQL-plan audit surface through its
+// default-off test-support facade; sibling `super::` wiring now resolves in
+// the library itself.
+// The strict reader's open-time capability probe is exercised below through
+// the same test-support facade.
 
 /// Five seeded conversations, canonical IDs = insertion order but activity
 /// deliberately out of order, two providers, NULL timestamps, a workspace

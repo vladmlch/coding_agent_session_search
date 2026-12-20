@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result};
-use coding_agent_search::franken_sync::Connection;
-use coding_agent_search::franken_sync::compat::RowExt;
+use cass_storage::franken_sync::Connection;
+use cass_storage::franken_sync::compat::RowExt;
 use serde::Serialize;
 
 use super::protocol::refuse;
@@ -18,13 +18,13 @@ const EDGE_HASH_BYTES: usize = 65_536;
 /// pinned on purpose: a newer canonical schema must fail qualification
 /// instead of being read under stale assumptions.
 pub(crate) const STRICT_SCHEMA_VERSION: i64 =
-    coding_agent_search::storage::sqlite::CURRENT_SCHEMA_VERSION;
+    cass_storage::storage::sqlite::CURRENT_SCHEMA_VERSION;
 
 /// Type-erased cooperative-deadline interrupt guard factory passed in by the
 /// bridge server so `reader.rs` stays decoupled from `deadline.rs` when
 /// mounted standalone in integration tests.
 pub(super) type ArmInterruptFn = fn(
-    coding_agent_search::franken_sync::InterruptHandle,
+    cass_storage::franken_sync::InterruptHandle,
     std::time::Instant,
 ) -> Box<dyn std::any::Any>;
 
@@ -233,7 +233,7 @@ fn meta_tuple(meta: &std::fs::Metadata) -> (u64, u64, u64, i64, i64, i64, i64) {
 /// failed — the caller treats it as untrusted either way, so the fast
 /// path is only ever earned on evidence.
 #[cfg(unix)]
-pub(crate) fn meta_token_probe(probe: &Path) -> Option<bool> {
+pub fn meta_token_probe(probe: &Path) -> Option<bool> {
     for round in 0..3_u8 {
         let seed = vec![0xA5_u8 ^ round; 64];
         std::fs::write(probe, &seed).ok()?;
@@ -338,7 +338,7 @@ fn mount_fstype_denied(archive: &Path) -> bool {
 /// so mounting the archive directory on a local POSIX filesystem
 /// remains a documented precondition of the fast path there.
 #[cfg(unix)]
-pub(crate) fn meta_token_trusted(archive: &Path) -> bool {
+pub fn meta_token_trusted(archive: &Path) -> bool {
     let Ok(archive) = std::fs::canonicalize(archive) else {
         return false;
     };
@@ -363,7 +363,7 @@ pub(crate) fn meta_token_trusted(archive: &Path) -> bool {
 /// never prove "no write" — every `observe` verifies content the slow
 /// way, identical to the pre-token behavior.
 #[cfg(not(unix))]
-pub(crate) fn meta_token_trusted(archive: &Path) -> bool {
+pub fn meta_token_trusted(archive: &Path) -> bool {
     let _ = archive;
     false
 }

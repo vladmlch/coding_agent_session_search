@@ -9,25 +9,19 @@
 //! `conversation_id` is never a public ID and basenames alone are never
 //! evidence.
 //!
-//! `src/viewer_bridge` is compiled into the bridge binary (not the library),
-//! so this test includes the pure modules it exercises directly.
-#[path = "../src/viewer_bridge/extra.rs"]
-#[allow(dead_code)]
-mod extra;
-#[path = "../src/viewer_bridge/identity.rs"]
-#[allow(dead_code)]
-mod identity;
-#[path = "../src/viewer_bridge/protocol.rs"]
-#[allow(dead_code)]
-mod protocol;
+//! The identity implementation is canonical public API in
+//! `cass-viewer-extensions`; only the typed refusal surface comes from the
+//! extracted bridge crate's default-off test-support facade.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use anyhow::{Result, ensure};
+use cass_viewer_bridge::viewer_bridge::test_support::protocol;
 use coding_agent_search::franken_sync::{Connection, SqliteValue};
 use coding_agent_search::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
 use coding_agent_search::storage::sqlite::FrankenStorage;
+use coding_agent_search::viewer_extensions::identity;
 use serde_json::{Value, json};
 
 struct FixtureRow {

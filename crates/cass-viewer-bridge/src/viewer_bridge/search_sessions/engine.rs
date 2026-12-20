@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
-use coding_agent_search::franken_sync::Connection;
+use cass_storage::franken_sync::Connection;
 use serde_json::{Map, Value, json};
 
 use super::super::deadline::Deadline;
@@ -728,7 +728,7 @@ pub fn search_sessions(
                     .collect();
                 let mut slot_map: HashMap<i64, Vec<i64>> = HashMap::new();
                 slot_map.insert(session.conversation_id, slots);
-                let mut rows = coding_agent_search::viewer_extensions::search_regions::regions_for_quill_slots(
+                let mut rows = cass_viewer_extensions::viewer_extensions::search_regions::regions_for_quill_slots(
                     connection,
                     &slot_map,
                 )?;

@@ -2,7 +2,7 @@
 //! (spec decision 7; plan Task 11).
 //!
 //! `viewer_change_log` is the truth. Canonical observer AFTER triggers
-//! (`src/viewer_bridge/revisions.rs`, installed by `ensure_observers`)
+//! (`crates/cass-viewer-bridge/src/viewer_bridge/revisions.rs`, installed by `ensure_observers`)
 //! append `session_created`/`session_updated`/`session_deleted` rows inside
 //! the SAME commit that mutates canonical rows — including writers in other
 //! processes, since triggers are schema objects. Extension-table triggers
@@ -744,7 +744,7 @@ pub fn certify_lexical_publication(
 pub const EVENT_ENDPOINT_SIDECAR_SUFFIX: &str = ".viewer_events.addr";
 
 /// Wire `op` a wakeup sender writes on the event socket before closing.
-/// The bridge event pump (`src/viewer_bridge/event_stream.rs`) treats any
+/// The bridge event pump (`crates/cass-viewer-bridge/src/viewer_bridge/event_stream.rs`) treats any
 /// received `notify` frame as "recheck the journal now" — it carries no
 /// payload semantics, so a forged or stale wakeup costs one bounded
 /// journal read, never a wrong event.

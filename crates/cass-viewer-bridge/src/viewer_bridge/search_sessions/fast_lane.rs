@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
-use coding_agent_search::franken_sync::Connection;
+use cass_storage::franken_sync::Connection;
 
 use super::super::deadline::Deadline;
 use super::super::protocol::{PAGE_LIMIT, refuse};
@@ -607,7 +607,7 @@ pub(super) fn ungated_fast_witnesses(
     stats: &mut HydrateStats,
     deadline: &Deadline,
 ) -> Result<(Vec<Region>, FastWitnesses)> {
-    let rows = coding_agent_search::viewer_extensions::search_regions::regions_for_conversation_structural(
+    let rows = cass_viewer_extensions::viewer_extensions::search_regions::regions_for_conversation_structural(
         connection,
         conversation_id,
     )?;

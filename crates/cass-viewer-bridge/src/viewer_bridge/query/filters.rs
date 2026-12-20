@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use anyhow::Result;
-use coding_agent_search::franken_sync::{Connection, FrankenError, SqliteValue};
+use cass_storage::franken_sync::{Connection, FrankenError, SqliteValue};
 
 use super::super::annotations;
 use super::super::identity;
@@ -541,10 +541,10 @@ fn classification_refusal(coverage: Option<String>) -> anyhow::Error {
 /// is a stale extension install, refused with the same kind as a missing
 /// one.
 fn require_sort_profile(connection: &Connection) -> Result<()> {
-    let version = coding_agent_search::viewer_extensions::schema::installed_version(connection)?;
+    let version = cass_viewer_extensions::viewer_extensions::schema::installed_version(connection)?;
     match version {
         Some(v)
-            if v >= coding_agent_search::viewer_extensions::schema::EXTENSION_SCHEMA_VERSION =>
+            if v >= cass_viewer_extensions::viewer_extensions::schema::EXTENSION_SCHEMA_VERSION =>
         {
             Ok(())
         }
