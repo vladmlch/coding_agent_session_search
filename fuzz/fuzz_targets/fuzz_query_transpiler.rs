@@ -3,7 +3,7 @@
 //!
 //! `fuzz_query_parser.rs` already exercises `QueryExplanation::analyze`
 //! — the static introspection path. This target covers the distinct
-//! user-facing path: `transpile_to_fts5` in `src/search/query.rs`,
+//! user-facing path: `transpile_to_fts5` in `crates/cass-search/src/search/query.rs`,
 //! which rewrites a raw boolean-query string into an FTS5-compatible
 //! expression. The transpiler runs on every `cass search <query>`
 //! invocation (commit c91ea038 split the sqlite FTS5 fallback into

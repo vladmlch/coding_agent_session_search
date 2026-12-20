@@ -8,9 +8,9 @@ the integrated resilience gate (`.11.5`) unable to pass by doing nothing.
 
 Pairs with:
 - **`.12.1`** — [`RESILIENCE_TEST_MATRIX.md`](RESILIENCE_TEST_MATRIX.md): which proof each family owes.
-- **`.12.3`** — `src/search/proof_log.rs`: the proof-log record + retention.
+- **`.12.3`** — `crates/cass-search/src/search/proof_log.rs`: the proof-log record + retention.
 - **`.12.4`** — `UNIT_TEST_HARNESS_REQUIREMENTS.md`: unit cases per family.
-- **`.12.5`** — `src/search/e2e_scenarios.rs`: the CI/live scenarios.
+- **`.12.5`** — `crates/cass-search/src/search/e2e_scenarios.rs`: the CI/live scenarios.
 - **`.12.2`** — `src/e2e_runner.rs`: the bounded runner.
 
 All commands follow `AGENTS.md`: local Cargo compilation
@@ -46,7 +46,7 @@ ubs <changed-files> --ci
 ## 2. Targeted unit/integration tests by feature family
 
 Run the family you touched (fast; isolated target dir optional). The
-resilience contract cores live under `src/search/` and `src/indexer/`:
+resilience contract cores live under `crates/cass-search/src/search/` and `src/indexer/`:
 
 ```sh
 # Readiness & archive-risk (.1.x):           cargo test --lib search::readiness

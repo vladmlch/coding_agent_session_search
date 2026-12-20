@@ -2138,7 +2138,7 @@ Toasts feature:
 ---
 
 ## 🏎️ Performance Engineering: Caching & Warming
-To achieve sub-60ms latency on large datasets, `cass` implements a multi-tier caching strategy in `src/search/query.rs`:
+To achieve sub-60ms latency on large datasets, `cass` implements a multi-tier caching strategy in `crates/cass-search/src/search/query.rs`:
 
 1. **Sharded LRU Cache**: The `prefix_cache` is organized into shards (default 256 entries each) that bound per-prefix memory; all shards sit behind one `Mutex`, so the sharding limits size, not lock contention. The cache lives in the searching process: it pays off in the TUI, where each keystroke re-queries, and not for one-shot CLI searches, which start with an empty cache.
 2. **Bloom Filter Pre-checks**: Each cached hit stores a 64-bit Bloom filter mask of its content tokens. When a user types more characters, we check the mask first. If the new token isn't in the mask, we reject the cache entry immediately without a string comparison.

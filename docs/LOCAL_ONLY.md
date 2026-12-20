@@ -109,9 +109,9 @@ Whole paths removed (all pre-authorized in the task brief's «Удаляемые
 Removed in place (no further whole-file deletions):
 
 - `Cargo.toml`/`Cargo.lock` — `reqwest` and `rustls` (plus transitive-only deps) dropped; cass no longer links an HTTP client or TLS stack
-- `src/search/embedder_registry.rs` — `external` is no longer a selectable provider; unrecognized/legacy values fall back to local policy
-- `src/search/semantic_manifest.rs` — `is_external_identity` moved here; legacy external identities detected for provenance
-- `src/search/asset_state.rs` + status/doctor/health/state/triage serializers — tiers now emit `legacy_external_embedding_space`, and the shared introspect schema declares it
+- `crates/cass-search/src/search/embedder_registry.rs` — `external` is no longer a selectable provider; unrecognized/legacy values fall back to local policy
+- `crates/cass-search/src/search/semantic_manifest.rs` — `is_external_identity` moved here; legacy external identities detected for provenance
+- `crates/cass-search/src/search/asset_state.rs` + status/doctor/health/state/triage serializers — tiers now emit `legacy_external_embedding_space`, and the shared introspect schema declares it
 - `src/indexer/semantic/engine.rs` + callers — `crate::search::external_embedder::CancelCheck` replaced by a local semantic `CancelCheck`; `check_external_cancelled` → `check_cancelled`, `external_cancelled` → general field
 - `src/search_service.rs`, `src/search_service/semantic.rs` — `--semantic-embedder external` still parses (help marks it REMOVED) and refuses startup with a removed-command envelope; the `external` status branch deleted
 - `src/search_service/mcp.rs` — `EXTERNAL_INSTRUCTIONS` deleted; instructions state `cass_semantic_search` sends no queries to external services; tool metadata is `readOnlyHint: true`, `openWorldHint: false`
@@ -141,11 +141,11 @@ Whole paths removed (all pre-authorized in the task brief's «Удаляемые
 
 Removed in place (no further whole-file deletions):
 
-- `src/search/model_download.rs` — HTTP downloader, resumable downloads, mirrors, Hugging Face URL building, `ensure_rustls_crypto_provider`, download progress/state machine arms; the file is now the local `--from-file` installer (manifest, pinned SHA256, `<target>.installing` staging, `.verified` marker, atomic promote/rollback)
-- `src/search/model_acquisition.rs` — download/offline/repair lifecycle states (`offline_blocked`, `partial_download`, `needs_update`) → local states (`partial_install`, `explicit_install_required`); `next_command` now emits `cass models install --model <id> --from-file <DIR>`
-- `src/search/policy.rs`, `src/policy_registry.rs` — `ModelDownloadPolicy`, its env lookup and report field removed; `CASS_SEMANTIC_DOWNLOAD_POLICY` survives only as a deprecated-ignored introspection entry
+- `crates/cass-search/src/search/model_download.rs` — HTTP downloader, resumable downloads, mirrors, Hugging Face URL building, `ensure_rustls_crypto_provider`, download progress/state machine arms; the file is now the local `--from-file` installer (manifest, pinned SHA256, `<target>.installing` staging, `.verified` marker, atomic promote/rollback)
+- `crates/cass-search/src/search/model_acquisition.rs` — download/offline/repair lifecycle states (`offline_blocked`, `partial_download`, `needs_update`) → local states (`partial_install`, `explicit_install_required`); `next_command` now emits `cass models install --model <id> --from-file <DIR>`
+- `crates/cass-search/src/search/policy.rs`, `crates/cass-search/src/policy_registry.rs` — `ModelDownloadPolicy`, its env lookup and report field removed; `CASS_SEMANTIC_DOWNLOAD_POLICY` survives only as a deprecated-ignored introspection entry
 - `src/lib.rs` — `ModelsCommand::CheckUpdate`, `Install::{mirror, yes}`, `Verify::repair` deleted; removed-command/removed-flag tables carry the replacements; exit-code contract drops unemitted 21–23 (emitted model codes are now 20 and 24)
-- `src/search/model_manager.rs`, `src/search/asset_state.rs`, `src/ui/app.rs` — `NeedsConsent`/`Downloading`/`Verifying`/`UpdateAvailable` UI states gone; `SemanticAvailability::IndexStale` serializes `index_stale` (was `update_available`); consent dialog replaced by the local-install hint
+- `crates/cass-search/src/search/model_manager.rs`, `crates/cass-search/src/search/asset_state.rs`, `src/ui/app.rs` — `NeedsConsent`/`Downloading`/`Verifying`/`UpdateAvailable` UI states gone; `SemanticAvailability::IndexStale` serializes `index_stale` (was `update_available`); consent dialog replaced by the local-install hint
 - `tests/golden/robot/` + `tests/fixtures/cli_contract/introspect.json` — regenerated sans `models-check-update` schema, download policy fields and dead exit codes
 
 Kept per the brief: HF repo ids as provenance metadata (`huggingface_id`
@@ -794,7 +794,7 @@ from the removal commits, each fixed at its smallest point:
 - `src/lib.rs` `subcommand_robot_output_tests` — one case still parsed removed
   `cass sources setup`; the match arm already expected `SourcesCommand::List`,
   so the argv is now `sources list`.
-- `src/search/e2e_scenarios.rs` — `7a87ffed` updated the CI scenario count
+- `crates/cass-search/src/search/e2e_scenarios.rs` — `7a87ffed` updated the CI scenario count
   8→7 when it deleted `remote_unreachable_old_host` + `live_remote_replay`
   but left the command total at 11; now 9 with a comment naming the removals.
 - `src/ui/app.rs` help test — expected an "Updates" help section that no

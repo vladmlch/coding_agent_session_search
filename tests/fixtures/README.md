@@ -195,7 +195,7 @@ See [`models/README.md`](models/README.md) for full documentation.
 | `xenova-paraphrase-minilm-l3-v2-int8/` | Real embedding model (~17MB) |
 | `xenova-ms-marco-minilm-l6-v2-int8/` | Real reranker model (~22MB) |
 
-**Tested by:** `src/search/embedder.rs`, `src/search/reranker.rs`, `tests/semantic_integration.rs`
+**Tested by:** `crates/cass-search/src/search/embedder.rs`, `crates/cass-search/src/search/reranker.rs`, `tests/semantic_integration.rs`
 
 ---
 
@@ -266,7 +266,7 @@ See [`models/README.md`](models/README.md) for full documentation.
 | `index/v*/` | Locally generated current-schema indexes are ignored and should be rebuilt by tests |
 | `watch_state.json` | File watcher state fixture |
 
-**Tested by:** `tests/e2e_search_index.rs`, `src/search/query.rs`
+**Tested by:** `tests/e2e_search_index.rs`, `crates/cass-search/src/search/query.rs`
 
 ---
 

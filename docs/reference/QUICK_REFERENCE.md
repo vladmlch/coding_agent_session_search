@@ -473,7 +473,7 @@ Key test patterns found in `tests/`:
 ├── CASS_SEARCH_PATTERNS.md           ← Detailed technical reference (this file)
 ├── CASS_ARCHITECTURE_SUMMARY.txt     ← Visual architecture overview
 ├── QUICK_REFERENCE.md                ← This quick reference card
-└── src/search/
+└── crates/cass-search/src/search/
     ├── query.rs                      ← 6583 lines: SearchClient, caching, RRF
     ├── tantivy.rs                    ← Index mgmt, schema, merging
     ├── vector_index.rs               ← frankensearch FSVI facade, semantic filtering

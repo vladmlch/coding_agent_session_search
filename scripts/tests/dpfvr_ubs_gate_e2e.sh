@@ -121,8 +121,10 @@ RECEIPT
         "$loc_root/crates/cass-model/src" \
         "$loc_root/crates/cass-connectors/src/connectors" \
         "$loc_root/crates/cass-storage/src" \
-        "$loc_root/crates/cass-test-support/src"
-    python3 - "$loc_root" <<'LOCFIXTUREPY'
+        "$loc_root/crates/cass-test-support/src" \
+        "$loc_root/crates/cass-viewer-extensions/src" \
+        "$loc_root/crates/cass-search/src"
+    python3 -B - "$loc_root" <<'LOCFIXTUREPY'
 from pathlib import Path
 import sys
 root = Path(sys.argv[1])
@@ -132,6 +134,8 @@ files = {
     "crates/cass-connectors/src/connectors/exact.rs": "connectors_exact",
     "crates/cass-storage/src/storage_exact.rs": "storage_exact",
     "crates/cass-test-support/src/support_exact.rs": "support_exact",
+    "crates/cass-viewer-extensions/src/viewer_exact.rs": "viewer_exact",
+    "crates/cass-search/src/search_exact.rs": "search_exact",
 }
 for rel, name in files.items():
     path = root / rel
@@ -139,7 +143,7 @@ for rel, name in files.items():
     path.write_text("// exact boundary filler\n" * 1999 + f"pub fn {name}() {{}}\n", encoding="utf-8")
 LOCFIXTUREPY
     check_exit loc-clean 0 bash -c 'cd "$1" && exec bash "$2" --verify-loc' _ "$loc_root" "$gate"
-    for member in root model connectors storage support; do
+    for member in root model connectors storage support viewer_extensions search; do
         member_root="$proof_dir/loc-$member-fixture"
         cp -R "$loc_root" "$member_root"
         case "$member" in
@@ -148,8 +152,10 @@ LOCFIXTUREPY
             connectors) target="$member_root/crates/cass-connectors/src/connectors/exact.rs" ;;
             storage) target="$member_root/crates/cass-storage/src/storage_exact.rs" ;;
             support) target="$member_root/crates/cass-test-support/src/support_exact.rs" ;;
+            viewer_extensions) target="$member_root/crates/cass-viewer-extensions/src/viewer_exact.rs" ;;
+            search) target="$member_root/crates/cass-search/src/search_exact.rs" ;;
         esac
-        python3 - "$target" <<'LOCOVERPY'
+        python3 -B - "$target" <<'LOCOVERPY'
 from pathlib import Path
 import sys
 Path(sys.argv[1]).write_text("// over boundary filler\n" * 2001, encoding="utf-8")
@@ -171,10 +177,19 @@ LOCOVERPY
     check_exit ubs-info-lane-includes-connectors-pure-tests 0 rg -x -F 'crates/cass-connectors/src/connectors/codex/source_budget/tests.rs' "$proof_dir/ubs-info-lane-printed.log"
     check_exit ubs-prod-lane-includes-storage 0 rg -x -F 'crates/cass-storage/src/raw_mirror/store.rs' "$proof_dir/ubs-prod-lane-printed.log"
     check_exit ubs-prod-lane-includes-support 0 rg -x -F 'crates/cass-test-support/src/fixtures.rs' "$proof_dir/ubs-prod-lane-printed.log"
+    check_exit ubs-prod-lane-includes-viewer-extensions 0 rg -x -F 'crates/cass-viewer-extensions/src/viewer_extensions/changes.rs' "$proof_dir/ubs-prod-lane-printed.log"
+    check_exit ubs-prod-lane-includes-search 0 rg -x -F 'crates/cass-search/src/search/query.rs' "$proof_dir/ubs-prod-lane-printed.log"
     check_exit ubs-prod-lane-excludes-storage-pure-tests 1 rg -x -F 'crates/cass-storage/src/raw_mirror/policy_tests.rs' "$proof_dir/ubs-prod-lane-printed.log"
+    check_exit ubs-prod-lane-excludes-viewer-extensions-tests 1 rg -x -F 'crates/cass-viewer-extensions/tests/public_facade.rs' "$proof_dir/ubs-prod-lane-printed.log"
+    check_exit ubs-prod-lane-excludes-search-tests 1 rg -x -F 'crates/cass-search/tests/public_facade.rs' "$proof_dir/ubs-prod-lane-printed.log"
     check_exit ubs-info-lane-includes-storage-policy-tests 0 rg -x -F 'crates/cass-storage/src/raw_mirror/policy_tests.rs' "$proof_dir/ubs-info-lane-printed.log"
     check_exit ubs-info-lane-includes-storage-retention-tests 0 rg -x -F 'crates/cass-storage/src/raw_mirror/retention_tests.rs' "$proof_dir/ubs-info-lane-printed.log"
+    check_exit ubs-info-lane-includes-viewer-extensions-tests 0 rg -x -F 'crates/cass-viewer-extensions/tests/public_facade.rs' "$proof_dir/ubs-info-lane-printed.log"
+    check_exit ubs-info-lane-includes-search-tests 0 rg -x -F 'crates/cass-search/tests/public_facade.rs' "$proof_dir/ubs-info-lane-printed.log"
+    check_exit ubs-info-lane-includes-search-unit-tests 0 rg -x -F 'crates/cass-search/src/search/asset_state/tests/lexical.rs' "$proof_dir/ubs-info-lane-printed.log"
     check_exit ubs-info-lane-excludes-storage-prod 1 rg -x -F 'crates/cass-storage/src/raw_mirror/store.rs' "$proof_dir/ubs-info-lane-printed.log"
+    check_exit ubs-info-lane-excludes-viewer-extensions-prod 1 rg -x -F 'crates/cass-viewer-extensions/src/viewer_extensions/changes.rs' "$proof_dir/ubs-info-lane-printed.log"
+    check_exit ubs-info-lane-excludes-search-prod 1 rg -x -F 'crates/cass-search/src/search/query.rs' "$proof_dir/ubs-info-lane-printed.log"
 
     # Exercise the actual scanner-file scope builder with no gate run.
     # Ignored paths must be dropped before they are named to the scanner;
@@ -189,7 +204,8 @@ LOCOVERPY
     printf '%s\n' 'pub fn parse(raw: &str) -> u64 { raw.parse().unwrap() }' > "$scope_root/src/production.rs"
     printf '%s\n' '#[test] fn selected_test() { assert!(true); }' > "$scope_root/tests/selected.rs"
     mkdir -p "$scope_root/crates/cass-model/src" "$scope_root/crates/cass-connectors/src/connectors" \
-        "$scope_root/crates/cass-storage/src" "$scope_root/crates/cass-test-support/src"
+        "$scope_root/crates/cass-storage/src" "$scope_root/crates/cass-test-support/src" \
+        "$scope_root/crates/cass-viewer-extensions/src" "$scope_root/crates/cass-search/src"
     printf '%s\n' 'pub fn member_input() {}' > "$scope_root/crates/cass-model/src/model.rs"
     printf '%s\n' '[package]' 'name = "cass-model"' 'version = "0.11.0"' > "$scope_root/crates/cass-model/Cargo.toml"
     printf '%s\n' 'pub fn connectors_input() {}' > "$scope_root/crates/cass-connectors/src/connectors/producer.rs"
@@ -198,6 +214,10 @@ LOCOVERPY
     printf '%s\n' '[package]' 'name = "cass-storage"' 'version = "0.11.0"' > "$scope_root/crates/cass-storage/Cargo.toml"
     printf '%s\n' 'pub fn support_input() {}' > "$scope_root/crates/cass-test-support/src/producer.rs"
     printf '%s\n' '[package]' 'name = "cass-test-support"' 'version = "0.11.0"' > "$scope_root/crates/cass-test-support/Cargo.toml"
+    printf '%s\n' 'pub fn viewer_extensions_input() {}' > "$scope_root/crates/cass-viewer-extensions/src/producer.rs"
+    printf '%s\n' '[package]' 'name = "cass-viewer-extensions"' 'version = "0.11.0"' > "$scope_root/crates/cass-viewer-extensions/Cargo.toml"
+    printf '%s\n' 'pub fn search_input() {}' > "$scope_root/crates/cass-search/src/producer.rs"
+    printf '%s\n' '[package]' 'name = "cass-search"' 'version = "0.11.0"' > "$scope_root/crates/cass-search/Cargo.toml"
     printf '%s\n' 'raise RuntimeError("retained scanner fixture")' > "$scope_root/.aider.tags.cache.v3/cass-gate-ubs.example/modules/scanner.py"
     git -C "$scope_root" init -q --initial-branch=main
     git -C "$scope_root" add scripts/gate.sh scripts/lib/run_cargo.sh scripts/ubs-version.txt .ubsignore
@@ -210,10 +230,14 @@ LOCOVERPY
         crates/cass-model/Cargo.toml crates/cass-model/src/model.rs \
         crates/cass-connectors/Cargo.toml crates/cass-connectors/src/connectors/producer.rs \
         crates/cass-storage/Cargo.toml crates/cass-storage/src/producer.rs \
-        crates/cass-test-support/Cargo.toml crates/cass-test-support/src/producer.rs
+        crates/cass-test-support/Cargo.toml crates/cass-test-support/src/producer.rs \
+        crates/cass-viewer-extensions/Cargo.toml crates/cass-viewer-extensions/src/producer.rs \
+        crates/cass-search/Cargo.toml crates/cass-search/src/producer.rs
     check_exit ubs-scope-printed 0 env GATE_BASE=HEAD bash "$scope_root/scripts/gate.sh" --print-ubs-files
     check_exit production-unwrap-still-selected 0 rg -x -F 'src/production.rs' "$proof_dir/ubs-scope-printed.log"
     check_exit test-source-still-selected 0 rg -x -F 'tests/selected.rs' "$proof_dir/ubs-scope-printed.log"
+    check_exit viewer-extensions-source-still-selected 0 rg -x -F 'crates/cass-viewer-extensions/src/producer.rs' "$proof_dir/ubs-scope-printed.log"
+    check_exit search-source-still-selected 0 rg -x -F 'crates/cass-search/src/producer.rs' "$proof_dir/ubs-scope-printed.log"
     # check_exit combines stdout/stderr, so match a bare listed-path line
     # rather than the separate stderr note announcing the skipped path.
     check_exit ignored-scanner-not-selected 1 rg -x -F '.aider.tags.cache.v3/cass-gate-ubs.example/modules/scanner.py' "$proof_dir/ubs-scope-printed.log"
@@ -391,13 +415,16 @@ LOCOVERPY
         _ "$member_manifest_root" "$state_head" "$state_diff" "$state_content"
     check_exit member-manifest-reason 0 rg -F 'input content changed' "$proof_dir/member-manifest-refused.log"
 
-    # Storage/support producers participate in the same source attestation:
-    # source edits, manifest edits, untracked additions and removal all refuse
-    # the frozen receipt. Each mutation starts from an independent pristine copy.
-    for member in storage support; do
+    # Storage/support/viewer_extensions/search producers participate in the same
+    # source attestation: source edits, manifest edits, untracked additions and
+    # removal all refuse the frozen receipt. Each mutation starts from an
+    # independent pristine copy.
+    for member in storage support viewer_extensions search; do
         case "$member" in
             storage) crate=cass-storage ;;
             support) crate=cass-test-support ;;
+            viewer_extensions) crate=cass-viewer-extensions ;;
+            search) crate=cass-search ;;
         esac
         for mutation in source manifest untracked remove; do
             mutation_root="$proof_dir/scope-$member-$mutation"
@@ -510,16 +537,18 @@ RS
                     'gate: UBS blocking finding rule=rust.panic.assert-macros severity=warning' \
                     "$proof_dir/ubs-crates-negative-rejected.log"
 
-                # Isolated real-scanner controls: a clean five-member workspace is GREEN;
+                # Isolated real-scanner controls: a clean seven-member workspace is GREEN;
                 # exactly one forbidden production probe in each member is RED and the
                 # scanner output names that canonical member path.
-                for isolated_case in positive model connectors storage support; do
+                for isolated_case in positive model connectors storage support viewer_extensions search; do
                     isolated_root="$proof_dir/ubs-isolated-$isolated_case"
                     mkdir -p "$isolated_root/scripts/lib" "$isolated_root/src" \
                         "$isolated_root/crates/cass-model/src" \
                         "$isolated_root/crates/cass-connectors/src" \
                         "$isolated_root/crates/cass-storage/src" \
-                        "$isolated_root/crates/cass-test-support/src"
+                        "$isolated_root/crates/cass-test-support/src" \
+                        "$isolated_root/crates/cass-viewer-extensions/src" \
+                        "$isolated_root/crates/cass-search/src"
                     cp "$gate" "$isolated_root/scripts/gate.sh"
                     cp "$PROJECT_ROOT/scripts/lib/run_cargo.sh" "$isolated_root/scripts/lib/run_cargo.sh"
                     cp "$PROJECT_ROOT/scripts/ubs-version.txt" "$isolated_root/scripts/ubs-version.txt"
@@ -529,11 +558,14 @@ RS
                     printf '%s\n' 'pub fn clean_connectors() -> u64 { 1 }' > "$isolated_root/crates/cass-connectors/src/lib.rs"
                     printf '%s\n' 'pub fn clean_storage() -> u64 { 1 }' > "$isolated_root/crates/cass-storage/src/lib.rs"
                     printf '%s\n' 'pub fn clean_support() -> u64 { 1 }' > "$isolated_root/crates/cass-test-support/src/lib.rs"
+                    printf '%s\n' 'pub fn clean_viewer_extensions() -> u64 { 1 }' > "$isolated_root/crates/cass-viewer-extensions/src/lib.rs"
+                    printf '%s\n' 'pub fn clean_search() -> u64 { 1 }' > "$isolated_root/crates/cass-search/src/lib.rs"
                     git -C "$isolated_root" init -q --initial-branch=main
                     git -C "$isolated_root" add scripts/gate.sh scripts/lib/run_cargo.sh \
                         scripts/ubs-version.txt .ubsignore src/lib.rs \
                         crates/cass-model/src/lib.rs crates/cass-connectors/src/lib.rs \
-                        crates/cass-storage/src/lib.rs crates/cass-test-support/src/lib.rs
+                        crates/cass-storage/src/lib.rs crates/cass-test-support/src/lib.rs \
+                        crates/cass-viewer-extensions/src/lib.rs crates/cass-search/src/lib.rs
                 done
                 check_exit ubs-isolated-clean-positive 0 env UBS_BIN="$test_ubs" UBS_MODULE_DIR="$UBS_MODULE_DIR" \
                     bash -c 'cd "$1" && exec bash scripts/gate.sh --verify-ubs-default' _ "$proof_dir/ubs-isolated-positive"
@@ -548,16 +580,22 @@ pub fn banned_pattern() {
     }
 }
 RS
-                for isolated_case in model connectors storage support; do
+                for isolated_case in model connectors storage support viewer_extensions search; do
                     case "$isolated_case" in
                         model) crate=cass-model ;;
                         connectors) crate=cass-connectors ;;
                         storage) crate=cass-storage ;;
                         support) crate=cass-test-support ;;
+                        viewer_extensions) crate=cass-viewer-extensions ;;
+                        search) crate=cass-search ;;
                     esac
                     isolated_root="$proof_dir/ubs-isolated-$isolated_case"
                     cp "$proof_dir/ubs-probe.rs" "$isolated_root/crates/$crate/src/ubs_probe.rs"
                     git -C "$isolated_root" add "crates/$crate/src/ubs_probe.rs"
+                    check_exit "ubs-isolated-$isolated_case-info-list" 0 bash -c \
+                        'cd "$1" && exec bash scripts/gate.sh --print-ubs-info-files' _ "$isolated_root"
+                    check_exit "ubs-isolated-$isolated_case-probe-not-info" 1 rg -x -F \
+                        "crates/$crate/src/ubs_probe.rs" "$proof_dir/ubs-isolated-$isolated_case-info-list.log"
                     check_exit "ubs-isolated-$isolated_case-rejected" 1 env UBS_BIN="$test_ubs" UBS_MODULE_DIR="$UBS_MODULE_DIR" \
                         bash -c 'cd "$1" && exec bash scripts/gate.sh --verify-ubs-default' _ "$isolated_root"
                     check_exit "ubs-isolated-$isolated_case-path" 0 rg -F \
@@ -568,9 +606,9 @@ RS
                 {
                     echo 'UBS_ISOLATED_MEMBER_CONTROLS=executed'
                     echo 'CLEAN_POSITIVE=ubs-isolated-positive'
-                    echo 'NEGATIVES=model,connectors,storage,support'
+                    echo 'NEGATIVES=model,connectors,storage,support,viewer_extensions,search'
                     echo 'WIN=a single forbidden production file in each member is rejected by the real pinned blocking lane and named by canonical path'
-                    echo 'LOSE=no scanner rule, pin, option, or blocking evaluation is weakened; the clean isolated five-member fixture remains green'
+                    echo 'LOSE=no scanner rule, pin, option, or blocking evaluation is weakened; the clean isolated seven-member fixture remains green'
                 } > "$proof_dir/ubs-isolated-member-controls.txt"
                 cat "$proof_dir/ubs-isolated-member-controls.txt"
 
@@ -719,10 +757,10 @@ TESTS
     check_exit child-only-filter-match-rejected 1 bash "$gate" --verify-test-log "$proof_dir/tests-nested-filter.txt" parent::real_match child::only_match
 
     # Workspace library inventory: root, cass-model, cass-connectors,
-    # cass-storage and cass-test-support must each appear once with a positive
-    # completed summary. Positive fixtures use relative, absolute, ambiguous
-    # src/lib and target/debug/build/out executable forms.
-    python3 - "$proof_dir" <<'WSLIBPY'
+    # cass-storage, cass-test-support, cass-viewer-extensions and cass-search
+    # must each appear once with a positive completed summary. Positive fixtures
+    # use relative, absolute, ambiguous src/lib and target/debug/build/out forms.
+    python3 -B - "$proof_dir" <<'WSLIBPY'
 from pathlib import Path
 import sys
 
@@ -733,8 +771,10 @@ HEADERS = {
     "connectors": ("src/lib.rs", "target/debug/build/cass-connectors-build/out/cass_connectors-member"),
     "storage": ("/repo/crates/cass-storage/src/lib.rs", "target/debug/deps/cass_storage-member"),
     "support": ("crates/cass-test-support/src/lib.rs", "target/debug/build/cass-test-support-build/out/cass_test_support-member"),
+    "viewer_extensions": ("crates/cass-viewer-extensions/src/lib.rs", "target/debug/deps/cass_viewer_extensions-member"),
+    "search": ("/repo/crates/cass-search/src/lib.rs", "target/debug/build/cass-search-build/out/cass_search-member"),
 }
-ORDER = ["root", "model", "connectors", "storage", "support"]
+ORDER = ["root", "model", "connectors", "storage", "support", "viewer_extensions", "search"]
 
 def block(member, passed=3, complete=True, failed=False, child=False, header=None):
     path, exe = header or HEADERS[member]
@@ -769,40 +809,69 @@ write("wslib-positive.txt")
 write("wslib-missing-connectors.txt", omit={"connectors"})
 write("wslib-missing-storage.txt", omit={"storage"})
 write("wslib-missing-support.txt", omit={"support"})
+write("wslib-missing-viewer-extensions.txt", omit={"viewer_extensions"})
+write("wslib-missing-search.txt", omit={"search"})
 write("wslib-duplicate-root.txt", duplicate_root=True)
 write("wslib-duplicate-root-instead-storage.txt", omit={"storage"}, duplicate_root=True)
 write("wslib-duplicate-root-instead-support.txt", omit={"support"}, duplicate_root=True)
+write("wslib-duplicate-root-instead-viewer-extensions.txt", omit={"viewer_extensions"}, duplicate_root=True)
+write("wslib-duplicate-root-instead-search.txt", omit={"search"}, duplicate_root=True)
 write("wslib-truncated.txt", mutations={"storage": {"complete": False}})
 write("wslib-truncated-support.txt", mutations={"support": {"complete": False}})
+write("wslib-truncated-viewer-extensions.txt", mutations={"viewer_extensions": {"complete": False}})
+write("wslib-truncated-search.txt", mutations={"search": {"complete": False}})
 write("wslib-zero.txt", mutations={"storage": {"passed": 0}})
 write("wslib-zero-support.txt", mutations={"support": {"passed": 0}})
+write("wslib-zero-viewer-extensions.txt", mutations={"viewer_extensions": {"passed": 0}})
+write("wslib-zero-search.txt", mutations={"search": {"passed": 0}})
 write("wslib-child-instead-storage.txt", mutations={"storage": {"child": True}})
+write("wslib-child-instead-viewer-extensions.txt", mutations={"viewer_extensions": {"child": True}})
+write("wslib-child-instead-search.txt", mutations={"search": {"child": True}})
 write("wslib-failed-support.txt", mutations={"support": {"failed": True}})
+write("wslib-failed-viewer-extensions.txt", mutations={"viewer_extensions": {"failed": True}})
+write("wslib-failed-search.txt", mutations={"search": {"failed": True}})
 write("wslib-conflict.txt", mutations={"connectors": {"header": ("crates/cass-connectors/src/lib.rs", "target/debug/deps/cass_model-conflict")}})
+write("wslib-conflict-viewer-extensions.txt", mutations={"viewer_extensions": {"header": ("crates/cass-viewer-extensions/src/lib.rs", "target/debug/deps/cass_search-conflict")}})
+write("wslib-conflict-search.txt", mutations={"search": {"header": ("crates/cass-search/src/lib.rs", "target/debug/deps/cass_viewer_extensions-conflict")}})
 write("wslib-root-exe-conflict.txt", mutations={"root": {"header": ("/repo/src/lib.rs", "target/debug/deps/cass_connectors-member")}})
 write("wslib-unknown.txt", extra=block("storage", header=("crates/cass-mystery/src/lib.rs", "target/debug/deps/cass_mystery-unknown")))
 write("wslib-unknown-known-exe.txt", extra=block("storage", header=("crates/cass-mystery/src/lib.rs", "target/debug/deps/cass_connectors-member")))
 write("wslib-ambiguous-unknown-exe.txt", mutations={"storage": {"header": ("src/lib.rs", "target/debug/deps/unknown_member-member")}})
 WSLIBPY
     check_exit wslib-positive 0 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-positive.txt"
+    check_exit wslib-positive-seven 0 rg -x -F 'WORKSPACE_LIBS=root,model,connectors,storage,support,viewer_extensions,search' "$proof_dir/wslib-positive.log"
     check_exit wslib-missing-connectors 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-missing-connectors.txt"
     check_exit wslib-missing-storage 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-missing-storage.txt"
     check_exit wslib-missing-support 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-missing-support.txt"
+    check_exit wslib-missing-viewer-extensions 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-missing-viewer-extensions.txt"
+    check_exit wslib-missing-search 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-missing-search.txt"
     check_exit wslib-duplicate-root 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-duplicate-root.txt"
     check_exit wslib-duplicate-root-instead-storage 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-duplicate-root-instead-storage.txt"
     check_exit wslib-duplicate-root-instead-support 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-duplicate-root-instead-support.txt"
+    check_exit wslib-duplicate-root-instead-viewer-extensions 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-duplicate-root-instead-viewer-extensions.txt"
+    check_exit wslib-duplicate-root-instead-search 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-duplicate-root-instead-search.txt"
     check_exit wslib-truncated-member 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-truncated.txt"
     check_exit wslib-truncated-support 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-truncated-support.txt"
+    check_exit wslib-truncated-viewer-extensions 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-truncated-viewer-extensions.txt"
+    check_exit wslib-truncated-search 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-truncated-search.txt"
     check_exit wslib-zero-member 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-zero.txt"
     check_exit wslib-zero-support 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-zero-support.txt"
+    check_exit wslib-zero-viewer-extensions 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-zero-viewer-extensions.txt"
+    check_exit wslib-zero-search 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-zero-search.txt"
     check_exit wslib-child-instead-storage 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-child-instead-storage.txt"
+    check_exit wslib-child-instead-viewer-extensions 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-child-instead-viewer-extensions.txt"
+    check_exit wslib-child-instead-search 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-child-instead-search.txt"
     check_exit wslib-failed-support 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-failed-support.txt"
+    check_exit wslib-failed-viewer-extensions 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-failed-viewer-extensions.txt"
+    check_exit wslib-failed-search 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-failed-search.txt"
     check_exit wslib-conflicting-header 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-conflict.txt"
+    check_exit wslib-conflicting-viewer-extensions 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-conflict-viewer-extensions.txt"
+    check_exit wslib-conflicting-search 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-conflict-search.txt"
     check_exit wslib-root-exe-conflict 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-root-exe-conflict.txt"
     check_exit wslib-unknown-member 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-unknown.txt"
     check_exit wslib-unknown-member-known-exe 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-unknown-known-exe.txt"
     check_exit wslib-ambiguous-unknown-exe 1 bash "$gate" --verify-workspace-lib-log "$proof_dir/wslib-ambiguous-unknown-exe.txt"
-    check_exit include-format-contract 0 python3 -m unittest discover -s "$PROJECT_ROOT/scripts/tests" -p 'test_include_format.py'
+    check_exit include-format-contract 0 env PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s "$PROJECT_ROOT/scripts/tests" -p 'test_include_format.py'
 
     echo "Batched gate parser: PASS=$pass FAIL=$fail fixtures=$proof_dir"
     [ "$fail" -eq 0 ]

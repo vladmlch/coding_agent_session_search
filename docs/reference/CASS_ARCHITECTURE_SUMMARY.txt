@@ -302,7 +302,7 @@ UNIQUE DESIGN DECISIONS
 FILE STRUCTURE (Key modules)
 ───────────────────────────────────────────────────────────────────────────────
 
-src/search/
+crates/cass-search/src/search/
   ├── query.rs           (→ 6583 lines)
   │   • SearchClient      - Main query API
   │   • search_tantivy()  - Lexical search execution

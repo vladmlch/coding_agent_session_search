@@ -7,7 +7,7 @@ reader/writer admission is unchanged. There is no new verification-policy flag
 or persistent open-proof format. The regression suite and measurement tools
 below establish a baseline; they do not close #501 or establish a speedup.
 
-The relevant CASS boundaries are `src/search/quill_bridge.rs`:
+The relevant CASS boundaries are `crates/cass-search/src/search/quill_bridge.rs`:
 `open_cass_reader` and `QuillCassIndex::open_or_create`. Full-file witness
 verification occurs inside Quill admission, before CASS receives a reader.
 A CASS-side metadata cache alone cannot remove that internal verification.

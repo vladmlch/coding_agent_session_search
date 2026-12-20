@@ -23,6 +23,9 @@ def write_fixture(repo: Path, rels=module.EXPECTED):
             "source_budget/coverage_tests.rs",
             "source_budget/tests.rs",
         ],
+        "crates/cass-search/src/search/query/ann_shards.rs": [
+            "ann_shards/mixed_tests.rs",
+        ],
         "crates/cass-storage/src/raw_mirror.rs": [
             "raw_mirror/store.rs",
             "raw_mirror/policy.rs",
@@ -83,6 +86,59 @@ class IncludeFormatTests(unittest.TestCase):
         errors = module.inventory_errors(repo)
         self.assertTrue(any("unexpected literal include target" in error for error in errors), errors)
 
+    def test_duplicate_include_is_an_error(self):
+        repo = self.fixture()
+        owner = repo / "crates/cass-storage/src/raw_mirror.rs"
+        with owner.open("a") as handle:
+            handle.write('include!("raw_mirror/store.rs");\n')
+        errors = module.inventory_errors(repo)
+        self.assertTrue(any("duplicate literal include target" in error for error in errors), errors)
+
+    def test_non_literal_raw_bracket_brace_and_escaping_includes_fail_closed(self):
+        cases = [
+            ('include!(concat!("raw_mirror/", "extra.rs"));\n', "non-literal include!"),
+            ('include!(r"raw_mirror/extra.rs");\n', "non-literal include!"),
+            ('include!(r#"raw_mirror/extra.rs"#);\n', "non-literal include!"),
+            ('include!["raw_mirror/extra.rs"];\n', "non-literal include!"),
+            ('include!{"raw_mirror/extra.rs"}\n', "non-literal include!"),
+            ('include!();\n', "non-literal include!"),
+            ('include!("/tmp/outside.rs");\n', "absolute path"),
+            ('include!("../../../../../../outside.rs");\n', "escapes repository"),
+        ]
+        for snippet, expected_msg in cases:
+            with self.subTest(snippet=snippet.strip()):
+                repo = self.fixture()
+                owner = repo / "crates/cass-storage/src/raw_mirror.rs"
+                with owner.open("a") as handle:
+                    handle.write(snippet)
+                errors = module.inventory_errors(repo)
+                self.assertTrue(any(expected_msg in error for error in errors), errors)
+
+    def test_comments_strings_and_include_str_are_ignored(self):
+        repo = self.fixture()
+        owner = repo / "crates/cass-viewer-extensions/src/lib.rs"
+        owner.parent.mkdir(parents=True, exist_ok=True)
+        owner.write_text(
+            '// include!(concat!("a", ".rs"));\n'
+            '/* include!["nope.rs"]; /* nested include!{"x.rs"} */ */\n'
+            'pub const A: &str = "include!(concat!(\\"a\\", \\".rs\\"))";\n'
+            'pub const B: &str = r#"include!(r"nope.rs")"#;\n'
+            'pub const C: &str = include_str!("ignored.txt");\n'
+            'pub const D: &[u8] = include_bytes!("ignored.bin");\n'
+        )
+        self.assertEqual(module.inventory_errors(repo), [])
+
+    def test_missing_scan_root_is_an_error(self):
+        repo = self.fixture()
+        (repo / "crates/cass-search/src/search/query/ann_shards/mixed_tests.rs").unlink()
+        (repo / "crates/cass-search/src/search/query/ann_shards").rmdir()
+        (repo / "crates/cass-search/src/search/query/ann_shards.rs").unlink()
+        (repo / "crates/cass-search/src/search/query").rmdir()
+        (repo / "crates/cass-search/src/search").rmdir()
+        (repo / "crates/cass-search/src").rmdir()
+        errors = module.inventory_errors(repo)
+        self.assertTrue(any("missing include scan root" in error for error in errors), errors)
+
     def test_rustfmt_failure_is_nonzero(self):
         repo = self.fixture()
         def fake_run(command, **kwargs):
@@ -94,7 +150,7 @@ class IncludeFormatTests(unittest.TestCase):
         with patch.object(module.shutil, "which", lambda name: None):
             self.assertEqual(module.check(self.fixture()), 1)
 
-    def test_success_invokes_pinned_arguments_for_seven_files(self):
+    def test_success_invokes_pinned_arguments_for_eight_files(self):
         repo = self.fixture()
         calls = []
         def fake_run(command, **kwargs):
@@ -102,7 +158,7 @@ class IncludeFormatTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
         with patch.object(module.shutil, "which", lambda name: "/bin/rustfmt"), patch.object(module.subprocess, "run", fake_run):
             self.assertEqual(module.check(repo), 0)
-        self.assertEqual(len(calls), 7)
+        self.assertEqual(len(calls), 8)
         for call in calls:
             self.assertEqual(call[:6], ["/bin/rustfmt", "--edition", "2024", "--check", "--config", "skip_children=true"])
             self.assertTrue(Path(call[-1]).is_absolute())

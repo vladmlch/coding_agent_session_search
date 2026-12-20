@@ -64,7 +64,7 @@ has the four categories present (or an explicit, justified N/A).
 
 ### 1. Readiness truth table
 
-- **Home:** `src/search/readiness.rs` (+ `src/search/readiness_fixtures.rs` for
+- **Home:** `crates/cass-search/src/search/readiness.rs` (+ `crates/cass-search/src/search/readiness_fixtures.rs` for
   the canonical fixture matrix).
 - **Happy:** each individual lexical / semantic / archive / quarantine /
   source-existence state classifies to its expected `SafeNextAction` /
@@ -107,7 +107,7 @@ has the four categories present (or an explicit, justified N/A).
 
 ### 4. Liveness / progress
 
-- **Home:** `src/search/progress_contract.rs` (+ watch-mode error envelopes in
+- **Home:** `crates/cass-search/src/search/progress_contract.rs` (+ watch-mode error envelopes in
   `src/lib.rs`).
 - **Happy:** heartbeat advances; a completed operation reports `complete`.
 - **Negative:** **stalled vs. slow vs. complete** are distinguished (a slow but
@@ -119,8 +119,8 @@ has the four categories present (or an explicit, justified N/A).
 
 ### 5. Semantic fallback
 
-- **Home:** `src/search/` (semantic state / embedder-registry / model-download;
-  see `src/search/model_download.rs`).
+- **Home:** `crates/cass-search/src/search/` (semantic state / embedder-registry / model-download;
+  see `crates/cass-search/src/search/model_download.rs`).
 - **Happy:** model present + fresh vectors → semantic mode realized truthfully.
 - **Negative:** model absent, model disabled, stale vectors, catch-up in
   progress, and **fingerprint mismatch** each fall back to lexical-only and the
@@ -156,13 +156,13 @@ connection (see [`RESILIENCE_TEST_MATRIX.md`](RESILIENCE_TEST_MATRIX.md)).
   preservation (never `--delete` / prune / source-log mutation in any
   suggested command).
 - **Regression:** the named readiness fixtures (`mac-mini-old`,
-  `ts1`/`ts2`, etc. in `src/search/readiness_fixtures.rs`) classify to
+  `ts1`/`ts2`, etc. in `crates/cass-search/src/search/readiness_fixtures.rs`) classify to
   their preserved states; a doctor run is asserted **mutation-free** and
   never opens a connection for a legacy-remote record.
 
 ### 7. Root-cause and incident mining
 
-- **Home:** `src/root_cause_taxonomy.rs`, `src/crash_replay.rs`,
+- **Home:** `src/root_cause_taxonomy.rs`, `crates/cass-search/src/crash_replay.rs`,
   `src/analytics/` (incident rollups).
 - **Happy:** a known failure signature maps to its **deterministic** category.
 - **Negative:** ambiguous/unknown signatures fall to an explicit
