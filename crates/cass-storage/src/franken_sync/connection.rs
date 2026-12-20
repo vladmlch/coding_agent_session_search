@@ -1109,19 +1109,38 @@ impl Connection {
     /// and `-journal`, never `-shm`) so WAL recovery or journal rollback runs
     /// strictly inside the temp copy with zero mutation on the original files.
     pub(super) fn open_snapshot_copy(db_path: &Path) -> Result<Self, FrankenError> {
-        let budget = SnapshotBudget::for_temp_dir()?;
-        Self::open_snapshot_copy_with_budget(db_path, &budget)
-    }
-
-    pub(super) fn open_snapshot_copy_with_budget(
-        db_path: &Path,
-        budget: &SnapshotBudget,
-    ) -> Result<Self, FrankenError> {
         let canonical_db = super::sidecar_probes::canonical_db_path(db_path);
         // Keep new native connections out until every raw source descriptor
         // (including the header stamps) has closed. Existing live connections
         // make this plan unsafe even if the caller observed an offline inode.
         let snapshot_guard = super::sidecar_probes::SnapshotGuard::acquire(&canonical_db)?;
+        Self::open_snapshot_copy_with_guard(db_path, snapshot_guard)
+    }
+
+    pub(super) fn open_snapshot_copy_with_guard(
+        db_path: &Path,
+        snapshot_guard: super::sidecar_probes::SnapshotGuard,
+    ) -> Result<Self, FrankenError> {
+        let budget = SnapshotBudget::for_temp_dir()?;
+        Self::open_snapshot_copy_with_budget_and_guard(db_path, &budget, snapshot_guard)
+    }
+
+    #[cfg(test)]
+    pub(super) fn open_snapshot_copy_with_budget(
+        db_path: &Path,
+        budget: &SnapshotBudget,
+    ) -> Result<Self, FrankenError> {
+        let canonical_db = super::sidecar_probes::canonical_db_path(db_path);
+        let snapshot_guard = super::sidecar_probes::SnapshotGuard::acquire(&canonical_db)?;
+        Self::open_snapshot_copy_with_budget_and_guard(db_path, budget, snapshot_guard)
+    }
+
+    fn open_snapshot_copy_with_budget_and_guard(
+        db_path: &Path,
+        budget: &SnapshotBudget,
+        snapshot_guard: super::sidecar_probes::SnapshotGuard,
+    ) -> Result<Self, FrankenError> {
+        let canonical_db = super::sidecar_probes::canonical_db_path(db_path);
         let source_identity = snapshot_guard.identity();
         let file_name = canonical_db
             .file_name()

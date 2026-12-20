@@ -267,3 +267,235 @@ fn snapshot_copy_preserves_regular_symlink_sources_and_refuses_changed_size() {
         Err(FrankenError::BusyRecovery)));
     assert!(!dir.path().join("changed").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn snapshot_wal_blocks_and_coordinates_concurrent_post_snapshot_wakeups() {
+    use std::io::BufRead as _;
+    use std::process::{Command, Stdio};
+
+    const CHILD_ENV: &str = "CASS_WAL_WAKEUP_CHILD_DB";
+    if let Some(db_path) = std::env::var_os(CHILD_ENV) {
+        let conn = Connection::open(db_path.to_str().unwrap()).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA wal_autocheckpoint = 0;
+             CREATE TABLE t(x);
+             INSERT INTO t VALUES (99);",
+        )
+        .unwrap();
+        println!("WAL_SIDE_CARS_READY");
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+        let _ = conn.close_without_checkpoint();
+        return;
+    }
+
+    let wal_path = |db: &std::path::Path| super::super::sidecar_probes::sidecar_path(db, "-wal");
+    let shm_path = |db: &std::path::Path| super::super::sidecar_probes::sidecar_path(db, "-shm");
+
+    // 1. Clean 1-file WAL DB: concurrent mode 1 (RecoveryPlan::Snapshot) and
+    //    mode 3 (CleanWalSnapshot) must both serialize on SnapshotGuard,
+    //    succeed without TOCTOU BusyRecovery, and leave zero sidecars or edits.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clean_wal.db");
+        Connection::open(path.to_str().unwrap())
+            .unwrap()
+            .execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t(x); INSERT INTO t VALUES (42);")
+            .unwrap();
+        assert!(!wal_path(&path).exists() && !shm_path(&path).exists());
+        let original = std::fs::read(&path).unwrap();
+
+        let guard = SnapshotGuard::acquire(&path).unwrap();
+        let barrier = Arc::new(Barrier::new(3));
+        let (tx, rx) = mpsc::channel();
+        let workers: Vec<_> = [1, 3]
+            .into_iter()
+            .map(|mode| {
+                let path = path.clone();
+                let barrier = Arc::clone(&barrier);
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    let p = path.to_str().unwrap();
+                    let conn = if mode == 1 {
+                        Connection::open_schema_only_with_wal_index_recovery(p)
+                    } else {
+                        compat::open_with_flags(
+                            p,
+                            compat::OpenFlags::SQLITE_OPEN_READ_ONLY
+                                | compat::OpenFlags::SQLITE_OPEN_STRICT_READ_ONLY,
+                        )
+                    }
+                    .unwrap();
+                    let val = conn
+                        .query_row("SELECT x FROM t")
+                        .unwrap()
+                        .get_typed::<i64>(0)
+                        .unwrap();
+                    conn.close().unwrap();
+                    tx.send((mode, val)).unwrap();
+                })
+            })
+            .collect();
+        barrier.wait();
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(50)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        drop(guard);
+        for _ in 0..2 {
+            let (mode, val) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(val, 42, "mode {mode} read wrong value");
+        }
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        assert!(!wal_path(&path).exists() && !shm_path(&path).exists());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+
+    // 2. Clean 1-file WAL DB: all 4 modes waking together after SnapshotGuard
+    //    drop must block until release; modes 0/2 succeed, modes 1/3 either
+    //    succeed with 42 or fail closed with BusyRecovery (never other errors).
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clean_wal_all4.db");
+        Connection::open(path.to_str().unwrap())
+            .unwrap()
+            .execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t(x); INSERT INTO t VALUES (42);")
+            .unwrap();
+        let guard = SnapshotGuard::acquire(&path).unwrap();
+        let barrier = Arc::new(Barrier::new(5));
+        let (tx, rx) = mpsc::channel();
+        let workers: Vec<_> = (0..4)
+            .map(|mode| {
+                let path = path.clone();
+                let barrier = Arc::clone(&barrier);
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    let p = path.to_str().unwrap();
+                    let res = match mode {
+                        0 => Connection::open(p),
+                        1 => Connection::open_schema_only_with_wal_index_recovery(p),
+                        2 => Connection::open_in_place_readonly_for_pool(p),
+                        _ => compat::open_with_flags(
+                            p,
+                            compat::OpenFlags::SQLITE_OPEN_READ_ONLY
+                                | compat::OpenFlags::SQLITE_OPEN_STRICT_READ_ONLY,
+                        ),
+                    };
+                    let outcome = res.map(|conn| {
+                        let val = conn
+                            .query_row("SELECT x FROM t")
+                            .unwrap()
+                            .get_typed::<i64>(0)
+                            .unwrap();
+                        conn.close().unwrap();
+                        val
+                    });
+                    tx.send((mode, outcome)).unwrap();
+                })
+            })
+            .collect();
+        barrier.wait();
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(50)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        drop(guard);
+        for _ in 0..4 {
+            let (mode, outcome) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            match (mode, outcome) {
+                (_, Ok(val)) => assert_eq!(val, 42, "mode {mode} read wrong value"),
+                (1 | 3, Err(FrankenError::BusyRecovery)) => {}
+                (_, Err(err)) => panic!("unexpected error on clean WAL mode {mode}: {err:?}"),
+            }
+        }
+        for worker in workers {
+            worker.join().unwrap();
+        }
+    }
+
+    // 3. Coherent sidecar WAL DB held by an external process: all 4 modes
+    //    (including Mode2Wal and RecoveryPlan::Snapshot) wake together after
+    //    SnapshotGuard drop and every one succeeds with the WAL row (99).
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("live_sidecar_wal.db");
+        let module = module_path!().split_once("::").unwrap().1;
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(format!(
+                "{module}::snapshot_wal_blocks_and_coordinates_concurrent_post_snapshot_wakeups"
+            ))
+            .arg("--nocapture")
+            .env(CHILD_ENV, &path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let n = stdout.read_line(&mut line).unwrap();
+            assert!(n > 0, "child exited before WAL_SIDE_CARS_READY");
+            if line.trim() == "WAL_SIDE_CARS_READY" {
+                break;
+            }
+        }
+        assert!(wal_path(&path).exists() && shm_path(&path).exists());
+
+        let guard = SnapshotGuard::acquire(&path).unwrap();
+        let barrier = Arc::new(Barrier::new(5));
+        let (tx, rx) = mpsc::channel();
+        let workers: Vec<_> = (0..4)
+            .map(|mode| {
+                let path = path.clone();
+                let barrier = Arc::clone(&barrier);
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    let p = path.to_str().unwrap();
+                    let conn = match mode {
+                        0 => Connection::open(p),
+                        1 => Connection::open_schema_only_with_wal_index_recovery(p),
+                        2 => Connection::open_in_place_readonly_for_pool(p),
+                        _ => compat::open_with_flags(
+                            p,
+                            compat::OpenFlags::SQLITE_OPEN_READ_ONLY
+                                | compat::OpenFlags::SQLITE_OPEN_STRICT_READ_ONLY,
+                        ),
+                    }
+                    .unwrap_or_else(|e| panic!("mode {mode} failed on sidecar WAL: {e:?}"));
+                    let val = conn
+                        .query_row("SELECT x FROM t")
+                        .unwrap()
+                        .get_typed::<i64>(0)
+                        .unwrap();
+                    conn.close().unwrap();
+                    tx.send((mode, val)).unwrap();
+                })
+            })
+            .collect();
+        barrier.wait();
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(50)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        drop(guard);
+        for _ in 0..4 {
+            let (mode, val) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(val, 99, "mode {mode} read wrong WAL value");
+        }
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
+    }
+}
