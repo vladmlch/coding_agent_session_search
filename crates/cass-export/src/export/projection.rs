@@ -22,7 +22,7 @@
 //!   order (stable sort by `(idx, input position)`).
 //! - **Tools:** `ExportMessage.tool` carries the *tool-relevant subset* of
 //!   the archived source envelope (`extra_json`), decoded through
-//!   [`crate::storage::sqlite::message_extra_to_source_jsonl_line`]. It is
+//!   [`cass_storage::storage::sqlite::message_extra_to_source_jsonl_line`]. It is
 //!   `Some` only when the index actually retained tool data *and* the caller
 //!   set `include_tools`; absence is exposed honestly (`tool: None`), never
 //!   fabricated from source files. Extraction is counted unconditionally in
@@ -79,13 +79,14 @@
 //!   rather than producing a silent empty export.
 
 use crate::conversation_view::ConversationView;
-use crate::model::types::{Message, MessageRole};
+use cass_model::model::types::{Message, MessageRole};
 use serde_json::{Map, Value};
 
 /// Agent-neutral projection of one indexed conversation. The metadata fields
 /// are consumed by renderers, not by `to_raw_messages`.
 #[derive(Debug, Clone)]
-pub(crate) struct ExportConversation {
+#[doc(hidden)]
+pub struct ExportConversation {
     pub agent_slug: String,
     pub title: Option<String>,
     pub started_at: Option<i64>,
@@ -99,7 +100,8 @@ pub(crate) struct ExportConversation {
 /// index holds none, `tool` stays `None` — the absence is exposed honestly
 /// and never fabricated from source files.
 #[derive(Debug, Clone)]
-pub(crate) struct ExportMessage {
+#[doc(hidden)]
+pub struct ExportMessage {
     /// Indexed message order (`idx`).
     pub index: i64,
     /// Normalized role: `user`, `assistant`, `system`, `tool`, or the raw
@@ -122,7 +124,8 @@ pub(crate) struct ExportMessage {
 /// emitted strings); `unknown_roles` counts `Other(..)` regardless of the
 /// verbatim payload.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ProjectionStats {
+#[doc(hidden)]
+pub struct ProjectionStats {
     pub total_indexed: usize,
     pub emitted: usize,
     pub user: usize,
@@ -136,13 +139,15 @@ pub(crate) struct ProjectionStats {
 
 /// Inclusion options applied at projection time.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct ExportOptions {
+#[doc(hidden)]
+pub struct ExportOptions {
     pub include_tools: bool,
 }
 
 /// Projection failures.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum ExportProjectionError {
+#[doc(hidden)]
+pub enum ExportProjectionError {
     /// The indexed conversation has messages but none are renderable —
     /// a non-empty indexed dialogue must never become an empty export.
     #[error("no renderable messages in indexed conversation ({indexed} indexed messages)")]
@@ -402,11 +407,12 @@ fn tool_subset_of_event(event: &Value) -> Option<Value> {
 /// `None` means the index retained no tool data for this message — either no
 /// envelope at all (`Null`), a non-decodable one, or a non-tool event.
 fn indexed_tool_payload(agent_slug: &str, message_idx: i64, extra_json: &Value) -> Option<Value> {
-    let line = crate::storage::sqlite::message_extra_to_source_jsonl_line(extra_json)?;
+    let line = cass_storage::storage::sqlite::message_extra_to_source_jsonl_line(extra_json)?;
     let event = match serde_json::from_str::<Value>(&line) {
         Ok(event) => event,
         Err(err) => {
             tracing::warn!(
+                target: "coding_agent_search::export::projection",
                 agent = %agent_slug,
                 message_idx = message_idx,
                 error = %err,
@@ -441,7 +447,8 @@ fn indexed_tool_payload(agent_slug: &str, message_idx: i64, extra_json: &Value) 
 /// counts even with empty content (renderers emit its header; content
 /// emptiness is their concern). An empty *indexed* conversation is `Ok` —
 /// the empty-session diagnostic belongs to the callers.
-pub(crate) fn project_indexed_conversation(
+#[doc(hidden)]
+pub fn project_indexed_conversation(
     view: &ConversationView,
     options: &ExportOptions,
 ) -> Result<ExportConversation, ExportProjectionError> {
@@ -513,6 +520,7 @@ pub(crate) fn project_indexed_conversation(
         if let Some(raw) = &message.source_role {
             stats.unknown_roles += 1;
             tracing::warn!(
+                target: "coding_agent_search::export::projection",
                 agent = %view.convo.agent_slug,
                 message_idx = message.index,
                 source_role = %raw,
@@ -530,6 +538,7 @@ pub(crate) fn project_indexed_conversation(
     }
 
     tracing::debug!(
+        target: "coding_agent_search::export::projection",
         agent = %view.convo.agent_slug,
         total_indexed = stats.total_indexed,
         emitted = stats.emitted,
@@ -569,7 +578,8 @@ pub(crate) fn project_indexed_conversation(
 /// are never overwritten: `content` stays the normalized indexed text and
 /// `role` stays the normalized role, so `extract_role`/`extract_text_content`/
 /// `extract_message_timestamp` resolve identically to legacy output.
-pub(crate) fn to_raw_messages(conversation: &ExportConversation) -> Vec<serde_json::Value> {
+#[doc(hidden)]
+pub fn to_raw_messages(conversation: &ExportConversation) -> Vec<serde_json::Value> {
     conversation
         .messages
         .iter()
@@ -604,7 +614,7 @@ pub(crate) fn to_raw_messages(conversation: &ExportConversation) -> Vec<serde_js
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::types::{Conversation, Message, MessageRole};
+    use cass_model::model::types::{Conversation, Message, MessageRole};
     use serde_json::json;
     use std::path::PathBuf;
 

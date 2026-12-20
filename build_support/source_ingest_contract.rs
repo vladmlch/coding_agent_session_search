@@ -864,6 +864,7 @@ checksum = "same-name-dependency"
             "crates/cass-model/src/lib.rs",
             "crates/cass-pages/src/html_exporter/parser.rs",
             "crates/cass-pages/src/nested/html_export/renderer.rs",
+            "crates/cass-export/src/export.rs",
         ] {
             let before = fixture.stream(&[]);
             fixture.write(path, b"producer-v1");
@@ -1315,7 +1316,12 @@ checksum = "same-name-dependency"
                 "crates/cass-search/src/search/new_ranker.rs",
             ),
         ] {
-            for case in ["edit-source", "add-source", "remove-source", "edit-manifest"] {
+            for case in [
+                "edit-source",
+                "add-source",
+                "remove-source",
+                "edit-manifest",
+            ] {
                 let fixture = Fixture::new();
                 let manifest_rel = format!("crates/{pkg}/Cargo.toml");
                 fixture.write(

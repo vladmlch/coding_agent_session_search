@@ -1,11 +1,11 @@
 use anyhow::Result;
 use std::sync::Arc;
 
-use crate::franken_sync::compat::{ConnectionExt, RowExt};
-use crate::franken_sync::{FrankenError, Row};
-use crate::model::types::{Conversation, Workspace};
-use crate::search::query::SearchHit;
-use crate::storage::sqlite::FrankenStorage;
+use cass_model::model::types::{Conversation, Workspace};
+use cass_search::search::query::SearchHit;
+use cass_storage::franken_sync::compat::{ConnectionExt, RowExt};
+use cass_storage::franken_sync::{FrankenError, Row};
+use cass_storage::storage::sqlite::FrankenStorage;
 
 use super::cache::CONVERSATION_CACHE;
 use super::identity::{
@@ -79,7 +79,7 @@ pub fn load_conversation_by_id_uncached(
          LEFT JOIN workspaces w ON c.workspace_id = w.id
          WHERE c.id = ?1
          LIMIT 1",
-        crate::franken_sync::params![conversation_id],
+        cass_storage::franken_sync::params![conversation_id],
         ui_conversation_row_parts,
     )?;
     if let Some((convo_id, convo, workspace)) = rows.into_iter().next() {
@@ -122,7 +122,7 @@ fn load_conversation_uncached(
                  WHERE c.source_path = ?1 AND {normalized_source_sql} = ?2
                  ORDER BY c.started_at DESC LIMIT 1"
             ),
-            crate::franken_sync::params![source_path, normalize_ui_source_id_value(Some(source_id))],
+            cass_storage::franken_sync::params![source_path, normalize_ui_source_id_value(Some(source_id))],
         )
     } else {
         (
@@ -137,9 +137,9 @@ fn load_conversation_uncached(
                  ORDER BY CASE WHEN {normalized_origin_kind_sql} = '{local}' THEN 0 ELSE 1 END,
                           c.started_at DESC
                  LIMIT 1",
-                local = crate::sources::provenance::LOCAL_SOURCE_ID,
+                local = cass_connectors::sources::provenance::LOCAL_SOURCE_ID,
             ),
-            crate::franken_sync::params![source_path],
+            cass_storage::franken_sync::params![source_path],
         )
     };
     let rows = storage
@@ -192,7 +192,7 @@ fn cached_conversation_matches_lookup_head(
                  WHERE c.source_path = ?1 AND {normalized_source_sql} = ?2
                  ORDER BY c.started_at DESC LIMIT 1"
             ),
-            crate::franken_sync::params![
+            cass_storage::franken_sync::params![
                 source_path,
                 normalize_ui_source_id_value(Some(source_id))
             ],
@@ -206,9 +206,9 @@ fn cached_conversation_matches_lookup_head(
                  WHERE c.source_path = ?1
                  ORDER BY CASE WHEN {normalized_origin_kind_sql} = '{local}' THEN 0 ELSE 1 END,
                           c.started_at DESC LIMIT 1",
-                local = crate::sources::provenance::LOCAL_SOURCE_ID,
+                local = cass_connectors::sources::provenance::LOCAL_SOURCE_ID,
             ),
-            crate::franken_sync::params![source_path],
+            cass_storage::franken_sync::params![source_path],
         )
     };
 
@@ -469,7 +469,10 @@ pub fn load_conversation_for_hit(
     );
     let rows = storage.raw().query_map_collect(
         &sql,
-        crate::franken_sync::params![hit.source_path.as_str(), normalize_ui_hit_source_id(hit)],
+        cass_storage::franken_sync::params![
+            hit.source_path.as_str(),
+            normalize_ui_hit_source_id(hit)
+        ],
         ui_conversation_row_parts,
     )?;
 

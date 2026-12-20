@@ -4,7 +4,7 @@ use chrono::{TimeZone, Utc};
 use serde_json::Value;
 use std::fmt::Write as _;
 
-use crate::html_export;
+use cass_pages::html_export;
 
 pub fn format_as_markdown(
     messages: &[Value],
@@ -433,7 +433,7 @@ pub fn extract_text_content(msg: &Value) -> String {
         if let Some(result) = flatten_pi_family_text_content(content) {
             return Some(result);
         }
-        let result = crate::connectors::flatten_content(content);
+        let result = cass_connectors::connectors::flatten_content(content);
         if result.is_empty() {
             None
         } else {

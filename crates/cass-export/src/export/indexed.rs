@@ -12,15 +12,16 @@
 use std::path::{Path, PathBuf};
 
 use crate::conversation_view::{ConversationView, load_conversation_by_id_uncached};
-use crate::franken_sync::Row;
-use crate::franken_sync::compat::{ConnectionExt, RowExt, TransactionExt};
-use crate::storage::sqlite::FrankenStorage;
+use cass_storage::franken_sync::Row;
+use cass_storage::franken_sync::compat::{ConnectionExt, RowExt, TransactionExt};
+use cass_storage::storage::sqlite::FrankenStorage;
 
 /// Identity of the requested conversation. `source_id` is the normalized
 /// provenance id (`local`, a remote name); `conversation_id` is the canonical
 /// archive row id used by TUI search hits and `--conversation-id`.
 #[derive(Debug, Clone)]
-pub(crate) struct ExportSelector {
+#[doc(hidden)]
+pub struct ExportSelector {
     pub source_path: PathBuf,
     pub source_id: Option<String>,
     pub conversation_id: Option<i64>,
@@ -29,7 +30,8 @@ pub(crate) struct ExportSelector {
 /// One candidate row that matched `source_path` during ambiguous resolution,
 /// surfaced so callers can print actionable disambiguation.
 #[derive(Debug, Clone)]
-pub(crate) struct AmbiguousCandidate {
+#[doc(hidden)]
+pub struct AmbiguousCandidate {
     pub conversation_id: Option<i64>,
     pub title: Option<String>,
     pub started_at: Option<i64>,
@@ -45,7 +47,8 @@ pub(crate) struct AmbiguousCandidate {
 /// a `String`, since it reserves that field name for `Error::source`
 /// chaining. The rendered text matches the SDD stub contract.
 #[derive(Debug)]
-pub(crate) enum IndexedExportError {
+#[doc(hidden)]
+pub enum IndexedExportError {
     /// The archive itself is missing, unreadable, or corrupt. Opening must
     /// not create, repair, or migrate the database.
     IndexUnavailable { path: PathBuf, source: String },
@@ -112,7 +115,7 @@ fn normalized_source_identity_sql_expr(source_id_column: &str, origin_host_colum
         "CASE WHEN TRIM(COALESCE({source_id_column}, '')) = '' THEN CASE WHEN TRIM(COALESCE({origin_host_column}, '')) = '' THEN '{local}' ELSE TRIM(COALESCE({origin_host_column}, '')) END \
          WHEN LOWER(TRIM(COALESCE({source_id_column}, ''))) = '{local}' THEN '{local}' \
          ELSE TRIM(COALESCE({source_id_column}, '')) END",
-        local = crate::sources::provenance::LOCAL_SOURCE_ID,
+        local = cass_connectors::sources::provenance::LOCAL_SOURCE_ID,
     )
 }
 
@@ -135,7 +138,7 @@ fn normalized_source_origin_kind_sql_expr(
             WHEN TRIM(COALESCE({origin_host_column}, '')) != '' THEN 'remote' \
             ELSE '{local}' \
          END",
-        local = crate::sources::provenance::LOCAL_SOURCE_ID,
+        local = cass_connectors::sources::provenance::LOCAL_SOURCE_ID,
     )
 }
 
@@ -148,8 +151,8 @@ fn normalize_selector_source_id(source_id: Option<&str>) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.eq_ignore_ascii_case(crate::sources::provenance::LOCAL_SOURCE_ID) {
-        Some(crate::sources::provenance::LOCAL_SOURCE_ID.to_string())
+    if trimmed.eq_ignore_ascii_case(cass_connectors::sources::provenance::LOCAL_SOURCE_ID) {
+        Some(cass_connectors::sources::provenance::LOCAL_SOURCE_ID.to_string())
     } else {
         Some(trimmed.to_string())
     }
@@ -173,7 +176,7 @@ fn identity_candidates(
     storage: &FrankenStorage,
     source_path: &str,
     source_id: Option<&str>,
-) -> Result<Vec<IdentityCandidate>, crate::franken_sync::FrankenError> {
+) -> Result<Vec<IdentityCandidate>, cass_storage::franken_sync::FrankenError> {
     let identity_sql = normalized_source_identity_sql_expr("c.source_id", "c.origin_host");
     let kind_sql = normalized_source_origin_kind_sql_expr("c.source_id", "s.kind", "c.origin_host");
     let (sql, params) = if let Some(source_id) = source_id {
@@ -185,7 +188,7 @@ fn identity_candidates(
                  WHERE c.source_path = ?1 AND {identity_sql} = ?2 \
                  ORDER BY c.started_at DESC, c.id"
             ),
-            crate::franken_sync::params![source_path, source_id],
+            cass_storage::franken_sync::params![source_path, source_id],
         )
     } else {
         (
@@ -196,7 +199,7 @@ fn identity_candidates(
                  WHERE c.source_path = ?1 \
                  ORDER BY c.started_at DESC, c.id"
             ),
-            crate::franken_sync::params![source_path],
+            cass_storage::franken_sync::params![source_path],
         )
     };
     storage.raw().query_map_collect(&sql, params, |row: &Row| {
@@ -284,7 +287,8 @@ fn resolve_by_identity(
         let local: Vec<&IdentityCandidate> = candidates
             .iter()
             .filter(|candidate| {
-                candidate.normalized_origin_kind == crate::sources::provenance::LOCAL_SOURCE_ID
+                candidate.normalized_origin_kind
+                    == cass_connectors::sources::provenance::LOCAL_SOURCE_ID
             })
             .collect();
         if local.is_empty() {
@@ -334,7 +338,8 @@ fn resolve_by_identity(
 /// - metadata and messages are read in one consistent snapshot;
 /// - ambiguity fails instead of `ORDER BY started_at DESC LIMIT 1` selection;
 /// - a provided `conversation_id` must match `source_path`/`source_id` exactly.
-pub(crate) fn load_indexed_export(
+#[doc(hidden)]
+pub fn load_indexed_export(
     archive_path: &Path,
     selector: &ExportSelector,
 ) -> Result<ConversationView, IndexedExportError> {
@@ -420,7 +425,7 @@ pub(crate) fn load_indexed_export(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
+    use cass_model::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
     use tempfile::TempDir;
 
     fn open_test_archive(dir: &TempDir) -> (PathBuf, FrankenStorage) {

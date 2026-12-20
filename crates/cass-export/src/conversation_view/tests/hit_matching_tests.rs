@@ -1,9 +1,9 @@
 use super::super::loader::{canonical_message_number, conversation_view_matches_hit};
 use super::super::*;
-use crate::franken_sync::compat::ConnectionExt;
-use crate::model::types::{Conversation, Message, MessageRole};
-use crate::search::query::{MatchType, SearchHit};
-use crate::storage::sqlite::FrankenStorage;
+use cass_model::model::types::{Conversation, Message, MessageRole};
+use cass_search::search::query::{MatchType, SearchHit};
+use cass_storage::franken_sync::compat::ConnectionExt;
+use cass_storage::storage::sqlite::FrankenStorage;
 use tempfile::tempdir;
 
 #[test]
@@ -29,7 +29,7 @@ fn gh493_sparse_view_fixture() -> (tempfile::TempDir, FrankenStorage, SearchHit)
     for (id, idx) in [(1_i64, 1_i64), (2, 16), (3, 89)] {
         storage.raw().execute_compat(
             "INSERT INTO messages (id, conversation_id, idx, role, created_at, content) VALUES (?1, 1, ?2, 'user', 101, 'identical repeated body')",
-            crate::franken_sync::params![id, idx],
+            cass_storage::franken_sync::params![id, idx],
         ).unwrap();
     }
     let hit = SearchHit {
@@ -355,7 +355,7 @@ fn conversation_view_matches_hit_rejects_stale_conversation_id_without_other_hin
 
 #[test]
 fn load_conversation_for_hit_selects_exact_conversation_within_same_source_and_path() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");
@@ -412,7 +412,7 @@ fn load_conversation_for_hit_selects_exact_conversation_within_same_source_and_p
 
 #[test]
 fn load_conversation_for_hit_accepts_matching_timestamp_even_when_hit_content_is_stale() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");
@@ -516,7 +516,7 @@ fn load_conversation_for_hit_refuses_stale_id_without_substituting_matching_cont
 
 #[test]
 fn load_conversation_for_hit_uses_origin_host_when_db_source_id_is_blank_remote() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");
@@ -569,7 +569,7 @@ fn load_conversation_for_hit_uses_origin_host_when_db_source_id_is_blank_remote(
 
 #[test]
 fn load_conversation_for_hit_rejects_conflicting_path_and_source_despite_matching_id() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");
@@ -630,7 +630,7 @@ fn load_conversation_for_hit_rejects_conflicting_path_and_source_despite_matchin
 
 #[test]
 fn load_conversation_for_hit_prefers_exact_conversation_id_over_stale_title() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");
@@ -678,7 +678,7 @@ fn load_conversation_for_hit_prefers_exact_conversation_id_over_stale_title() {
 
 #[test]
 fn load_conversation_for_hit_ignores_stale_title_when_exact_content_identifies_match() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");
@@ -735,7 +735,7 @@ fn load_conversation_for_hit_ignores_stale_title_when_exact_content_identifies_m
 
 #[test]
 fn load_conversation_for_hit_uses_title_only_identity_hint() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");
@@ -791,7 +791,7 @@ fn load_conversation_for_hit_uses_title_only_identity_hint() {
 
 #[test]
 fn load_conversation_for_hit_does_not_fall_back_to_wrong_conversation_when_identity_misses() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");

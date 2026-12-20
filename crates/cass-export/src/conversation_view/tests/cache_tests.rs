@@ -1,6 +1,6 @@
 use super::super::loader::storage_cache_scope;
 use super::super::*;
-use crate::model::types::{Conversation, Message, MessageRole, Workspace};
+use cass_model::model::types::{Conversation, Message, MessageRole, Workspace};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -87,7 +87,7 @@ fn test_cache_distinguishes_same_path_across_sources() {
 
 #[test]
 fn load_conversation_cache_is_scoped_by_database_path() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let shared_path = "/shared/cross-db-session.jsonl";
     let tmp_a = tempfile::TempDir::new().expect("tempdir a");
@@ -113,7 +113,7 @@ fn load_conversation_cache_is_scoped_by_database_path() {
     }
 
     {
-        use crate::franken_sync::compat::{ParamValue, param_slice_to_values};
+        use cass_storage::franken_sync::compat::{ParamValue, param_slice_to_values};
         let p = [ParamValue::from(shared_path.to_string())];
         conn_a.execute_with_params(
             "INSERT INTO conversations (id, agent_id, external_id, title, source_path, source_id, started_at) VALUES (1, 1, 'db-a', 'DB A Session', ?1, 'local', 100)",
@@ -153,7 +153,7 @@ fn load_conversation_cache_is_scoped_by_database_path() {
 
 #[test]
 fn load_conversation_for_source_selects_blank_remote_source_id_via_origin_host() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");
@@ -168,7 +168,7 @@ fn load_conversation_for_source_selects_blank_remote_source_id_via_origin_host()
     )
     .expect("insert blank-id remote source");
     {
-        use crate::franken_sync::compat::{ParamValue, param_slice_to_values};
+        use cass_storage::franken_sync::compat::{ParamValue, param_slice_to_values};
         let p = [ParamValue::from(shared_path.to_string())];
         conn.execute_with_params(
             "INSERT INTO conversations (id, agent_id, external_id, title, source_path, source_id, origin_host, started_at) VALUES (1, 1, 'remote-ext', 'Remote Session', ?1, '   ', 'user@laptop', 200)",
@@ -193,7 +193,7 @@ fn load_conversation_for_source_selects_blank_remote_source_id_via_origin_host()
 
 #[test]
 fn load_conversation_for_source_selects_exact_source_id() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");
@@ -212,7 +212,7 @@ fn load_conversation_for_source_selects_exact_source_id() {
     )
     .expect("insert source");
     {
-        use crate::franken_sync::compat::{ParamValue, param_slice_to_values};
+        use cass_storage::franken_sync::compat::{ParamValue, param_slice_to_values};
         let p = [ParamValue::from(shared_path.to_string())];
         conn.execute_with_params(
             "INSERT INTO conversations (id, agent_id, external_id, title, source_path, source_id, started_at) VALUES (1, 1, 'local-ext', 'Local Session', ?1, '  local  ', 200)",
@@ -252,7 +252,7 @@ fn load_conversation_for_source_selects_exact_source_id() {
 
 #[test]
 fn load_conversation_for_source_invalidates_cache_when_newer_conversation_arrives() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");
@@ -265,7 +265,7 @@ fn load_conversation_for_source_invalidates_cache_when_newer_conversation_arrive
     conn.execute("INSERT INTO agents (id, slug, name, kind, created_at, updated_at) VALUES (1, 'claude_code', 'Claude Code', 'local', 0, 0)")
         .expect("insert agent");
     {
-        use crate::franken_sync::compat::{ParamValue, param_slice_to_values};
+        use cass_storage::franken_sync::compat::{ParamValue, param_slice_to_values};
         let p = [ParamValue::from(shared_path.to_string())];
         conn.execute_with_params(
             "INSERT INTO conversations (id, agent_id, external_id, title, source_path, source_id, started_at) VALUES (1, 1, 'old-ext', 'Old Session', ?1, 'local', 100)",
@@ -285,7 +285,7 @@ fn load_conversation_for_source_invalidates_cache_when_newer_conversation_arrive
     assert_eq!(first.messages[0].content, "old body");
 
     {
-        use crate::franken_sync::compat::{ParamValue, param_slice_to_values};
+        use cass_storage::franken_sync::compat::{ParamValue, param_slice_to_values};
         let p = [ParamValue::from(shared_path.to_string())];
         conn.execute_with_params(
             "INSERT INTO conversations (id, agent_id, external_id, title, source_path, source_id, started_at) VALUES (2, 1, 'new-ext', 'New Session', ?1, 'local', 200)",
@@ -310,7 +310,7 @@ fn load_conversation_for_source_invalidates_cache_when_newer_conversation_arrive
 
 #[test]
 fn load_conversation_prefers_named_local_source_for_shared_path() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");
@@ -329,7 +329,7 @@ fn load_conversation_prefers_named_local_source_for_shared_path() {
     )
     .expect("insert source");
     {
-        use crate::franken_sync::compat::{ParamValue, param_slice_to_values};
+        use cass_storage::franken_sync::compat::{ParamValue, param_slice_to_values};
         let p = [ParamValue::from(shared_path.to_string())];
         conn.execute_with_params(
             "INSERT INTO conversations (id, agent_id, external_id, title, source_path, source_id, started_at) VALUES (1, 1, 'local-ext', 'Local Session', ?1, 'backup-local', 100)",
@@ -362,7 +362,7 @@ fn load_conversation_prefers_named_local_source_for_shared_path() {
 
 #[test]
 fn load_conversation_uses_cached_value_when_validation_query_fails() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");
@@ -376,7 +376,7 @@ fn load_conversation_uses_cached_value_when_validation_query_fails() {
     conn.execute("INSERT INTO agents (id, slug, name, kind, created_at, updated_at) VALUES (1, 'claude_code', 'Claude Code', 'local', 0, 0)")
         .expect("insert agent");
     {
-        use crate::franken_sync::compat::{ParamValue, param_slice_to_values};
+        use cass_storage::franken_sync::compat::{ParamValue, param_slice_to_values};
         let p = [ParamValue::from(shared_path.to_string())];
         conn.execute_with_params(
             "INSERT INTO conversations (id, agent_id, external_id, title, source_path, source_id, started_at) VALUES (1, 1, 'local-ext', 'Cached Session', ?1, 'local', 100)",
@@ -411,7 +411,7 @@ fn load_conversation_uses_cached_value_when_validation_query_fails() {
 
 #[test]
 fn load_conversation_for_source_uses_cached_value_when_validation_query_fails() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");
@@ -424,7 +424,7 @@ fn load_conversation_for_source_uses_cached_value_when_validation_query_fails() 
     conn.execute("INSERT INTO agents (id, slug, name, kind, created_at, updated_at) VALUES (1, 'claude_code', 'Claude Code', 'local', 0, 0)")
         .expect("insert agent");
     {
-        use crate::franken_sync::compat::{ParamValue, param_slice_to_values};
+        use cass_storage::franken_sync::compat::{ParamValue, param_slice_to_values};
         let p = [ParamValue::from(shared_path.to_string())];
         conn.execute_with_params(
             "INSERT INTO conversations (id, agent_id, external_id, title, source_path, source_id, started_at) VALUES (1, 1, 'local-ext', 'Cached Session', ?1, 'local', 100)",
@@ -458,7 +458,7 @@ fn load_conversation_for_source_uses_cached_value_when_validation_query_fails() 
 
 #[test]
 fn load_conversation_invalidates_path_only_cache_when_local_source_appears() {
-    use crate::storage::sqlite::FrankenStorage;
+    use cass_storage::storage::sqlite::FrankenStorage;
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("cass.db");
@@ -477,7 +477,7 @@ fn load_conversation_invalidates_path_only_cache_when_local_source_appears() {
     )
     .expect("insert source");
     {
-        use crate::franken_sync::compat::{ParamValue, param_slice_to_values};
+        use cass_storage::franken_sync::compat::{ParamValue, param_slice_to_values};
         let p = [ParamValue::from(shared_path.to_string())];
         conn.execute_with_params(
             "INSERT INTO conversations (id, agent_id, external_id, title, source_path, source_id, started_at) VALUES (1, 1, 'remote-ext', 'Remote Session', ?1, 'work-laptop', 200)",
@@ -497,7 +497,7 @@ fn load_conversation_invalidates_path_only_cache_when_local_source_appears() {
     assert_eq!(first.messages[0].content, "remote body");
 
     {
-        use crate::franken_sync::compat::{ParamValue, param_slice_to_values};
+        use cass_storage::franken_sync::compat::{ParamValue, param_slice_to_values};
         let p = [ParamValue::from(shared_path.to_string())];
         conn.execute_with_params(
             "INSERT INTO conversations (id, agent_id, external_id, title, source_path, source_id, started_at) VALUES (2, 1, 'local-ext', 'Local Session', ?1, 'local', 100)",

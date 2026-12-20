@@ -10,40 +10,46 @@ use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use crate::search::query::SearchHit;
+use cass_search::search::query::SearchHit;
 
-pub(crate) mod indexed;
+#[doc(hidden)]
+pub mod indexed;
 pub mod message_parse;
-pub(crate) mod projection;
+#[doc(hidden)]
+pub mod projection;
 
 /// Sharing policy applied before raw or archived conversation data is rendered.
 /// Export policy is independent of index-time settings: an archive built with
 /// redaction disabled must still be safe to share by default.
-pub(crate) struct ExportPrivacy {
+#[doc(hidden)]
+pub struct ExportPrivacy {
     include_secrets: bool,
     redaction_applied: bool,
 }
 
 impl ExportPrivacy {
-    pub(crate) fn new(include_secrets: bool) -> Self {
+    #[doc(hidden)]
+    pub fn new(include_secrets: bool) -> Self {
         Self {
             include_secrets,
             redaction_applied: false,
         }
     }
 
-    pub(crate) fn redact_messages(&mut self, messages: &mut [Value]) {
+    #[doc(hidden)]
+    pub fn redact_messages(&mut self, messages: &mut [Value]) {
         if self.include_secrets {
             return;
         }
         for message in messages {
-            let redacted = crate::resource_plan::redact_secrets::redact_json(message);
+            let redacted = cass_model::resource_plan::redact_secrets::redact_json(message);
             self.redaction_applied |= redacted != *message;
             *message = redacted;
         }
     }
 
-    pub(crate) fn redact_optional_text(&mut self, text: &mut Option<String>) {
+    #[doc(hidden)]
+    pub fn redact_optional_text(&mut self, text: &mut Option<String>) {
         if let Some(text) = text {
             self.redact_text(text);
         }
@@ -51,14 +57,16 @@ impl ExportPrivacy {
 
     pub(crate) fn redact_text(&mut self, text: &mut String) {
         if !self.include_secrets
-            && let Cow::Owned(redacted) = crate::resource_plan::redact_secrets::redact_text(text)
+            && let Cow::Owned(redacted) =
+                cass_model::resource_plan::redact_secrets::redact_text(text)
         {
             *text = redacted;
             self.redaction_applied = true;
         }
     }
 
-    pub(crate) fn metadata(&self) -> Value {
+    #[doc(hidden)]
+    pub fn metadata(&self) -> Value {
         serde_json::json!({
             "policy": if self.include_secrets { "include-secrets" } else { "redact-secrets" },
             "redaction_applied": self.redaction_applied,
@@ -66,12 +74,14 @@ impl ExportPrivacy {
         })
     }
 
-    pub(crate) fn announce(&self) {
+    #[doc(hidden)]
+    pub fn announce(&self) {
         eprintln!("note: export privacy: {}", self.metadata());
     }
 }
 
-pub(crate) use crate::resource_plan::text_filters::is_skill_injection;
+#[doc(hidden)]
+pub use cass_model::resource_plan::text_filters::is_skill_injection;
 
 /// Supported export formats
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -564,7 +574,7 @@ mod tests {
             title: "Test Result".to_string(),
             snippet: "This is a test snippet".to_string(),
             content: "Full content here".to_string(),
-            content_hash: crate::search::query::stable_content_hash("Full content here"),
+            content_hash: cass_search::search::query::stable_content_hash("Full content here"),
             conversation_id: None,
             score: 8.5,
             source_path: "/path/to/file.jsonl".to_string(),
@@ -573,7 +583,7 @@ mod tests {
             workspace_original: None,
             created_at: Some(1700000000000),
             line_number: Some(42),
-            match_type: crate::search::query::MatchType::Exact,
+            match_type: cass_search::search::query::MatchType::Exact,
             source_id: "local".to_string(),
             origin_kind: "local".to_string(),
             origin_host: None,

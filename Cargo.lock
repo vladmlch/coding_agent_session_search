@@ -524,6 +524,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-export"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "cass-connectors",
+ "cass-model",
+ "cass-pages",
+ "cass-search",
+ "cass-storage",
+ "chrono",
+ "dotenvy",
+ "lru 0.18.5",
+ "once_cell",
+ "parking_lot",
+ "rmp-serde",
+ "rustc-hash",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "cass-model"
 version = "0.11.0"
 dependencies = [
@@ -920,6 +943,7 @@ dependencies = [
  "bloomfilter",
  "bytemuck",
  "cass-connectors",
+ "cass-export",
  "cass-model",
  "cass-pages",
  "cass-search",

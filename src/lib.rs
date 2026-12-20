@@ -15,18 +15,18 @@ pub use cass_model::{
 };
 
 pub use cass_connectors::{connectors, source_onboarding, sources};
-#[doc(hidden)]
-pub use cass_storage::__cass_franken_params;
-pub use cass_storage::{bookmarks, franken_sync, raw_mirror, storage};
-pub use cass_viewer_extensions::viewer_extensions;
+pub use cass_export::{conversation_view, export};
+pub use cass_pages::{html_export, pages, privacy_exposure};
 pub use cass_search::{
     crash_replay, explainability, policy_registry, query_cost_planner, root_cause_projection,
     search, search_quality_eval,
 };
-pub use cass_pages::{html_export, pages, privacy_exposure};
+#[doc(hidden)]
+pub use cass_storage::__cass_franken_params;
+pub use cass_storage::{bookmarks, franken_sync, raw_mirror, storage};
+pub use cass_viewer_extensions::viewer_extensions;
 
 pub mod connector_ingest_diagnostics;
-pub mod conversation_view;
 #[cfg(unix)]
 pub mod daemon;
 pub mod doctor;
@@ -37,7 +37,6 @@ pub mod doctor_recover;
 pub(crate) mod doctor_robot_docs;
 pub(crate) mod doctor_runs;
 pub(crate) mod doctor_undo;
-pub mod export;
 mod followup_coordinates;
 mod index_result;
 pub mod indexer;
