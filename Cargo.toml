@@ -12,7 +12,7 @@ default-run = "cass"
 publish = false
 
 [workspace]
-members = [".", "crates/cass-model", "crates/cass-connectors", "crates/cass-storage", "crates/cass-test-support", "crates/cass-viewer-extensions"]
+members = [".", "crates/cass-model", "crates/cass-connectors", "crates/cass-storage", "crates/cass-test-support", "crates/cass-viewer-extensions", "crates/cass-search"]
 default-members = ["."]
 exclude = ["fuzz"]
 resolver = "2"
@@ -23,7 +23,15 @@ cass-connectors = { path = "crates/cass-connectors", version = "0.11.0" }
 cass-storage = { path = "crates/cass-storage", version = "0.11.0" }
 cass-test-support = { path = "crates/cass-test-support", version = "0.11.0" }
 cass-viewer-extensions = { path = "crates/cass-viewer-extensions", version = "0.11.0" }
+cass-search = { path = "crates/cass-search", version = "0.11.0" }
 base64 = ">=0.21"
+half = { version = "2.7.1", features = ["bytemuck"] }
+lru = "0.18"
+pulldown-cmark = { version = "0.13.3", default-features = false, features = ["html"] }
+ring = "0.17.14"
+same-file = "1.0.6"
+unicode-normalization = "0.1.25"
+xxhash-rust = { version = "0.8.15", features = ["xxh3"] }
 clap = { version = "4.6.1", features = ["derive", "cargo", "env", "unicode", "wrap_help"] }
 crc32fast = "1.5.0"
 crossbeam-channel = "0.5.15"
@@ -111,10 +119,10 @@ crossbeam-channel = { workspace = true }
 parking_lot = { workspace = true }
 fs2 = { workspace = true }
 libc = { workspace = true }
-same-file = "1.0.6"
-lru = "0.18"
+same-file = { workspace = true }
+lru = { workspace = true }
 rustc-hash = "2.1.2"  # Fast non-cryptographic hashing for cache keys (P1 Opt 1.3), replaces unmaintained fxhash
-xxhash-rust = { version = "0.8.15", features = ["xxh3"] }  # Fast content hashing for search-hit dedup (bead sdoxg)
+xxhash-rust = { workspace = true }  # Fast content hashing for search-hit dedup (bead sdoxg)
 itoa = { workspace = true }  # Zero-allocation integer-to-string for hot paths (bead w32k6)
 smallvec = { workspace = true }  # Stack-allocated small vectors for hot paths (Opt 4.4)
 regex = { workspace = true }
@@ -126,16 +134,16 @@ walkdir = { workspace = true }
 glob = { workspace = true }
 base64 = { workspace = true }
 blake3 = { workspace = true }
-pulldown-cmark = { version = "0.13.3", default-features = false, features = ["html"] }
+pulldown-cmark = { workspace = true }
 chrono = { workspace = true }
 tracing-appender = "0.2.5"
 strsim = "0.11.1"
 once_cell = { workspace = true }
 itertools = "0.15.0"
 crc32fast = { workspace = true }
-unicode-normalization = "0.1.25"
+unicode-normalization = { workspace = true }
 urlencoding = "2.1.3"
-half = { version = "2.7.1", features = ["bytemuck"] }
+half = { workspace = true }
 memmap2 = "0.9.10"
 bytemuck = "1.25.0"
 # Semantic embedding + reranking are PURE-RUST via frankensearch's `native`
@@ -212,7 +220,7 @@ wide = "1.4.0"  # Portable SIMD for P0 Opt 2: SIMD dot product
 arrayvec = "0.7.6"  # Stack-based arrays for P1 Opt 1.4: Edge N-gram optimization
 bloomfilter = "3.0.1"  # Probabilistic membership testing for P2 Opt 3.3: Workspace Cache
 
-ring = "0.17.14"
+ring = { workspace = true }
 
 # SHA256 hashing for model verification
 sha2 = { workspace = true }
@@ -247,6 +255,9 @@ workspace = true
 [dependencies.cass-viewer-extensions]
 workspace = true
 
+[dependencies.cass-search]
+workspace = true
+
 [features]
 default = []
 backtrace = []
@@ -266,7 +277,7 @@ strict-path-dep-validation = []
 # Internal, in-memory seam for feeding engine-ranked message identities through
 # the production CASS SQLite message projector and result reducer. This does not
 # enable artifact persistence or make a conformance/admission claim by itself.
-cass-layer-b-conformance = []
+cass-layer-b-conformance = ["cass-search/cass-layer-b-conformance"]
 
 [build-dependencies]
 blake3 = { workspace = true }
@@ -311,6 +322,10 @@ workspace = true
 features = ["test-support"]
 
 [dev-dependencies.cass-viewer-extensions]
+workspace = true
+features = ["test-support"]
+
+[dev-dependencies.cass-search]
 workspace = true
 features = ["test-support"]
 

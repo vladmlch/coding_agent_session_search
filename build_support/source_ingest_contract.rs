@@ -1180,4 +1180,179 @@ checksum = "same-name-dependency"
             assert_ne!(fixture.stream(&[]), original, "connectors mutation {case}");
         }
     }
+
+    #[test]
+    fn workspace_6_and_7_member_cass_crates_allow_source_none_and_reject_invalid() {
+        for (members, allowed_members, disallowed_member) in [
+            (
+                "[\"crates/cass-model\", \"crates/cass-connectors\", \"crates/cass-storage\", \"crates/cass-test-support\", \"crates/cass-viewer-extensions\"]",
+                &[
+                    "cass-model",
+                    "cass-connectors",
+                    "cass-storage",
+                    "cass-test-support",
+                    "cass-viewer-extensions",
+                ][..],
+                Some("cass-search"),
+            ),
+            (
+                "[\"crates/cass-model\", \"crates/cass-connectors\", \"crates/cass-storage\", \"crates/cass-test-support\", \"crates/cass-viewer-extensions\", \"crates/cass-search\"]",
+                &[
+                    "cass-model",
+                    "cass-connectors",
+                    "cass-storage",
+                    "cass-test-support",
+                    "cass-viewer-extensions",
+                    "cass-search",
+                ][..],
+                None,
+            ),
+        ] {
+            let fixture = Fixture::new();
+            fixture.write(
+                "Cargo.toml",
+                format!(
+                    "[workspace]\nmembers = {members}\n\
+                     [workspace.package]\nversion = \"0.11.0\"\n\
+                     [package]\nname = \"coding-agent-search\"\nversion.workspace = true\n"
+                )
+                .as_bytes(),
+            );
+            for pkg in allowed_members {
+                fixture.write(
+                    &format!("crates/{pkg}/Cargo.toml"),
+                    format!("[package]\nname = \"{pkg}\"\nversion = \"0.11.0\"\n").as_bytes(),
+                );
+            }
+            fixture.write(
+                "crates/external-helper/Cargo.toml",
+                b"[package]\nname = \"external-helper\"\nversion = \"0.11.0\"\n",
+            );
+
+            let ws_packages = workspace_internal_packages(&fixture.0, Some("0.11.0"));
+            for pkg in allowed_members {
+                assert!(
+                    ws_packages.contains(&((*pkg).to_string(), "0.11.0".to_string())),
+                    "missing {pkg} in {ws_packages:?}"
+                );
+                assert!(
+                    !dependency_blocks_reuse_with_workspace(
+                        Some(pkg),
+                        Some("0.11.0"),
+                        None,
+                        "coding-agent-search",
+                        "0.11.0",
+                        &ws_packages,
+                    ),
+                    "source=None {pkg} 0.11.0 must be allowed"
+                );
+                assert!(
+                    dependency_blocks_reuse_with_workspace(
+                        Some(pkg),
+                        Some("0.10.0"),
+                        None,
+                        "coding-agent-search",
+                        "0.11.0",
+                        &ws_packages,
+                    ),
+                    "wrong version for {pkg} must block reuse"
+                );
+                assert!(
+                    dependency_blocks_reuse_with_workspace(
+                        Some(pkg),
+                        Some("0.11.0"),
+                        Some(&format!("git+https://example.invalid/{pkg}#revision")),
+                        "coding-agent-search",
+                        "0.11.0",
+                        &ws_packages,
+                    ),
+                    "git source for {pkg} must block reuse"
+                );
+            }
+            if let Some(extra) = disallowed_member {
+                assert!(
+                    dependency_blocks_reuse_with_workspace(
+                        Some(extra),
+                        Some("0.11.0"),
+                        None,
+                        "coding-agent-search",
+                        "0.11.0",
+                        &ws_packages,
+                    ),
+                    "unlisted member {extra} must block reuse in 6-member workspace"
+                );
+            }
+            assert!(dependency_blocks_reuse_with_workspace(
+                Some("external-helper"),
+                Some("0.11.0"),
+                None,
+                "coding-agent-search",
+                "0.11.0",
+                &ws_packages,
+            ));
+            assert!(dependency_blocks_reuse_with_workspace(
+                Some("cass-unlisted"),
+                Some("0.11.0"),
+                None,
+                "coding-agent-search",
+                "0.11.0",
+                &ws_packages,
+            ));
+        }
+    }
+
+    #[test]
+    fn viewer_extensions_and_search_source_mutations_are_independent_contract_inputs() {
+        for (pkg, src_rel, add_rel) in [
+            (
+                "cass-viewer-extensions",
+                "crates/cass-viewer-extensions/src/viewer_extensions/facts.rs",
+                "crates/cass-viewer-extensions/src/viewer_extensions/new_fact.rs",
+            ),
+            (
+                "cass-search",
+                "crates/cass-search/src/search/query.rs",
+                "crates/cass-search/src/search/new_ranker.rs",
+            ),
+        ] {
+            for case in ["edit-source", "add-source", "remove-source", "edit-manifest"] {
+                let fixture = Fixture::new();
+                let manifest_rel = format!("crates/{pkg}/Cargo.toml");
+                fixture.write(
+                    &manifest_rel,
+                    format!("[package]\nname = \"{pkg}\"\nversion = \"0.11.0\"\n\n[features]\ndefault = []\n").as_bytes(),
+                );
+                fixture.write(src_rel, b"source-v1");
+                let original = fixture.stream(&[]);
+                let mut watched_before = BTreeSet::new();
+                emit_contract(
+                    &fixture.0,
+                    [],
+                    |_| {},
+                    |path| {
+                        watched_before.insert(path.to_path_buf());
+                    },
+                )
+                .unwrap();
+                assert!(watched_before.contains(Path::new(&manifest_rel)));
+                assert!(watched_before.contains(Path::new(src_rel)));
+
+                match case {
+                    "edit-source" => fixture.write(src_rel, b"source-v2"),
+                    "add-source" => fixture.write(add_rel, b"new-source"),
+                    "remove-source" => fs::rename(
+                        fixture.0.join(src_rel),
+                        fixture.0.join(format!("removed-{pkg}.rs")),
+                    )
+                    .unwrap(),
+                    "edit-manifest" => fixture.write(
+                        &manifest_rel,
+                        format!("[package]\nname = \"{pkg}\"\nversion = \"0.11.0\"\n\n[features]\ndefault = []\ntest-support = []\n").as_bytes(),
+                    ),
+                    _ => unreachable!("case list and handler diverged"),
+                }
+                assert_ne!(fixture.stream(&[]), original, "{pkg} mutation {case}");
+            }
+        }
+    }
 }

@@ -100,7 +100,7 @@ We only use **Cargo** in this project, NEVER any other package manager.
 
 - **Edition:** Rust 2024 (dated nightly pinned by `rust-toolchain.toml`)
 - **Dependency versions:** Caret minimums resolved through the committed `Cargo.lock`. rusqlite, Asupersync, Frankensearch, FAD, FrankenTUI and toon use exact `=` pins (see the dependency source contract below). `sysinfo`, `libc` and the dev-only `tokenizers` use `*`
-- **Configuration:** root Cargo.toml workspace. The root package remains `coding-agent-search`; `crates/cass-model` is the extracted L0 model crate, `crates/cass-connectors` the L1 connector crate, `crates/cass-storage` the L2 storage crate, and `crates/cass-test-support` the internal test-fixture crate. Shared dependency versions live in `[workspace.dependencies]`; do not duplicate or weaken pins in member manifests
+- **Configuration:** root Cargo.toml workspace (7 members). The root package remains `coding-agent-search`; `crates/cass-model` is the extracted L0 model crate, `crates/cass-connectors` the L1 connector crate, `crates/cass-storage` the L2 storage crate, `crates/cass-test-support` the internal test-fixture crate, `crates/cass-viewer-extensions` the L3 viewer extensions crate, and `crates/cass-search` the L4 lexical/semantic search crate. Shared dependency versions live in `[workspace.dependencies]`; do not duplicate or weaken pins in member manifests
 - **Unsafe code:** Forbidden as a general tool. Tightly scoped, narrowly audited `unsafe` is allowed only where it is unavoidable (e.g., the few Rust 2024 `std::env::set_var`/`remove_var` calls at controlled startup/teardown, or unavoidable FFI with no safe wrapper). Unsafe cross-thread connection wrappers and unjustified `Send`/`Sync` impls remain prohibited and must be UBS-gated.
 
 ### Async Runtime: asupersync
@@ -772,7 +772,7 @@ Provides unified full-text and semantic search across all local coding agent ses
 - **Semantic model acquisition is opt-in and local-only.** `cass models install --from-file <dir>` installs the MiniLM model (~90 MB) from an operator-supplied directory with SHA256 verification. cass never downloads models — `install` requires `--from-file`, and `check-update`/`--mirror`/`--repair` were removed. While the model is absent, `fallback_mode="lexical"` is reported in health/status and queries silently degrade to lexical-only.
 - **Truth surfaces:** `cass health --json`, `cass status --json`, and search `--robot-meta` expose readiness, active rebuilds, realized search mode, fallback tier, and recommended action. Follow those fields instead of hard-coded manual repair rituals.
 - **No silent substitution.** An input that cannot take effect is a typed error (or, only where the contract says so, a typed warning in `_meta.warnings`), never dropped: a bad `--since`, a flag typo on an exact subcommand, and an ignored env override have each run a different query with exit 0. Search `--robot-meta` echoes what actually ran under `_meta.effective` (database path and its source, the resolved time window with the flag behind each bound, parsed filters, argv auto-corrections, the engine's query grouping and recovered parentheses), and `_meta.wildcard_fallback_skipped` says why a sparse result got no automatic wildcard retry; when you add an input that changes what search does, echo it there and extend `tests/search_metamorphic.rs` (2l1b0.68).
-- **Lexical query fuel is bounded.** cass opens Quill with the engine's deterministic per-query work ceiling (10,000,000 units; `CASS_QUILL_QUERY_FUEL_BUDGET` is an escape hatch, not a tuning knob). If a hybrid search exhausts it, the lexical leg is dropped rather than failing the search and `_meta.lexical_degrade_reason` reports `query_fuel_exhausted`; lexical-only searches get an actionable hint. cass publishes Quill snapshots only on its own commits (`max_visibility_lag_ms` is disabled in `src/search/quill_bridge.rs::cass_quill_config`), which stops the per-second seals that grew append-only archives into hundreds of tiny segments (GH #440/#441); `cass index --full` consolidates an archive that already fragmented.
+- **Lexical query fuel is bounded.** cass opens Quill with the engine's deterministic per-query work ceiling (10,000,000 units; `CASS_QUILL_QUERY_FUEL_BUDGET` is an escape hatch, not a tuning knob). If a hybrid search exhausts it, the lexical leg is dropped rather than failing the search and `_meta.lexical_degrade_reason` reports `query_fuel_exhausted`; lexical-only searches get an actionable hint. cass publishes Quill snapshots only on its own commits (`max_visibility_lag_ms` is disabled in `crates/cass-search/src/search/quill_bridge.rs::cass_quill_config`), which stops the per-second seals that grew append-only archives into hundreds of tiny segments (GH #440/#441); `cass index --full` consolidates an archive that already fragmented.
 
 ### Keeping the Index Fresh (do not hand-roll cron for this)
 
@@ -832,16 +832,29 @@ coding_agent_session_search/
 │   │       ├── raw_mirror/       # Raw-record mirror ingestion/storage support
 │   │       ├── franken_sync/     # Synchronous database compatibility facade
 │   │       └── bookmarks.rs      # Session bookmarking
-│   └── cass-test-support/        # Internal test fixtures (`cass-test-support`)
-│       ├── Cargo.toml            # publish=false member manifest
+│   ├── cass-test-support/        # Internal test fixtures (`cass-test-support`)
+│   │   ├── Cargo.toml            # publish=false member manifest
+│   │   └── src/
+│   │       ├── fixtures.rs       # Conversation and multi-source fixture builders
+│   │       ├── database.rs       # Legacy database fixture helpers
+│   │       └── command.rs        # Test subprocess environment adapters
+│   ├── cass-viewer-extensions/   # Extracted L3 viewer extensions crate (`cass-viewer-extensions`)
+│   │   ├── Cargo.toml            # Member manifest; shares workspace dependency pins
+│   │   └── src/
+│   │       └── viewer_extensions/ # Canonical viewer facts, projections, and search regions
+│   └── cass-search/              # Extracted L4 search crate (`cass-search`)
+│       ├── Cargo.toml            # Member manifest; shares workspace dependency pins
 │       └── src/
-│           ├── fixtures.rs       # Conversation and multi-source fixture builders
-│           ├── database.rs       # Legacy database fixture helpers
-│           └── command.rs        # Test subprocess environment adapters
+│           ├── search/           # Search engine (delegates to frankensearch)
+│           ├── crash_replay.rs   # Crash replay verification
+│           ├── explainability.rs # Query/result explainability
+│           ├── policy_registry.rs # Policy registry
+│           ├── query_cost_planner.rs # Query cost planning
+│           ├── root_cause_projection.rs # Root-cause projection
+│           └── search_quality_eval.rs # Search quality evaluation
 ├── src/
 │   ├── main.rs                   # Entry point (binary: cass)
 │   ├── lib.rs                    # Library root + public facade re-exports
-│   ├── search/                   # Search engine (delegates to frankensearch)
 │   ├── indexer/                  # Session indexing pipeline
 │   ├── pages/                    # Web pages generation
 │   ├── pages_assets/             # Static assets for pages

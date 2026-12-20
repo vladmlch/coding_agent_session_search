@@ -1,0 +1,68 @@
+[package]
+name = "cass-search"
+version = "0.11.0"
+edition = "2024"
+description = "CASS lexical and semantic search engine"
+license-file = "../../LICENSE"
+publish = false
+
+[lib]
+test = true
+
+[features]
+default = []
+test-support = []
+cass-layer-b-conformance = []
+
+[dependencies]
+cass-model.workspace = true
+cass-connectors.workspace = true
+cass-storage.workspace = true
+cass-viewer-extensions.workspace = true
+anyhow.workspace = true
+asupersync.workspace = true
+blake3.workspace = true
+chrono.workspace = true
+clap.workspace = true
+crc32fast.workspace = true
+crossbeam-channel.workspace = true
+dotenvy.workspace = true
+franken-agent-detection.workspace = true
+frankensearch.workspace = true
+fs2.workspace = true
+half.workspace = true
+hex.workspace = true
+itoa.workspace = true
+libc.workspace = true
+lru.workspace = true
+once_cell.workspace = true
+parking_lot.workspace = true
+rand.workspace = true
+rayon.workspace = true
+regex.workspace = true
+ring.workspace = true
+rusqlite.workspace = true
+same-file.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+toon.workspace = true
+tracing.workspace = true
+unicode-normalization.workspace = true
+walkdir.workspace = true
+xxhash-rust.workspace = true
+
+[dev-dependencies]
+cass-connectors = { workspace = true, features = ["test-support"] }
+cass-storage = { workspace = true, features = ["test-support"] }
+cass-viewer-extensions = { workspace = true, features = ["test-support"] }
+proptest.workspace = true
+pulldown-cmark.workspace = true
+serial_test.workspace = true
+tracing-subscriber.workspace = true
+wait-timeout.workspace = true
+
+[lints]
+workspace = true

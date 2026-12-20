@@ -13,18 +13,24 @@ import sys
 EXPECTED = frozenset({
     "crates/cass-connectors/src/connectors/codex/source_budget/coverage_tests.rs",
     "crates/cass-connectors/src/connectors/codex/source_budget/tests.rs",
+    "crates/cass-search/src/search/query/ann_shards/mixed_tests.rs",
     "crates/cass-storage/src/raw_mirror/store.rs",
     "crates/cass-storage/src/raw_mirror/policy.rs",
     "crates/cass-storage/src/raw_mirror/policy_tests.rs",
     "crates/cass-storage/src/raw_mirror/retention.rs",
     "crates/cass-storage/src/raw_mirror/retention_tests.rs",
 })
-ROOTS = ("crates/cass-connectors/src", "crates/cass-storage/src")
+ROOTS = (
+    "crates/cass-connectors/src",
+    "crates/cass-storage/src",
+    "crates/cass-viewer-extensions/src",
+    "crates/cass-search/src",
+)
 INCLUDE_RE = re.compile(r'include!\s*\(\s*"([^"]+)"\s*\)')
 
 
-def discover_includes(repo: Path) -> set[str]:
-    found: set[str] = set()
+def discover_includes(repo: Path) -> list[str]:
+    found: list[str] = []
     for root_name in ROOTS:
         root = repo / root_name
         if not root.is_dir():
@@ -39,16 +45,22 @@ def discover_includes(repo: Path) -> set[str]:
                     raise ValueError(
                         f"include escapes repository: {source.relative_to(repo)} -> {match.group(1)}"
                     ) from exc
-                found.add(rel)
+                found.append(rel)
     return found
 
 
 def inventory_errors(repo: Path) -> list[str]:
     try:
-        found = discover_includes(repo)
+        occurrences = discover_includes(repo)
     except ValueError as exc:
         return [str(exc)]
     errors = []
+    seen: set[str] = set()
+    for path in sorted(occurrences):
+        if path in seen:
+            errors.append(f"duplicate literal include target: {path}")
+        seen.add(path)
+    found = seen
     for path in sorted(found - EXPECTED):
         errors.append(f"unexpected literal include target: {path}")
     for path in sorted(EXPECTED - found):
@@ -94,7 +106,7 @@ def check(repo: Path, rustfmt: str | None = None) -> int:
                 print(output, file=sys.stderr)
     if failed:
         return failed
-    print("INCLUDE_FORMAT=7 PASS")
+    print("INCLUDE_FORMAT=8 PASS")
     return 0
 
 

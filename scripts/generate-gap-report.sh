@@ -126,7 +126,8 @@ jq -r '.data[0].files[] |
             src/pages/deploy*) category="Deploy" ;;
             src/pages/*) category="Pages" ;;
             crates/cass-connectors/src/sources/*|src/sources/*) category="Sources" ;;
-            src/search/*) category="Search" ;;
+            crates/cass-search/src/*|src/search/*) category="Search" ;;
+            crates/cass-viewer-extensions/src/*) category="Viewer extensions" ;;
             crates/cass-connectors/src/connectors/*|src/connectors/*) category="Connectors" ;;
             src/storage/*|crates/cass-storage/src/storage/*) category="Storage" ;;
             src/indexer/*) category="Indexer" ;;
