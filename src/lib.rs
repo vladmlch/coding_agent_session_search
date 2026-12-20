@@ -18,6 +18,7 @@ pub use cass_connectors::{connectors, source_onboarding, sources};
 #[doc(hidden)]
 pub use cass_storage::__cass_franken_params;
 pub use cass_storage::{bookmarks, franken_sync, raw_mirror, storage};
+pub use cass_viewer_extensions::viewer_extensions;
 
 pub mod connector_ingest_diagnostics;
 pub mod conversation_view;
@@ -49,7 +50,6 @@ pub mod search;
 pub mod search_quality_eval;
 mod timeline_json;
 pub mod topology_budget;
-pub mod viewer_extensions;
 
 /// Shut down synchronous bridge runtimes cached on the calling thread.
 ///

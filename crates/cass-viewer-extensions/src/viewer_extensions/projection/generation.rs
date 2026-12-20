@@ -139,7 +139,7 @@ pub fn generation_markers_visible(
 /// attempted revision, no generation rows; the prior receipt, if any,
 /// stays honest for its own revision).
 fn generation_crash_probe() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if test_generation_crash_probe_override() {
         return true;
     }
@@ -162,7 +162,7 @@ const TIE_EVIDENCE_RACE_ATTEMPTS: usize = 3;
 /// receipt) rolls back together, so the archive can never hold a facts row
 /// without its structure.
 fn generation_fail_probe() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if test_generation_fail_probe_override() {
         return true;
     }
@@ -185,32 +185,32 @@ fn generation_fail_probe() -> bool {
 // overrides below are thread-local for the same reason.
 // ---------------------------------------------------------------------------
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static TEST_PUBLICATION_COMMIT_CALLS: std::cell::Cell<u64> =
         const { std::cell::Cell::new(0) };
 }
 
 /// Record one durable-commit call in the publication lane (test builds only).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn note_publication_commit_call() {
     TEST_PUBLICATION_COMMIT_CALLS.with(|calls| calls.set(calls.get() + 1));
 }
 
 /// Durable-commit calls issued by the publication lane on this thread so far
 /// (test builds only).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn test_publication_commit_calls() -> u64 {
     TEST_PUBLICATION_COMMIT_CALLS.with(std::cell::Cell::get)
 }
 
 /// Reset the publication-lane commit-call counter (test builds only).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn test_reset_publication_commit_calls() {
     TEST_PUBLICATION_COMMIT_CALLS.with(|calls| calls.set(0));
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static TEST_GENERATION_CRASH_PROBE: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
@@ -218,22 +218,22 @@ thread_local! {
         const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn test_generation_crash_probe_override() -> bool {
     TEST_GENERATION_CRASH_PROBE.with(std::cell::Cell::get)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn test_set_generation_crash_probe(enabled: bool) {
     TEST_GENERATION_CRASH_PROBE.with(|probe| probe.set(enabled));
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn test_generation_fail_probe_override() -> bool {
     TEST_GENERATION_FAIL_PROBE.with(std::cell::Cell::get)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn test_set_generation_fail_probe(enabled: bool) {
     TEST_GENERATION_FAIL_PROBE.with(|probe| probe.set(enabled));
 }
@@ -481,7 +481,7 @@ pub fn publish_ingest_generation(
                 }
                 tx.commit()
                     .context("committing ingest generation transaction")?;
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 note_publication_commit_call();
                 return Ok(());
             }
@@ -512,12 +512,13 @@ pub fn publish_ingest_generation(
                 crate::viewer_extensions::facts::write_ingest_receipt(connection, &receipt)
             {
                 tracing::warn!(
+                    target: "coding_agent_search::viewer_extensions::projection::generation",
                     conversation_id,
                     error = %mark_error,
                     "failed to record the ingest publication failure durably"
                 );
             } else {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 note_publication_commit_call();
             }
             Err(error)
@@ -535,6 +536,7 @@ pub fn publish_ingest_generation_best_effort(
 ) {
     if let Err(error) = publish_ingest_generation(connection, conv, conversation_id) {
         tracing::warn!(
+            target: "coding_agent_search::viewer_extensions::projection::generation",
             conversation_id,
             error = %error,
             "viewer extension generation publication failed; \
@@ -554,6 +556,7 @@ pub fn publish_ingest_generations_batch_best_effort<'a>(
     for (conv, conversation_id) in pairs {
         if let Err(error) = publish_ingest_generation(connection, conv, conversation_id) {
             tracing::warn!(
+                target: "coding_agent_search::viewer_extensions::projection::generation",
                 conversation_id,
                 error = %error,
                 "viewer extension generation publication failed; \

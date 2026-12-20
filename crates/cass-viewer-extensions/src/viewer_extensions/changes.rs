@@ -485,6 +485,7 @@ pub fn notify_committed_change_with_retention(
 pub fn notify_committed_change_best_effort(connection: &Connection) {
     if let Err(error) = notify_committed_change(connection, 0) {
         tracing::warn!(
+            target: "coding_agent_search::viewer_extensions::changes",
             error = %error,
             "viewer change-journal notify pass failed; journal remains replayable but uncompacted"
         );

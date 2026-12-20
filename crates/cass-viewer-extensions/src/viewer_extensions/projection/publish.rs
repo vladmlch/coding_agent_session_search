@@ -257,6 +257,7 @@ pub fn publish_structure_for_canonical_best_effort(
     })();
     if let Err(error) = result {
         tracing::warn!(
+            target: "coding_agent_search::viewer_extensions::projection::publish",
             conversation_id,
             error = %error,
             "viewer structure projection publication failed; detail structure remains unavailable"
@@ -284,6 +285,7 @@ pub fn publish_structure_for_canonical_batch_best_effort<'a>(
     })();
     if let Err(error) = result {
         tracing::warn!(
+            target: "coding_agent_search::viewer_extensions::projection::publish",
             error = %error,
             "viewer structure projection batch publication failed; detail structure remains unavailable"
         );

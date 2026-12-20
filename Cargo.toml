@@ -12,7 +12,7 @@ default-run = "cass"
 publish = false
 
 [workspace]
-members = [".", "crates/cass-model", "crates/cass-connectors", "crates/cass-storage", "crates/cass-test-support"]
+members = [".", "crates/cass-model", "crates/cass-connectors", "crates/cass-storage", "crates/cass-test-support", "crates/cass-viewer-extensions"]
 default-members = ["."]
 exclude = ["fuzz"]
 resolver = "2"
@@ -22,6 +22,8 @@ cass-model = { path = "crates/cass-model", version = "0.11.0" }
 cass-connectors = { path = "crates/cass-connectors", version = "0.11.0" }
 cass-storage = { path = "crates/cass-storage", version = "0.11.0" }
 cass-test-support = { path = "crates/cass-test-support", version = "0.11.0" }
+cass-viewer-extensions = { path = "crates/cass-viewer-extensions", version = "0.11.0" }
+base64 = ">=0.21"
 clap = { version = "4.6.1", features = ["derive", "cargo", "env", "unicode", "wrap_help"] }
 crc32fast = "1.5.0"
 crossbeam-channel = "0.5.15"
@@ -122,7 +124,7 @@ dirs = { workspace = true }
 dunce = { workspace = true }
 walkdir = { workspace = true }
 glob = { workspace = true }
-base64 = ">=0.21"
+base64 = { workspace = true }
 blake3 = { workspace = true }
 pulldown-cmark = { version = "0.13.3", default-features = false, features = ["html"] }
 chrono = { workspace = true }
@@ -242,6 +244,9 @@ workspace = true
 [dependencies.cass-storage]
 workspace = true
 
+[dependencies.cass-viewer-extensions]
+workspace = true
+
 [features]
 default = []
 backtrace = []
@@ -302,6 +307,10 @@ workspace = true
 features = ["test-support"]
 
 [dev-dependencies.cass-storage]
+workspace = true
+features = ["test-support"]
+
+[dev-dependencies.cass-viewer-extensions]
 workspace = true
 features = ["test-support"]
 

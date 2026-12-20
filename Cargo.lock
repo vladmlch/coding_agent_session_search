@@ -596,6 +596,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-viewer-extensions"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "cass-model",
+ "cass-storage",
+ "dotenvy",
+ "frankensearch",
+ "hex",
+ "regex",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "cast"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -817,6 +839,7 @@ dependencies = [
  "cass-model",
  "cass-storage",
  "cass-test-support",
+ "cass-viewer-extensions",
  "chrono",
  "clap",
  "clap_complete",

@@ -126,6 +126,8 @@ def source_identity(path):
         return "storage", "canonical"
     if normalized.endswith("crates/cass-test-support/src/lib.rs"):
         return "support", "canonical"
+    if normalized.endswith("crates/cass-viewer-extensions/src/lib.rs"):
+        return "viewer_extensions", "canonical"
     if normalized == "src/lib.rs":
         return None, "ambiguous"
     if re.search(r"(?:^|/)crates/[^/]+/src/lib\.rs$", normalized):
@@ -146,6 +148,8 @@ def exe_identity(exe):
         return "storage"
     if base.startswith("cass_test_support-"):
         return "support"
+    if base.startswith("cass_viewer_extensions-"):
+        return "viewer_extensions"
     return None
 
 try:
@@ -203,7 +207,7 @@ for line in lines:
 if current is not None:
     blocks.append(current)
 
-required = ["root", "model", "connectors", "storage", "support"]
+required = ["root", "model", "connectors", "storage", "support", "viewer_extensions"]
 seen = {name: [] for name in required}
 for block in blocks:
     if block["identity"] in seen:
@@ -224,7 +228,7 @@ if errors:
     for error in errors:
         print(f"gate: {error}", file=sys.stderr)
     sys.exit(1)
-print("WORKSPACE_LIBS=root,model,connectors,storage,support")
+print("WORKSPACE_LIBS=root,model,connectors,storage,support,viewer_extensions")
 PY
 }
 

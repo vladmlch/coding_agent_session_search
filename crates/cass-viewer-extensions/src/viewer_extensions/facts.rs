@@ -274,6 +274,7 @@ pub fn list_incomplete_ingest_receipts(db: &impl FactsDb) -> Result<Vec<IngestRe
             Ok(_) => {}
             Err(error) => {
                 tracing::warn!(
+                    target: "coding_agent_search::viewer_extensions::facts",
                     error = %error,
                     "ignoring undecodable ingest receipt in viewer_meta"
                 );
@@ -1310,6 +1311,7 @@ pub fn publish_facts_for_canonical_best_effort(
     })();
     if let Err(error) = result {
         tracing::warn!(
+            target: "coding_agent_search::viewer_extensions::facts",
             conversation_id,
             error = %error,
             "viewer session facts publication failed; session facts remain unknown"
@@ -1337,6 +1339,7 @@ pub fn publish_facts_for_canonical_batch_best_effort<'a>(
     })();
     if let Err(error) = result {
         tracing::warn!(
+            target: "coding_agent_search::viewer_extensions::facts",
             error = %error,
             "viewer session facts batch publication failed; session facts remain unknown"
         );

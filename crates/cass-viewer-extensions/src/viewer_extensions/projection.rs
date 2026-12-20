@@ -49,8 +49,9 @@ pub use generation::{
     generation_markers_visible, publish_ingest_generation, publish_ingest_generation_best_effort,
     publish_ingest_generation_in_tx, publish_ingest_generations_batch_best_effort,
 };
-#[cfg(test)]
-pub(crate) use generation::{
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub use generation::{
     test_publication_commit_calls, test_reset_publication_commit_calls,
     test_set_generation_crash_probe, test_set_generation_fail_probe,
 };

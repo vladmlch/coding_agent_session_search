@@ -178,6 +178,7 @@ fn msgpack_to_json(bytes: &[u8]) -> Value {
     }
     rmp_serde::from_slice(bytes).unwrap_or_else(|error| {
         tracing::debug!(
+            target: "coding_agent_search::viewer_extensions::backfill",
             error = %error,
             bytes_len = bytes.len(),
             "extension backfill: msgpack decode failed; using empty object"
@@ -652,6 +653,7 @@ pub fn backfill_viewer_extensions(
                 stats.failures += 1;
                 stats.failed_conversation_ids.push(conversation_id);
                 tracing::warn!(
+                    target: "coding_agent_search::viewer_extensions::backfill",
                     conversation_id,
                     error = %error,
                     "extension backfill publication failed; \

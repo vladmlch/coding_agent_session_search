@@ -53,7 +53,8 @@ pub use docs::{
     stage_region_docs, stamp_region_docs_published,
 };
 pub use publish::{publish_search_regions, replace_meta_regions};
-pub(crate) use queries::has_region_marks_table;
+#[doc(hidden)]
+pub use queries::has_region_marks_table;
 pub use queries::{
     live_region_doc_bound, marked_region_doc_sessions, pending_region_doc_sessions, region_mark,
     region_marks_for, region_reproject_stale_session_ids, regions_for_conversation,

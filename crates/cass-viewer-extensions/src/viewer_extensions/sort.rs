@@ -30,8 +30,8 @@
 use super::identity::{self, Refusal};
 
 use anyhow::{Context, Result};
-use coding_agent_search::franken_sync::compat::{ConnectionExt, RowExt};
-use coding_agent_search::franken_sync::{Connection, Row, TransactionBehavior, params};
+use cass_storage::franken_sync::compat::{ConnectionExt, RowExt};
+use cass_storage::franken_sync::{Connection, Row, TransactionBehavior, params};
 
 use super::facts::FactsDb;
 
