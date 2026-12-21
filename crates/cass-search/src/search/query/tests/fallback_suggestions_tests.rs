@@ -238,10 +238,21 @@ fn search_with_fallback_keeps_exact_hits_when_the_wildcard_retry_runs_out_of_fue
         }],
     };
     // Many distinct terms over a few segments give the retry's
-    // dictionary walk real work; one document holds the needle.
+    // dictionary walk real work; one document holds the needle. The
+    // bit-reversed ordinal defeats prefix compression and the fixed suffix
+    // makes every entry occupy real dictionary bytes: ordinary
+    // `filler{id}x{word}` tokens compress so well that the full wildcard
+    // walk costs less than the plain query's exact term probes, defeating
+    // this test's fuel precondition.
     for id in 0..400 {
         let words = (0..256)
-            .map(|word| format!("filler{id}x{word}"))
+            .map(|word| {
+                let ordinal = u32::try_from(id * 256 + word).expect("fixture ordinal fits u32");
+                format!(
+                    "filler{:08x}zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+                    ordinal.reverse_bits()
+                )
+            })
             .collect::<Vec<_>>()
             .join(" ");
         index.add_conversation(&conversation(id, words))?;

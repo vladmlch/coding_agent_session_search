@@ -88,7 +88,7 @@ const EXTRA_SOURCE_PATHS: &[&str] = &[
     "crates/cass-viewer-bridge/src/viewer_bridge/deadline.rs",
     // `process::exit(70)` for the indexer checkpoint stall watchdog — the
     // cass-side "index stalled and aborted" emitter.
-    "src/indexer/checkpoint_deadline.rs",
+    "crates/cass-indexer/src/indexer/checkpoint_deadline.rs",
     // The read-only search service and its supervisors: `terminate(124)` for
     // the request deadline, `terminate(125)` for watchdog/monitor failure,
     // `terminate(126)` for the sampled resident-memory limit, plus the

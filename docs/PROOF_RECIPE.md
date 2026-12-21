@@ -46,7 +46,7 @@ ubs <changed-files> --ci
 ## 2. Targeted unit/integration tests by feature family
 
 Run the family you touched (fast; isolated target dir optional). The
-resilience contract cores live under `crates/cass-search/src/search/` and `src/indexer/`:
+resilience contract cores live under `crates/cass-search/src/search/` and `crates/cass-indexer/src/indexer/`:
 
 ```sh
 # Readiness & archive-risk (.1.x):           cargo test --lib search::readiness

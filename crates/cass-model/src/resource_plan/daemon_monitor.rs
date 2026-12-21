@@ -285,20 +285,13 @@ mod tests {
     fn test_apply_nice_range() {
         let monitor = ResourceMonitor::new();
 
-        // Applying nice to increase niceness (lower priority) should work
-        // Note: Decreasing niceness requires root privileges
-        #[cfg(target_os = "linux")]
-        {
-            // Nice to 19 (lowest priority) should always work
-            let result = monitor.apply_nice(19);
-            // May fail if already at max nice
-            let _ = result;
-        }
+        // Setting the maximum niceness lowers (or preserves) priority, so it is
+        // permitted without root on Unix. Decreasing niceness requires root.
+        #[cfg(unix)]
+        assert!(monitor.apply_nice(19));
 
-        #[cfg(not(target_os = "linux"))]
-        {
-            assert!(!monitor.apply_nice(10));
-        }
+        #[cfg(not(unix))]
+        assert!(!monitor.apply_nice(19));
     }
 
     #[test]

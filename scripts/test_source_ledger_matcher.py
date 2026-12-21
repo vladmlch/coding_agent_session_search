@@ -40,6 +40,14 @@ def connector_source(root: Path, relative: str) -> Path:
     return path
 
 
+def indexer_source(root: Path, relative: str) -> Path:
+    """Resolve a real CASS indexer source in the cass-indexer member layout."""
+    path = root / "crates/cass-indexer/src/indexer" / relative
+    if not path.is_file():
+        raise FileNotFoundError(f"missing cass-indexer source: {path}")
+    return path
+
+
 def validate_fad_revision(lock: dict[str, Any], checkout: Path) -> str:
     fad = resolve("franken-agent-detection", lock["package"])
     revision = fad["source"].rsplit("#", 1)[-1]
@@ -166,10 +174,10 @@ def watch_component_sources(
     windows = connector_source(root, "source_dependencies/observation/windows.rs")
     outputs["src/connectors/source_dependencies/observation/windows.rs"] = read(
         windows, "cass:src/connectors/source_dependencies/observation/windows.rs")
-    stability_path = root / "src/indexer/watch_source_stability.rs"
+    stability_path = indexer_source(root, "watch_source_stability.rs")
     stability = read(stability_path, "cass:src/indexer/watch_source_stability.rs")
     outputs["src/indexer/watch_source_stability.rs"] = stability
-    ledger = read(root / "src/indexer/watch_source_ledger.rs", "cass:src/indexer/watch_source_ledger.rs")
+    ledger = read(indexer_source(root, "watch_source_ledger.rs"), "cass:src/indexer/watch_source_ledger.rs")
     entry_limit = re.search(r"(?m)^const MAX_RECEIPT_ENTRY_BYTES: usize = .+;\n", ledger)
     if entry_limit is None:
         raise RuntimeError("missing production receipt entry byte limit")
@@ -189,7 +197,7 @@ def watch_component_sources(
         "/// Whether discovery of a new sibling", "pub struct ConnectorRegistration",
     )
     streaming_limiter = read(
-        root / "src/indexer/streaming_limiter.rs",
+        indexer_source(root, "streaming_limiter.rs"),
         "cass:src/indexer/streaming_limiter.rs",
     )
     observation_helper = piece(
@@ -318,7 +326,7 @@ mod indexer {
             "/// Keep only the final bounded batch",
         ).replace("pub(in crate::indexer) ", "")
         source_filters = read(
-            root / "src/indexer/source_filters.rs",
+            indexer_source(root, "source_filters.rs"),
             "cass:src/indexer/source_filters.rs",
         )
         workspace_policy = piece(
@@ -328,7 +336,7 @@ mod indexer {
             "const WORKSPACE_EXCLUSION_SCAN_PREFIX:",
         ).replace("pub(in crate::indexer) ", "")
         streaming_pipeline = read(
-            root / "src/indexer/streaming_pipeline.rs",
+            indexer_source(root, "streaming_pipeline.rs"),
             "cass:src/indexer/streaming_pipeline.rs",
         )
         exclusion_check = piece(
@@ -349,7 +357,7 @@ mod indexer {
             "use crate::storage::sqlite::SourceIngestLedgerEntry;\n" + scan_core + tail
             + '\n#[cfg(test)]\n#[path = "watch_source_ledger_tests.rs"]\nmod boundary_tests;\n'
         )
-        boundary = read(root / "src/indexer/watch_source_ledger_tests.rs",
+        boundary = read(indexer_source(root, "watch_source_ledger_tests.rs"),
                         "cass:src/indexer/watch_source_ledger_tests.rs")
         if boundary.count("use serial_test::serial;\n") != 1 or boundary.count("#[serial]\n") != 2:
             raise RuntimeError("boundary serial-test projection changed; review before qualification")

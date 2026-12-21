@@ -532,6 +532,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-indexer"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "cass-connectors",
+ "cass-model",
+ "cass-search",
+ "cass-storage",
+ "cass-viewer-extensions",
+ "chrono",
+ "crc32fast",
+ "crossbeam-channel",
+ "dirs",
+ "dotenvy",
+ "dunce",
+ "franken-agent-detection",
+ "frankensearch",
+ "fs2",
+ "glob",
+ "half",
+ "indicatif",
+ "libc",
+ "notify",
+ "rand 0.10.1",
+ "rayon",
+ "rusqlite",
+ "same-file",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tracing",
+ "walkdir",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "cass-model"
 version = "0.11.0"
 dependencies = [
@@ -879,6 +917,7 @@ dependencies = [
  "bytemuck",
  "cass-connectors",
  "cass-export",
+ "cass-indexer",
  "cass-model",
  "cass-pages",
  "cass-search",

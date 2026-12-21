@@ -8,7 +8,7 @@
 //! We use the `hash` embedder rather than fastembed so the test does
 //! not depend on a downloaded model. The 20 named transition events
 //! and their carried fields are exercised by unit tests in
-//! `src/indexer/semantic_progress.rs::tests`; this file is the
+//! `crates/cass-indexer/src/indexer/semantic_progress.rs::tests`; this file is the
 //! integration proof that the CLI path actually opens the sink and
 //! emits the bracket events.
 

@@ -680,7 +680,7 @@ fn open_or_create_materializes_federated_bundle_back_into_mutable_index() {
 /// Materialization-direction counterpart of the publish-direction
 /// contract test
 /// `publish_staged_lexical_index_moves_generation_audit_files_with_the_staged_directory`
-/// (src/indexer/mod.rs): flattening a federated bundle back into a
+/// (crates/cass-indexer/src/indexer/mod.rs): flattening a federated bundle back into a
 /// mutable index must carry the cass sidecar metadata — most importantly
 /// the just-persisted completed rebuild checkpoint — into the
 /// materialized directory instead of wiping it with the federated root

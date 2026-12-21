@@ -448,15 +448,26 @@ mod tests {
         use std::ffi::OsStr;
         let temp = tempfile::tempdir()?;
         let path = temp.path().join(OsStr::from_bytes(b"socket-\xff"));
-        let listener = std::os::unix::net::UnixListener::bind(&path)?;
-        let mut client = connect(&path, &Deadline::new(Duration::from_secs(2)))?;
+        assert!(path.to_str().is_none());
+        let (listener, connect_path) = match std::os::unix::net::UnixListener::bind(&path) {
+            Ok(listener) => (listener, path.clone()),
+            Err(error)
+                if cfg!(target_os = "macos") && error.raw_os_error() == Some(libc::EILSEQ) =>
+            {
+                assert!(connect(&path, &Deadline::new(Duration::from_millis(10))).is_err());
+                let fallback = temp.path().join("socket");
+                (std::os::unix::net::UnixListener::bind(&fallback)?, fallback)
+            }
+            Err(error) => return Err(error),
+        };
+        let mut client = connect(&connect_path, &Deadline::new(Duration::from_secs(2)))?;
         let (_server, _) = listener.accept()?;
         assert_eq!(
             client.read(&mut [0]).unwrap_err().kind(),
             io::ErrorKind::WouldBlock
         );
         assert_eq!(
-            connect(&path, &Deadline::new(Duration::ZERO))
+            connect(&connect_path, &Deadline::new(Duration::ZERO))
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::TimedOut

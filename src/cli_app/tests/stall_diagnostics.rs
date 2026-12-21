@@ -323,7 +323,12 @@ mod stall_diagnostics_tests {
         let tmp = TempDir::new()?;
         for (watch, semantic) in [(false, false), (true, false), (false, true)] {
             let progress = IndexingProgress::default();
-            progress.set_phase_progress(INDEX_PHASE_ANALYTICS_REBUILD, 128, 513);
+            progress.total.store(513, Ordering::Relaxed);
+            progress.current.store(128, Ordering::Relaxed);
+            progress.total_is_final.store(true, Ordering::Relaxed);
+            progress
+                .phase
+                .store(INDEX_PHASE_ANALYTICS_REBUILD, Ordering::Relaxed);
             let mut watchdog = IndexStallWatchdog::with_abort_policy(
                 tmp.path().to_path_buf(),
                 Duration::from_millis(50),

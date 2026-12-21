@@ -237,7 +237,7 @@ pub fn subsystem_coverage_matrix() -> Vec<SubsystemCoverage> {
                 ProofLevel::Golden,
             ],
             proof_artifacts: &[
-                "src/connector_ingest_diagnostics.rs",
+                "crates/cass-indexer/src/connector_ingest_diagnostics.rs",
                 "tests/connector_cursor.rs",
                 "tests/connector_chatgpt.rs",
                 "tests/connector_claude.rs",

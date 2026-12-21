@@ -84,6 +84,15 @@ fn shared_fixture_enters_storage_without_type_conversion() {
         .insert_conversation_tree(agent_id, None, &conversation)
         .expect("insert shared Conversation without conversion");
 
+    let version: Option<String> = storage
+        .raw()
+        .query_row_map(
+            "SELECT version FROM agents WHERE id = ?1",
+            &[cass_storage::franken_sync::SqliteValue::Integer(agent_id).into()],
+            |row| row.get_typed(0),
+        )
+        .expect("read inserted agent version");
+    assert_eq!(version.as_deref(), Some("fixture"));
     let title: String = storage
         .raw()
         .query_row_map(

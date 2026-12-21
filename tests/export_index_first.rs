@@ -1186,7 +1186,7 @@ fn failed_virtual_db_path_leaves_no_output_file() {
 // =========================================================================
 // 11. Privacy guard: indexed content is redacted by default even when the
 //     source-of-truth is the archive. `password=<value>` assignments hit
-//     GENERIC_SECRET_ASSIGNMENT_PATTERN (src/indexer/redact_secrets.rs) and
+//     GENERIC_SECRET_ASSIGNMENT_PATTERN (crates/cass-indexer/src/indexer/redact_secrets.rs) and
 //     render as `[REDACTED]`; `--include-secrets` opts back into raw output.
 // =========================================================================
 

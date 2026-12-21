@@ -80,7 +80,7 @@ has the four categories present (or an explicit, justified N/A).
 
 ### 2. Command envelopes
 
-- **Home:** `src/robot_budget_envelope.rs`, `src/topology_budget.rs`, and the
+- **Home:** `src/robot_budget_envelope.rs`, `crates/cass-indexer/src/topology_budget.rs`, and the
   robot-output paths in `src/lib.rs` (see [`ROBOT_MODE.md`](ROBOT_MODE.md),
   [`ERROR_CODES.md`](ERROR_CODES.md)).
 - **Happy:** safe next command is classified safe; a complete result yields a
@@ -96,7 +96,7 @@ has the four categories present (or an explicit, justified N/A).
 
 ### 3. Quarantine
 
-- **Home:** `src/indexer/quarantine.rs`.
+- **Home:** `crates/cass-indexer/src/indexer/quarantine.rs`.
 - **Happy:** records group correctly by cause / version / eligibility.
 - **Negative:** retry-eligibility decisions for each cause; incomplete/missing
   metadata is handled (not assumed) and surfaced.

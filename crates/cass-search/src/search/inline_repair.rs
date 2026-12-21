@@ -199,8 +199,26 @@ mod tests {
         let database = tmp.path().join(std::ffi::OsString::from_vec(
             b"archive-\xff.sqlite".to_vec(),
         ));
-        std::fs::write(&database, b"main").unwrap();
-        std::fs::write(wal_path(&database), b"wal").unwrap();
+        use std::os::unix::ffi::OsStrExt;
+        let database_created = match std::fs::write(&database, b"main") {
+            Ok(()) => true,
+            Err(error)
+                if cfg!(target_os = "macos")
+                    && database.to_str().is_none()
+                    && error.raw_os_error() == Some(libc::EILSEQ) =>
+            {
+                false
+            }
+            Err(error) => panic!("write non-UTF-8 archive fixture: {error}"),
+        };
+        let wal = wal_path(&database);
+        assert!(database.to_str().is_none() && wal.to_str().is_none());
+        assert!(database.as_os_str().as_bytes().contains(&0xff));
+        assert!(wal.as_os_str().as_bytes().ends_with(b"-wal"));
+        if !database_created {
+            return;
+        }
+        std::fs::write(&wal, b"wal").unwrap();
         assert_eq!(admit(&database, 7).unwrap().total_bytes, 7);
         assert!(admit(&database, 6).is_err());
     }

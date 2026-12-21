@@ -130,7 +130,7 @@ jq -r '.data[0].files[] |
             crates/cass-viewer-extensions/src/*) category="Viewer extensions" ;;
             crates/cass-connectors/src/connectors/*|src/connectors/*) category="Connectors" ;;
             src/storage/*|crates/cass-storage/src/storage/*) category="Storage" ;;
-            src/indexer/*) category="Indexer" ;;
+            src/indexer/*|crates/cass-indexer/src/indexer/*) category="Indexer" ;;
             src/model/*) category="Model" ;;
             *) category="Other" ;;
         esac

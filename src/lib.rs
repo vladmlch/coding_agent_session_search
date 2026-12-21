@@ -16,6 +16,7 @@ pub use cass_model::{
 
 pub use cass_connectors::{connectors, source_onboarding, sources};
 pub use cass_export::{conversation_view, export};
+pub use cass_indexer::{connector_ingest_diagnostics, indexer, topology_budget};
 pub use cass_pages::{html_export, pages, privacy_exposure};
 pub use cass_search::{
     crash_replay, explainability, policy_registry, query_cost_planner, root_cause_projection,
@@ -26,7 +27,6 @@ pub use cass_storage::__cass_franken_params;
 pub use cass_storage::{bookmarks, franken_sync, raw_mirror, storage};
 pub use cass_viewer_extensions::viewer_extensions;
 
-pub mod connector_ingest_diagnostics;
 #[cfg(unix)]
 pub mod daemon;
 pub mod doctor;
@@ -39,11 +39,9 @@ pub(crate) mod doctor_runs;
 pub(crate) mod doctor_undo;
 mod followup_coordinates;
 mod index_result;
-pub mod indexer;
 pub(crate) mod recipes_robot_docs;
 pub(crate) mod recovery_support_bundle;
 mod timeline_json;
-pub mod topology_budget;
 
 /// Shut down synchronous bridge runtimes cached on the calling thread.
 ///

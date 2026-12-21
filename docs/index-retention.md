@@ -16,7 +16,7 @@ Every message row stores the normalized `content` plus an `extra_json` /
   calls and results straight from the envelope.
 - **`cass.invocations`**: `NormalizedMessage.invocations` is merged into
   `extra.cass.invocations` at ingest (`merge_invocations_into_extra`,
-  `src/indexer/mod.rs`). FAD populates that field with
+  `crates/cass-indexer/src/indexer/mod.rs`). FAD populates that field with
   `{kind, name, call_id?, arguments?}` for each provider's tool calls; the
   merge runs *before* secret redaction, so call names, ids, and arguments
   are redacted like any other archived field. A `cass.invocations` already

@@ -534,17 +534,30 @@ mod path_encoding_tests {
         let second = temp
             .path()
             .join(OsString::from_vec(b"source-\xfe".to_vec()));
-        fs::write(&first, b"first source").unwrap();
+        let first_created = match fs::write(&first, b"first source") {
+            Ok(()) => true,
+            Err(error)
+                if cfg!(target_os = "macos")
+                    && first.to_str().is_none()
+                    && error.raw_os_error() == Some(libc::EILSEQ) =>
+            {
+                false
+            }
+            Err(error) => panic!("write non-UTF-8 source fixture: {error}"),
+        };
         // Lossy encoding would conflate a present source with an absent one.
         assert_ne!(first, second);
+        assert!(first.to_str().is_none() && second.to_str().is_none());
         assert_eq!(first.to_string_lossy(), second.to_string_lossy());
         assert!(serde_json::to_value(&first).is_err());
         assert!(serde_json::to_value(&second).is_err());
-        assert!(fs::metadata(&first).unwrap().is_file());
-        assert_eq!(
-            fs::metadata(&second).unwrap_err().kind(),
-            std::io::ErrorKind::NotFound
-        );
+        if first_created {
+            assert!(fs::metadata(&first).unwrap().is_file());
+            assert_eq!(
+                fs::metadata(&second).unwrap_err().kind(),
+                std::io::ErrorKind::NotFound
+            );
+        }
 
         let malformed = serde_json::json!({
             "producer_contract": CONTRACT, "primary": null, "dependencies": []
@@ -556,8 +569,10 @@ mod path_encoding_tests {
                 assert!(!ledger_matches(&malformed, path, observes_parent, CONTRACT));
             }
         }
-        assert_eq!(fs::read(&first).unwrap(), b"first source");
-        assert!(!second.exists());
+        if first_created {
+            assert_eq!(fs::read(&first).unwrap(), b"first source");
+            assert!(!second.exists());
+        }
     }
 
     #[cfg(unix)]
@@ -572,14 +587,30 @@ mod path_encoding_tests {
         let bad_parent = temp
             .path()
             .join(OsString::from_vec(b"project-\xff".to_vec()));
-        fs::create_dir(&bad_parent).unwrap();
+        let raw_bytes_supported = match fs::create_dir(&bad_parent) {
+            Ok(()) => true,
+            Err(error)
+                if cfg!(target_os = "macos")
+                    && bad_parent.to_str().is_none()
+                    && error.raw_os_error() == Some(libc::EILSEQ) =>
+            {
+                false
+            }
+            Err(error) => panic!("create non-UTF-8 dependency fixture: {error}"),
+        };
         let bad_child = bad_parent.join("chat-messages.json");
         let bad_file = temp
             .path()
             .join(OsString::from_vec(b"source-\xff.jsonl".to_vec()));
-        for path in [&first, &bad_child, &bad_file, &last] {
+        for path in [&first, &last] {
             fs::write(path, b"preserved input").unwrap();
         }
+        if raw_bytes_supported {
+            for path in [&bad_child, &bad_file] {
+                fs::write(path, b"preserved input").unwrap();
+            }
+        }
+        assert!(bad_parent.to_str().is_none() && bad_file.to_str().is_none());
         let parent_before = file_observation(temp.path()).unwrap();
         let first_before = file_observation(&first).unwrap();
         let last_before = file_observation(&last).unwrap();
@@ -597,8 +628,13 @@ mod path_encoding_tests {
         assert!(snapshot.parent_for(&bad_child).is_none());
         assert!(!snapshot.files.contains_key(&bad_child));
         assert!(!snapshot.files.contains_key(&bad_file));
-        for path in [&first, &bad_child, &bad_file, &last] {
+        for path in [&first, &last] {
             assert_eq!(fs::read(path).unwrap(), b"preserved input");
+        }
+        if raw_bytes_supported {
+            for path in [&bad_child, &bad_file] {
+                assert_eq!(fs::read(path).unwrap(), b"preserved input");
+            }
         }
     }
 

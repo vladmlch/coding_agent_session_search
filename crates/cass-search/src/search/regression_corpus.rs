@@ -1,7 +1,7 @@
 // Dead-code tolerated module-wide: this regression corpus is consumed by the
 // integrated golden + E2E gate (.11.5) and the subsystem closeout gate
 // (.15.5); it ties the report's named issue classes to the contract cores
-// and fixture suites already landed under src/search/ and src/indexer/.
+// and fixture suites already landed under crates/cass-search/src/search/ and crates/cass-indexer/src/indexer/.
 #![allow(dead_code)]
 
 //! Regression corpus for the report's named issue classes (bead

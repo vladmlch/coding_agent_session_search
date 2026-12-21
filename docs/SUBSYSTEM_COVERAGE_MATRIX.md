@@ -78,7 +78,7 @@ be silently skipped during closeout.
 - **Owning beads:** .15.1, .3.1, .14.1
 - **Failure modes:** fm-connectors-jsonl-parse-error, fm-connectors-cursor-vscdb-locked, fm-connectors-chatgpt-encrypted-undecipherable
 - **Mandatory proofs:** unit, integration, golden
-- **Proof artifacts:** `src/connector_ingest_diagnostics.rs`, `tests/connector_cursor.rs`, `tests/connector_chatgpt.rs`, `tests/connector_claude.rs`, `tests/connector_codex.rs`
+- **Proof artifacts:** `crates/cass-indexer/src/connector_ingest_diagnostics.rs`, `tests/connector_cursor.rs`, `tests/connector_chatgpt.rs`, `tests/connector_claude.rs`, `tests/connector_codex.rs`
 - **Optional diagnostics:** per-provider live ingest probe
 - **Fixture provenance:** per-provider synthetic session files; encrypted blob is non-decipherable by design
 - **Log expectation:** deterministic --lib result line; per-provider conformance fixtures
@@ -114,7 +114,7 @@ be silently skipped during closeout.
 - **Owning beads:** .1, .4, .11.2, .12.5, .14.4
 - **Failure modes:** fm-indexer-stale-lexical-publish-backups, fm-indexer-tantivy-corrupt-or-stale, fm-indexer-fsvi-vector-orphan, fm-indexer-zero-results-regression, fm-indexer-edge-ngram-mismatch, fm-indexer-double-saturating-sub
 - **Mandatory proofs:** integration, golden
-- **Proof artifacts:** `tests/indexer_tantivy.rs`, `tests/atomic_swap_publish_crash_window.rs`, `crates/cass-search/src/search/regression_corpus.rs`
+- **Proof artifacts:** `tests/indexer_tantivy.rs`, `tests/atomic_swap_publish_crash_window.rs`, `src/search/regression_corpus.rs`
 - **Optional diagnostics:** live publish/backup retention tail
 - **Fixture provenance:** synthetic index trees + crash-window fixtures; SQLite is source of truth
 - **Log expectation:** proof-log over publish/atomic-swap runs; deterministic regression-corpus replay
@@ -150,7 +150,7 @@ be silently skipped during closeout.
 - **Owning beads:** .1, .4, .5, .7, .11.2, .15.2
 - **Failure modes:** fm-search-rrf-fast-unwrap-panic, fm-search-regex-pipe-in-charclass
 - **Mandatory proofs:** unit, integration, golden
-- **Proof artifacts:** `crates/cass-search/src/search/regression_corpus.rs`, `tests/search_pipeline.rs`, `tests/spec_search_determinism.rs`
+- **Proof artifacts:** `src/search/regression_corpus.rs`, `tests/search_pipeline.rs`, `tests/spec_search_determinism.rs`
 - **Optional diagnostics:** live semantic refinement tail
 - **Fixture provenance:** synthetic corpus; query/results stay local
 - **Log expectation:** deterministic regression-corpus + determinism spec result lines

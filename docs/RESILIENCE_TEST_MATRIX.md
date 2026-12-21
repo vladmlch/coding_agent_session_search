@@ -216,7 +216,7 @@ A bead may be closed only when:
 ## Notes on the seeded contract cores
 
 Epics 1, 3, 4, 5, 7, 9, 10 already have their pure contract/classifier cores
-landed under `crates/cass-search/src/search/` (and `src/indexer/`, `src/root_cause_taxonomy.rs`)
+landed under `crates/cass-search/src/search/` (and `crates/cass-indexer/src/indexer/`, `src/root_cause_taxonomy.rs`)
 with `unit` + `golden` proofs green. For each, the **surface-wiring slice**
 (into `lib.rs` status/health/triage/search-meta/view/pack, or the TUI) is the
 remaining work and carries the `e2e` + `logs` mandatory proofs in the table

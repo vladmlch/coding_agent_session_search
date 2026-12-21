@@ -19,12 +19,15 @@ EXPECTED = frozenset({
     "crates/cass-storage/src/raw_mirror/policy_tests.rs",
     "crates/cass-storage/src/raw_mirror/retention.rs",
     "crates/cass-storage/src/raw_mirror/retention_tests.rs",
+    "crates/cass-indexer/src/indexer/gh473_tests.rs",
+    "crates/cass-indexer/src/indexer/gh494_tests.rs",
 })
 ROOTS = (
     "crates/cass-connectors/src",
     "crates/cass-storage/src",
     "crates/cass-viewer-extensions/src",
     "crates/cass-search/src",
+    "crates/cass-indexer/src",
 )
 PLAIN_STR_RE = re.compile(r'^"([^"\\]*)"$')
 
@@ -267,7 +270,7 @@ def check(repo: Path, rustfmt: str | None = None) -> int:
                 print(output, file=sys.stderr)
     if failed:
         return failed
-    print("INCLUDE_FORMAT=8 PASS")
+    print("INCLUDE_FORMAT=10 PASS")
     return 0
 
 

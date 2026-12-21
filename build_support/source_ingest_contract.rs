@@ -865,6 +865,9 @@ checksum = "same-name-dependency"
             "crates/cass-pages/src/html_exporter/parser.rs",
             "crates/cass-pages/src/nested/html_export/renderer.rs",
             "crates/cass-export/src/export.rs",
+            "crates/cass-viewer-bridge/src/viewer_bridge/revisions.rs",
+            "crates/cass-indexer/src/indexer/redact_secrets.rs",
+            "crates/cass-indexer/src/connector_ingest_diagnostics.rs",
         ] {
             let before = fixture.stream(&[]);
             fixture.write(path, b"producer-v1");

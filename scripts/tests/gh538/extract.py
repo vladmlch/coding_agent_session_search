@@ -47,6 +47,8 @@ class Extraction:
     def physical_path(path, baseline=False):
         if not baseline and path.startswith("src/raw_mirror/"):
             return "crates/cass-storage/" + path
+        if not baseline and path.startswith("src/indexer/"):
+            return "crates/cass-indexer/" + path
         return path
 
     def source(self, path, baseline=False):

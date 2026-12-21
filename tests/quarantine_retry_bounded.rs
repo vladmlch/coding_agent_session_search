@@ -3,7 +3,7 @@
 //!
 //! Satisfies the `docs/RESILIENCE_TEST_MATRIX.md` Epic-3 row "Bounded retry for
 //! eligible entries → integration (no unbounded growth)". The unit tests in
-//! `src/indexer/quarantine_retry.rs` cover the eligibility gate in-process;
+//! `crates/cass-indexer/src/indexer/quarantine_retry.rs` cover the eligibility gate in-process;
 //! these tests drive the **real durable `QuarantineState` save/load cycle** —
 //! the resume checkpoint — across multiple passes through the production
 //! `execute_retry`, proving two things the matrix calls out:

@@ -478,7 +478,7 @@ pub fn notify_committed_change_with_retention(
     }
 }
 
-/// Ingest hook used by `src/indexer/mod.rs` (same style as the Task-7a
+/// Ingest hook used by `crates/cass-indexer/src/indexer/mod.rs` (same style as the Task-7a
 /// facts publication): runs [`notify_committed_change`] after the ingest
 /// commit and never fails the pass — a missed pass only leaves the journal
 /// uncompacted, which still replays correctly.

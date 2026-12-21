@@ -112,12 +112,12 @@ Removed in place (no further whole-file deletions):
 - `crates/cass-search/src/search/embedder_registry.rs` — `external` is no longer a selectable provider; unrecognized/legacy values fall back to local policy
 - `crates/cass-search/src/search/semantic_manifest.rs` — `is_external_identity` moved here; legacy external identities detected for provenance
 - `crates/cass-search/src/search/asset_state.rs` + status/doctor/health/state/triage serializers — tiers now emit `legacy_external_embedding_space`, and the shared introspect schema declares it
-- `src/indexer/semantic/engine.rs` + callers — `crate::search::external_embedder::CancelCheck` replaced by a local semantic `CancelCheck`; `check_external_cancelled` → `check_cancelled`, `external_cancelled` → general field
+- `crates/cass-indexer/src/indexer/semantic/engine.rs` + callers — `crate::search::external_embedder::CancelCheck` replaced by a local semantic `CancelCheck`; `check_external_cancelled` → `check_cancelled`, `external_cancelled` → general field
 - `src/search_service.rs`, `src/search_service/semantic.rs` — `--semantic-embedder external` still parses (help marks it REMOVED) and refuses startup with a removed-command envelope; the `external` status branch deleted
 - `src/search_service/mcp.rs` — `EXTERNAL_INSTRUCTIONS` deleted; instructions state `cass_semantic_search` sends no queries to external services; tool metadata is `readOnlyHint: true`, `openWorldHint: false`
 - `src/lib.rs` — value-aware `REMOVED_FLAGS` entry rejects `--embedder external` with local alternatives; ten `CASS_EXTERNAL_EMBEDDING*` env vars reported `deprecated-ignored`; `CASS_SEMANTIC_EMBEDDER=external` ignored in favour of canonical local selection; external backfill validation and model-revision branches deleted
 - `src/schedule.rs` — legacy `external` quality policy treated as unknown → local MiniLM probe; fast scheduled backfill uses `hash`
-- `src/indexer/mod.rs`, `src/indexer/semantic.rs`, `src/indexer/semantic/delegate*.rs`, `src/indexer/semantic/engine/replay_cache.rs`, `src/indexer/semantic/unchanged*` — external admission/cancellation plumbing removed or renamed; cancellation tests rewritten against the local `hash` embedder (no HTTP fixture)
+- `crates/cass-indexer/src/indexer/mod.rs`, `crates/cass-indexer/src/indexer/semantic.rs`, `crates/cass-indexer/src/indexer/semantic/delegate*.rs`, `crates/cass-indexer/src/indexer/semantic/engine/replay_cache.rs`, `crates/cass-indexer/src/indexer/semantic/unchanged*` — external admission/cancellation plumbing removed or renamed; cancellation tests rewritten against the local `hash` embedder (no HTTP fixture)
 - `tests/golden/robot/*`, `tests/fixtures/cli_contract/introspect.json` — regenerated: `--embedder` description lists only local providers; semantic tier payloads and their introspect schemas carry `legacy_external_embedding_space`
 
 Kept per the brief: `EmbedderChoice::External` remains a clap value whose
@@ -398,7 +398,7 @@ Machine: macOS (Darwin arm64, Apple Silicon). Rust nightly-2026-08-31 (pinned).
 || 2026-11-04 | `cargo fmt --check` | ok |
 || 2026-11-04 | `cargo clippy --all-targets --all-features -- -D warnings` | lint-clean on compiled targets; 3 pre-existing diagnostics fixed (2 test files). `--locked` re-run blocked by machine-level disk-full (`os error 28`, 116Mi free on /) — no lint emitted before I/O failure |
 || 2026-11-04 | `cargo test --test cli_robot` | 324 passed, 1 pre-existing failure: `html_export_aliases_route_to_export_html_command` — depends on ambient default data dir (fixture must be pre-indexed); identical on HEAD (see Task 2 journal row) |
-|| 2026-11-04 | `cargo test --test spec_exit_codes_documented` | pre-existing failure `every_documented_exit_code_is_emitted`: capabilities documents exit 70 (index stall watchdog, `src/indexer/checkpoint_deadline.rs`), but the spec's `SOURCES` list (lib.rs + doctor*.rs) has never included the emitting file — unemitted={70} on HEAD too |
+|| 2026-11-04 | `cargo test --test spec_exit_codes_documented` | pre-existing failure `every_documented_exit_code_is_emitted`: capabilities documents exit 70 (index stall watchdog, `crates/cass-indexer/src/indexer/checkpoint_deadline.rs`), but the spec's `SOURCES` list (lib.rs + doctor*.rs) has never included the emitting file — unemitted={70} on HEAD too |
 || 2026-11-04 | `cargo test --test spec_starter_workflows_drift --test spec_recommended_commands_drift --test spec_mistake_recoveries_contract --test spec_robot_docs_topics --test spec_introspect_envelope_completeness --test spec_introspect_schema_integrity --test spec_aliases_resolve --test spec_auto_correction_contracts` | ok |
 
 ## Task 8 — fleet/release-verify/upgrade/update machinery removed (2026-11-04)

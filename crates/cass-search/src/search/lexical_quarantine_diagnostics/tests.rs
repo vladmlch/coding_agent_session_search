@@ -101,25 +101,44 @@ fn non_utf8_inventory_paths_degrade_to_serializable_incomplete_report() {
     let mut bytes = b"cass-data-".to_vec();
     bytes.push(0xff);
     let data = root.path().join(OsString::from_vec(bytes));
-    fs::create_dir(&data).unwrap();
-    bundle(&data, "000001", false);
+    let data_created = match fs::create_dir(&data) {
+        Ok(()) => true,
+        Err(error)
+            if cfg!(target_os = "macos")
+                && data.to_str().is_none()
+                && error.raw_os_error() == Some(libc::EILSEQ) =>
+        {
+            false
+        }
+        Err(error) => panic!("create non-UTF-8 diagnostics fixture: {error}"),
+    };
+    assert!(data.to_str().is_none());
+    assert!(serde_json::to_value(&data).is_err());
+    if data_created {
+        bundle(&data, "000001", false);
+    }
 
     let report = collect(&data);
     assert!(!report.complete);
     assert!(report.inventory.is_none());
     assert!(report.next_safe_argv.is_none());
     assert!(!report.cleanup_apply_allowed);
+    let expected_warning = if data_created {
+        "cannot be represented in structured diagnostics"
+    } else {
+        "Rebuild-quarantine inventory unavailable"
+    };
     assert!(
         report
             .warnings
             .iter()
-            .any(|warning| warning.contains("cannot be represented in structured diagnostics"))
+            .any(|warning| warning.contains(expected_warning))
     );
     let encoded = serde_json::to_string(&report).unwrap();
     assert!(encoded.contains("\"complete\":false"));
     assert!(!encoded.contains("private failure"));
     let text = report.human_lines().join("\n");
-    assert!(text.contains("cannot be represented in structured diagnostics"));
+    assert!(text.contains(expected_warning));
     assert!(!data.join("index-run.lock").exists());
 }
 

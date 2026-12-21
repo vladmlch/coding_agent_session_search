@@ -130,6 +130,14 @@ def source_identity(path):
         return "viewer_extensions", "canonical"
     if normalized.endswith("crates/cass-search/src/lib.rs"):
         return "search", "canonical"
+    if normalized.endswith("crates/cass-pages/src/lib.rs"):
+        return "pages", "canonical"
+    if normalized.endswith("crates/cass-export/src/lib.rs"):
+        return "export", "canonical"
+    if normalized.endswith("crates/cass-viewer-bridge/src/lib.rs"):
+        return "viewer_bridge", "canonical"
+    if normalized.endswith("crates/cass-indexer/src/lib.rs"):
+        return "indexer", "canonical"
     if normalized == "src/lib.rs":
         return None, "ambiguous"
     if re.search(r"(?:^|/)crates/[^/]+/src/lib\.rs$", normalized):
@@ -154,6 +162,14 @@ def exe_identity(exe):
         return "viewer_extensions"
     if base.startswith("cass_search-"):
         return "search"
+    if base.startswith("cass_pages-"):
+        return "pages"
+    if base.startswith("cass_export-"):
+        return "export"
+    if base.startswith("cass_viewer_bridge-"):
+        return "viewer_bridge"
+    if base.startswith("cass_indexer-"):
+        return "indexer"
     return None
 
 try:
@@ -211,7 +227,7 @@ for line in lines:
 if current is not None:
     blocks.append(current)
 
-required = ["root", "model", "connectors", "storage", "support", "viewer_extensions", "search"]
+required = ["root", "model", "connectors", "storage", "support", "viewer_extensions", "search", "pages", "export", "viewer_bridge", "indexer"]
 seen = {name: [] for name in required}
 for block in blocks:
     if block["identity"] in seen:
@@ -232,7 +248,7 @@ if errors:
     for error in errors:
         print(f"gate: {error}", file=sys.stderr)
     sys.exit(1)
-print("WORKSPACE_LIBS=root,model,connectors,storage,support,viewer_extensions,search")
+print("WORKSPACE_LIBS=root,model,connectors,storage,support,viewer_extensions,search,pages,export,viewer_bridge,indexer")
 PY
 }
 
@@ -613,10 +629,10 @@ collect_ubs_default_filesets() {
         ["crates/cass-connectors/src/connectors/codex/source_budget/recovery/resume_tests.rs"]=1
         ["crates/cass-connectors/src/connectors/codex/source_budget/recovery/tests.rs"]=1
         ["crates/cass-connectors/src/connectors/codex/source_budget/tests.rs"]=1
-        ["src/indexer/gh473_tests.rs"]=1
-        ["src/indexer/gh494_tests.rs"]=1
-        ["src/indexer/lexical_generation/cleanup_tests.rs"]=1
-        ["src/indexer/semantic/shard_publication_tests.rs"]=1
+        ["crates/cass-indexer/src/indexer/gh473_tests.rs"]=1
+        ["crates/cass-indexer/src/indexer/gh494_tests.rs"]=1
+        ["crates/cass-indexer/src/indexer/lexical_generation/cleanup_tests.rs"]=1
+        ["crates/cass-indexer/src/indexer/semantic/shard_publication_tests.rs"]=1
         ["crates/cass-storage/src/raw_mirror/policy_tests.rs"]=1
         ["crates/cass-storage/src/raw_mirror/retention_tests.rs"]=1
         ["src/cli_root/gh494_repair_tests.rs"]=1

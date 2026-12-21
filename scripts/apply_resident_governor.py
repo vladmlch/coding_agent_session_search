@@ -9,7 +9,7 @@ AFTER Rust tests/checks pass. No branch, force push, dependency edit or deletion
 from pathlib import Path
 import hashlib
 
-PATH = Path('src/indexer/responsiveness.rs')
+PATH = Path('crates/cass-indexer/src/indexer/responsiveness.rs')
 EDITS = [
     ('use std::collections::VecDeque;\n', 'mod resident;\n\nuse std::collections::VecDeque;\n'),
     ('    fn run(&self) {\n        loop {\n            self.step_once();',

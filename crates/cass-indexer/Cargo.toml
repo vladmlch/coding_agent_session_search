@@ -1,0 +1,59 @@
+[package]
+name = "cass-indexer"
+version = "0.11.0"
+edition = "2024"
+description = "CASS Wave 3.5 extracted indexer crate"
+license-file = "../../LICENSE"
+publish = false
+
+[features]
+default = []
+test-support = []
+
+[dependencies]
+cass-model.workspace = true
+cass-connectors.workspace = true
+cass-storage.workspace = true
+cass-viewer-extensions.workspace = true
+cass-search.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+chrono.workspace = true
+crc32fast.workspace = true
+crossbeam-channel.workspace = true
+dirs.workspace = true
+dotenvy.workspace = true
+dunce.workspace = true
+franken-agent-detection.workspace = true
+frankensearch.workspace = true
+fs2.workspace = true
+glob.workspace = true
+half.workspace = true
+indicatif = "0.18.4"
+libc.workspace = true
+notify = "8.2.0"
+rand.workspace = true
+rayon.workspace = true
+rusqlite.workspace = true
+same-file.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+walkdir.workspace = true
+xxhash-rust.workspace = true
+
+[dev-dependencies]
+cass-model = { workspace = true, features = ["test-support"] }
+cass-connectors = { workspace = true, features = ["test-support"] }
+cass-storage = { workspace = true, features = ["test-support"] }
+cass-viewer-extensions = { workspace = true, features = ["test-support"] }
+cass-search = { workspace = true, features = ["test-support"] }
+hex.workspace = true
+ring.workspace = true
+serial_test.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
