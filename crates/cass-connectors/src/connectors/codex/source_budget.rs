@@ -750,8 +750,15 @@ fn enrich_merged_thread(
     progress_tick: Option<&(dyn Fn() + Send + Sync)>,
     rejected_segment: &mut Option<PathBuf>,
 ) -> Result<()> {
-    for path in thread_paths {
-        match super::augment_modern_codex_source(conversation, path, progress_tick) {
+    let mut ordering = super::AugmentOrdering::default();
+    for (segment_index, path) in thread_paths.iter().enumerate() {
+        match super::augment_modern_codex_source_with_ordering(
+            conversation,
+            path,
+            progress_tick,
+            &mut ordering,
+            segment_index,
+        ) {
             Ok(()) => {}
             Err(error) => {
                 *rejected_segment = Some(path.clone());
@@ -768,7 +775,13 @@ fn enrich_merged_thread(
                     && admission.limits.for_path(path) > MAX_AUGMENT_ROLLOUT_BYTES
                 {
                     snapshot.validate(path)?;
-                    snapshot.enrich_path(conversation, path, progress_tick)?;
+                    snapshot.enrich_path_with_ordering(
+                        conversation,
+                        path,
+                        progress_tick,
+                        &mut ordering,
+                        segment_index,
+                    )?;
                 } else {
                     return Err(error);
                 }

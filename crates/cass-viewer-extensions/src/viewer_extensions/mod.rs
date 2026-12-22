@@ -50,6 +50,7 @@
 //! bounded per-batch transactions, idempotent on the publishers' revision
 //! keys, and a single end-of-run journal notify owned by the caller.
 pub mod backfill;
+pub(crate) mod canonical;
 pub mod changes;
 pub mod extra;
 pub mod facts;

@@ -1,5 +1,10 @@
 use super::*;
 
+#[cfg(not(test))]
+use cass_model::dependency_pin_correlation::build_metadata::current as current_build_metadata;
+#[cfg(test)]
+use cass_model::dependency_pin_correlation::build_metadata::current_for_unit_test as current_build_metadata;
+
 #[cfg(test)]
 pub(in crate::indexer) fn reset_storage(storage: &FrankenStorage) -> Result<()> {
     // Wrap the canonical-table reset in an immediate write transaction so
@@ -235,7 +240,7 @@ pub(in crate::indexer) fn reindex_paths_with_semantic_delta(
                 tracing::info!(target: "coding_agent_search::indexer::watch_reindex",
                     ?kind,
                     scan_root = %root.path.display(),
-                    "skipping unchanged explicit watch-once root already covered by last_indexed_at"
+                    "skipping unchanged explicit watch-once root covered by a per-source publication receipt"
                 );
                 continue;
             }
@@ -1032,6 +1037,59 @@ pub(in crate::indexer) fn reindex_paths_with_semantic_delta(
     }
 }
 
+fn explicit_watch_once_discovered_source(
+    kind: ConnectorKind,
+    root: &ScanRoot,
+) -> Option<(DiscoveredSourceFile, ScanContext)> {
+    let connector = kind.create_connector(None);
+    if !connector.supports_source_boundaries() {
+        return None;
+    }
+    // This is byte-for-byte the context the explicit watch-once scan below
+    // builds for this root. The ledger key deliberately binds the complete
+    // root/mapping provenance, so reconstructing it here — rather than
+    // trusting a path-looking meta row — is what makes the receipt per-source.
+    let ctx = ScanContext::with_roots(root.path.clone(), vec![root.clone()], None);
+    let sources = connector.discover_source_files(&ctx).ok()?;
+    let wanted = dunce::canonicalize(&root.path).unwrap_or_else(|_| root.path.clone());
+    sources
+        .into_iter()
+        .find(|source| {
+            source.required_for_reconstruction
+                && dunce::canonicalize(&source.source_path)
+                    .unwrap_or_else(|_| source.source_path.clone())
+                    == wanted
+        })
+        .map(|source| (source, ctx))
+}
+
+fn persisted_source_ledger_observation(
+    storage: &FrankenStorage,
+    key: &str,
+) -> Result<Option<String>> {
+    storage
+        .raw()
+        .query_map_collect(
+            "SELECT value FROM meta WHERE key = ?1 LIMIT 1",
+            &[ParamValue::from(key)],
+            |row| row.get_typed(0),
+        )
+        .with_context(|| format!("reading source ingest ledger receipt {key}"))
+        .map(|mut rows: Vec<String>| if rows.is_empty() { None } else { rows.pop() })
+}
+
+/// Prove that this explicit watch-once root is already covered by a durable
+/// per-source publication receipt.
+///
+/// The proof is deliberately NOT the global `last_indexed_at` watermark plus
+/// a loose `source_path` row probe. The receipt key binds provider, scan root,
+/// canonical source path, origin and workspace mappings; the receipt value
+/// binds the producer contract and physical evidence for the primary and every
+/// reconstruction dependency (including SQLite sidecars, ctime/inode/size and
+/// nanosecond mtimes). Any missing, malformed or stale part of that proof is
+/// a cache miss: the caller must scan the source. Keeping the historical
+/// function name avoids churn in the internal call graph; the implementation
+/// is the ledger proof required by CASS-029.
 pub(in crate::indexer) fn explicit_watch_once_root_unchanged_after_last_index(
     storage: &FrankenStorage,
     kind: ConnectorKind,
@@ -1040,62 +1098,26 @@ pub(in crate::indexer) fn explicit_watch_once_root_unchanged_after_last_index(
     if !watch_lexical_replay_debt_for_root(storage, kind, root)?.is_empty() {
         return Ok(false);
     }
-    let metadata = match fs::metadata(&root.path) {
-        Ok(metadata) if metadata.is_file() => metadata,
-        _ => return Ok(false),
-    };
-    let Some(modified_at_ms) = metadata
-        .modified()
-        .ok()
-        .and_then(system_time_to_epoch_millis)
-    else {
-        return Ok(false);
-    };
-    let Some(last_indexed_at) = storage.get_last_indexed_at()? else {
-        return Ok(false);
-    };
-    if modified_at_ms > last_indexed_at {
+    if !fs::metadata(&root.path).is_ok_and(|metadata| metadata.is_file()) {
         return Ok(false);
     }
-    // A database-backed source commits into its -wal (or rollback -journal)
-    // without touching the main file, so the main file's mtime alone cannot
-    // prove the source unchanged (GH #502). -shm is excluded: readers rewrite
-    // it, and it holds no committed data.
-    for suffix in ["-wal", "-journal"] {
-        let sidecar = database_path_with_suffix(&root.path, suffix);
-        let sidecar_modified_at_ms = match fs::metadata(&sidecar) {
-            Ok(metadata) => metadata
-                .modified()
-                .ok()
-                .and_then(system_time_to_epoch_millis),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return Ok(false),
-        };
-        match sidecar_modified_at_ms {
-            Some(sidecar_modified_at_ms) if sidecar_modified_at_ms <= last_indexed_at => {}
-            _ => return Ok(false),
-        }
+    let Some((source, ctx)) = explicit_watch_once_discovered_source(kind, root) else {
+        return Ok(false);
+    };
+    let Some(key) = source_ledger_key(&source, &ctx) else {
+        return Ok(false);
+    };
+    let Some(observation) = persisted_source_ledger_observation(storage, &key)? else {
+        return Ok(false);
+    };
+    if !watch_source_ledger::observation_has_watch_publication(&observation) {
+        return Ok(false);
     }
-
-    let source_path = root.path.to_string_lossy();
-    let matches: Vec<i64> = storage
-        .raw()
-        .query_map_collect(
-            "SELECT id
-             FROM conversations
-             WHERE source_id = ?1 AND source_path = ?2
-             LIMIT 1",
-            &[
-                ParamValue::from(root.origin.source_id.as_str()),
-                ParamValue::from(source_path.as_ref()),
-            ],
-            |row| row.get_typed(0),
-        )
-        .with_context(|| {
-            format!(
-                "checking indexed source path freshness for {}",
-                root.path.display()
-            )
-        })?;
-    Ok(!matches.is_empty())
+    let producer_contract =
+        WorkspaceExclusions::from_env()?.bind_contract(current_build_metadata().ingest_contract);
+    Ok(source_ledger_matches_with_contract(
+        &observation,
+        &source,
+        &producer_contract,
+    ))
 }

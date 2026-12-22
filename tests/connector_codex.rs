@@ -1351,3 +1351,72 @@ fn codex_paginated_enrichment_covers_continuation_bytes() {
     assert_eq!(usage["input_tokens"].as_i64(), Some(7));
     assert_eq!(usage["output_tokens"].as_i64(), Some(14));
 }
+
+/// R2/CASS-044: a later segment pass must not discard positions established
+/// for earlier segments. The first segment's second message has no timestamp,
+/// and the continuation appends an `agent_message` (recovered by enrichment,
+/// not the primary parse) with an earlier timestamp; only retained
+/// `(segment, line)` evidence keeps the transcript in raw order.
+#[test]
+fn codex_paginated_enrichment_retains_prior_segment_positions() {
+    let dir = TempDir::new().unwrap();
+    let sessions = dir.path().join("sessions/2026/11/12");
+    fs::create_dir_all(&sessions).unwrap();
+    let cwd = dir.path().join("workspace");
+    fs::create_dir_all(&cwd).unwrap();
+    let cwd_str = cwd.to_str().unwrap();
+    let thread = PAG_THREAD_A;
+    let segment = PAG_SEGMENT_B;
+    let original_path = sessions.join(format!("rollout-2026-11-12T22-40-18-{thread}.jsonl"));
+    let continuation_path = sessions.join(format!(
+        "rollout-2026-11-12T22-47-12-{thread}_{segment}.jsonl"
+    ));
+    let session_meta = |timestamp| {
+        format!(
+            r#"{{"type":"session_meta","timestamp":"{timestamp}","payload":{{"id":"{thread}","session_id":"{thread}","cwd":"{cwd_str}","history_mode":"paginated","originator":"codex-tui","source":"cli"}}}}"#
+        )
+    };
+    fs::write(
+        &original_path,
+        format!(
+            "{}\n{}\n{}\n",
+            session_meta("2026-11-12T21:40:18Z"),
+            r#"{"type":"response_item","timestamp":"2026-11-12T21:40:20Z","payload":{"type":"message","role":"user","content":"segment-one timestamped first"}}"#,
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":"segment-one missing timestamp second"}}"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        &continuation_path,
+        format!(
+            "{}\n{}\n",
+            session_meta("2026-11-12T21:47:12Z"),
+            r#"{"type":"event_msg","timestamp":"2026-11-12T21:39:00Z","payload":{"type":"agent_message","message":"segment-two appended despite earlier timestamp"}}"#
+        ),
+    )
+    .unwrap();
+    let ctx = ScanContext::with_roots(
+        dir.path().to_path_buf(),
+        vec![ScanRoot::local(dir.path().to_path_buf())],
+        None,
+    );
+
+    let convs = CodexConnector::new()
+        .scan(&ctx)
+        .expect("merged-thread scan must retain cross-segment raw ordering");
+    assert_eq!(convs.len(), 1);
+    let texts: Vec<&str> = convs[0]
+        .messages
+        .iter()
+        .map(|message| message.content.as_str())
+        .filter(|text| text.contains("segment-"))
+        .collect();
+    assert_eq!(
+        texts,
+        vec![
+            "segment-one timestamped first",
+            "segment-one missing timestamp second",
+            "segment-two appended despite earlier timestamp",
+        ]
+    );
+}

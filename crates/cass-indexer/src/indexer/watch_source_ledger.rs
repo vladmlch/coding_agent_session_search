@@ -449,7 +449,7 @@ impl WatchSourceLedger {
     }
 }
 
-fn observation_has_watch_publication(observation: &str) -> bool {
+pub(in crate::indexer) fn observation_has_watch_publication(observation: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(observation)
         .ok()
         .is_some_and(|value| value["watch_published"].as_bool() == Some(true))

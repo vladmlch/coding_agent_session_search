@@ -1430,25 +1430,89 @@ fn explicit_watch_once_freshness_counts_committed_sqlite_sidecars() {
         explicit_watch_once_root_unchanged_after_last_index(&storage, ConnectorKind::Devin, &root)
             .unwrap()
     };
+    let write_receipt = || {
+        let ctx = ScanContext::with_roots(source.clone(), vec![root.clone()], None);
+        let discovered = DiscoveredSourceFile::new(
+            "devin",
+            &root,
+            source.clone(),
+            cass_connectors::connectors::DiscoveredSourceRole::PrimarySessionLog,
+            true,
+        )
+        .with_fs_metadata();
+        let key = source_ledger_key(&discovered, &ctx).expect("Unicode fixture path");
+        let mut dependencies = vec![source_file_observation(tmp.path()).expect("parent evidence")];
+        for suffix in ["-wal", "-journal"] {
+            dependencies.push(
+                source_file_observation(&database_path_with_suffix(&source, suffix))
+                    .expect("sidecar evidence"),
+            );
+        }
+        let observation = serde_json::json!({
+            "primary": source_file_observation(&source).expect("source evidence"),
+            "dependencies": dependencies,
+            "producer_contract": WorkspaceExclusions::from_env()
+                .unwrap()
+                .bind_contract(
+                    cass_model::dependency_pin_correlation::build_metadata::current_for_unit_test()
+                        .ingest_contract,
+                ),
+            "watch_published": true,
+        })
+        .to_string();
+        storage
+            .raw()
+            .execute_compat(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, ?2)",
+                &[
+                    ParamValue::from(key.as_str()),
+                    ParamValue::from(observation),
+                ],
+            )
+            .unwrap();
+    };
 
-    // Negative control: nothing newer than the last index keeps the fast path.
-    assert!(unchanged(), "an unchanged database must skip");
+    // CASS-029: the global conversation row and last_indexed_at marker are not
+    // proof. A complete per-source receipt is required before any skip.
+    assert!(!unchanged(), "a missing per-source receipt must scan");
+    write_receipt();
+    assert!(
+        unchanged(),
+        "an unchanged database with a matching receipt must skip"
+    );
+
+    // Creating any file in an observed parent is conservative retry evidence.
+    // Once that shape is receipted, rewriting -shm bytes or mtimes remains
+    // irrelevant because -shm carries no committed database payload.
     let shm = database_path_with_suffix(&source, "-shm");
     std::fs::write(&shm, b"reader index").unwrap();
     set_mtime(&shm, indexed_at + 60_000);
     assert!(
+        !unchanged(),
+        "a newly appearing parent entry must be re-read"
+    );
+    write_receipt();
+    set_mtime(&shm, indexed_at + 120_000);
+    assert!(
         unchanged(),
         "a reader-rewritten -shm is not a source change"
     );
+
     let wal = database_path_with_suffix(&source, "-wal");
     std::fs::write(&wal, b"old frames").unwrap();
     set_mtime(&wal, indexed_at - 30_000);
-    assert!(unchanged(), "a WAL already covered by the last index skips");
+    assert!(!unchanged(), "a newly appearing WAL must be re-read");
+    write_receipt();
+    assert!(unchanged(), "a WAL covered by the source receipt skips");
 
-    // The bug: a WAL-only commit after the last index, main file untouched.
+    // The bug: a WAL-only commit after the source receipt, main file untouched.
     set_mtime(&wal, indexed_at + 1);
     assert!(!unchanged(), "a committed WAL append must be re-read");
     set_mtime(&wal, indexed_at - 30_000);
+    assert!(
+        unchanged(),
+        "restoring the exact receipted WAL stamp is not observable new evidence"
+    );
     let journal = database_path_with_suffix(&source, "-journal");
     std::fs::write(&journal, b"rollback journal").unwrap();
     set_mtime(&journal, indexed_at + 1);
@@ -1521,8 +1585,8 @@ fn reindex_paths_watch_once_skips_unchanged_indexed_file() {
         .unwrap()
     };
     assert!(
-        !before_last_indexed_marker,
-        "indexed files without a settled last_indexed_at marker must still flow through watch-once ingest"
+        before_last_indexed_marker,
+        "CASS-029: a verified per-source publication receipt, not the global last_indexed_at marker, authorizes the skip"
     );
 
     storage
