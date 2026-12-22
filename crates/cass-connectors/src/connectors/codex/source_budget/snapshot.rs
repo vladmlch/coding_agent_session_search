@@ -67,12 +67,29 @@ impl SourceSnapshot {
         path: &Path,
         progress_tick: Option<&(dyn Fn() + Send + Sync)>,
     ) -> Result<()> {
+        let mut ordering = super::super::AugmentOrdering::default();
+        self.enrich_path_with_ordering(conversation, path, progress_tick, &mut ordering, 0)
+    }
+
+    pub(super) fn enrich_path_with_ordering(
+        &self,
+        conversation: &mut super::NormalizedConversation,
+        path: &Path,
+        progress_tick: Option<&(dyn Fn() + Send + Sync)>,
+        ordering: &mut super::super::AugmentOrdering,
+        segment_index: usize,
+    ) -> Result<()> {
         self.validate(path)?;
         let mut file = &self.file;
         file.rewind().context("rewind admitted Codex source")?;
         let mut reader = BufReader::new(file.take(self.before.len()));
-        let consumed =
-            super::super::augment_modern_codex_reader(conversation, progress_tick, &mut reader)?;
+        let consumed = super::super::augment_modern_codex_reader_with_ordering(
+            conversation,
+            progress_tick,
+            &mut reader,
+            ordering,
+            segment_index,
+        )?;
         if consumed != self.before.len() {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,

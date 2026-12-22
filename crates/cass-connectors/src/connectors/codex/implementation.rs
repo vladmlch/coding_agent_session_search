@@ -103,6 +103,158 @@ const AUGMENT_HEARTBEAT_LINE_STRIDE: usize = 1024;
 /// a growing source must not turn the second pass into an unbounded stream.
 const MAX_AUGMENT_ROLLOUT_BYTES: u64 = 100 * 1024 * 1024;
 
+/// Authoritative position of one raw record within the ordered segments of a
+/// merged Codex thread. `segment` is the caller's thread-path ordinal; `line`
+/// is the one-based JSONL line inside that segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct RawStreamPosition {
+    segment: usize,
+    line: usize,
+}
+
+/// Cross-pass ordering evidence for one merged-thread enrichment. Messages are
+/// keyed by the raw-record bytes they carry rather than by vector index: the
+/// ordering permutation below intentionally makes those indices unstable.
+#[derive(Debug, Default)]
+struct AugmentOrdering {
+    positions: HashMap<[u8; 32], RawStreamPosition>,
+    message_positions: HashMap<ModernCodexMessageSignature, RawStreamPosition>,
+}
+
+impl AugmentOrdering {
+    fn record_position(&mut self, raw_signature: [u8; 32], segment: usize, line: usize) {
+        let position = RawStreamPosition { segment, line };
+        self.positions
+            .entry(raw_signature)
+            .and_modify(|existing| {
+                if position < *existing {
+                    *existing = position;
+                }
+            })
+            .or_insert(position);
+    }
+
+    fn record_message_position(
+        &mut self,
+        signature: &ModernCodexMessageSignature,
+        segment: usize,
+        line: usize,
+    ) {
+        let position = RawStreamPosition { segment, line };
+        self.message_positions
+            .entry(signature.clone())
+            .and_modify(|existing| {
+                if position < *existing {
+                    *existing = position;
+                }
+            })
+            .or_insert(position);
+    }
+
+    fn position_for(&self, message: &NormalizedMessage) -> Option<RawStreamPosition> {
+        self.positions
+            .get(&modern_codex_raw_signature(&message.extra))
+            .copied()
+            .or_else(|| {
+                self.message_positions
+                    .get(&modern_codex_message_signature(message))
+                    .copied()
+            })
+    }
+}
+
+/// One total-order key. `subslot` anchors an unpositioned message beside the
+/// positioned record it followed (or, at the front, the record it preceded);
+/// `input_index` is the final unique tie-breaker. Because every message maps
+/// into this single tuple space, `sort_by_key` cannot observe the cyclic
+/// mixed-`Some`/`None` comparator that driftsort rejects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct AugmentOrderKey {
+    segment: usize,
+    line: usize,
+    subslot: i128,
+    input_index: usize,
+}
+
+fn augment_order_key(
+    position: RawStreamPosition,
+    subslot: i128,
+    input_index: usize,
+) -> AugmentOrderKey {
+    AugmentOrderKey {
+        segment: position.segment,
+        line: position.line,
+        subslot,
+        input_index,
+    }
+}
+
+fn unattached_order_key(input_index: usize) -> AugmentOrderKey {
+    AugmentOrderKey {
+        segment: usize::MAX,
+        line: usize::MAX,
+        subslot: 0,
+        input_index,
+    }
+}
+
+fn order_offset(offset: usize) -> i128 {
+    i128::try_from(offset).unwrap_or(i128::MAX)
+}
+
+fn augmentation_order_keys(
+    messages: &[NormalizedMessage],
+    ordering: &AugmentOrdering,
+) -> Vec<AugmentOrderKey> {
+    let positions = messages
+        .iter()
+        .map(|message| ordering.position_for(message))
+        .collect::<Vec<_>>();
+    let Some(first_anchor) = positions.iter().position(Option::is_some) else {
+        return (0..messages.len()).map(unattached_order_key).collect();
+    };
+
+    let mut keys = vec![None; messages.len()];
+    let first_position = positions[first_anchor].expect("first anchor exists");
+    for index in 0..first_anchor {
+        keys[index] = Some(augment_order_key(
+            first_position,
+            -order_offset(first_anchor - index),
+            index,
+        ));
+    }
+
+    let mut last_anchor = None;
+    for index in first_anchor..messages.len() {
+        if let Some(position) = positions[index] {
+            keys[index] = Some(augment_order_key(position, 0, index));
+            last_anchor = Some((index, position));
+        } else if let Some((anchor_index, position)) = last_anchor {
+            keys[index] = Some(augment_order_key(
+                position,
+                order_offset(index - anchor_index),
+                index,
+            ));
+        }
+    }
+    keys.into_iter()
+        .map(|key| key.expect("every message receives an order key"))
+        .collect()
+}
+
+fn order_conversation_messages(messages: &mut Vec<NormalizedMessage>, ordering: &AugmentOrdering) {
+    let keys = augmentation_order_keys(messages, ordering);
+    let mut order = (0..messages.len()).collect::<Vec<_>>();
+    order.sort_by_key(|index| keys[*index]);
+    let mut message_slots = messages.drain(..).map(Some).collect::<Vec<_>>();
+    messages.extend(order.into_iter().map(|index| {
+        message_slots[index]
+            .take()
+            .expect("each message permutation index is consumed once")
+    }));
+    reindex_messages(messages);
+}
+
 // TODO(gh373/oeu5a follow-up): this function is a full second parse of every
 // rollout — `franken_agent_detection`'s scan already read and parsed the same
 // file to produce `conversation`. Merging this enrichment into FAD's primary
@@ -127,6 +279,20 @@ fn augment_modern_codex_source(
     conversation: &mut NormalizedConversation,
     path: &std::path::Path,
     progress_tick: Option<&(dyn Fn() + Send + Sync)>,
+) -> Result<()> {
+    let mut ordering = AugmentOrdering::default();
+    augment_modern_codex_source_with_ordering(conversation, path, progress_tick, &mut ordering, 0)
+}
+
+/// Shared-position form used by merged threads. The segment ordinal is part of
+/// every ordering key, so line numbers that restart at one in each file cannot
+/// interleave records across segment boundaries.
+fn augment_modern_codex_source_with_ordering(
+    conversation: &mut NormalizedConversation,
+    path: &std::path::Path,
+    progress_tick: Option<&(dyn Fn() + Send + Sync)>,
+    ordering: &mut AugmentOrdering,
+    segment_index: usize,
 ) -> Result<()> {
     let compressed = codex_rollouts::is_compressed_rollout(path);
     if !compressed
@@ -157,7 +323,13 @@ fn augment_modern_codex_source(
             codex_rollouts::codex_rollout_byte_budget(),
         )
         .context("decode compressed Codex enrichment source")?;
-        augment_modern_codex_reader(conversation, progress_tick, &mut reader)?;
+        augment_modern_codex_reader_with_ordering(
+            conversation,
+            progress_tick,
+            &mut reader,
+            ordering,
+            segment_index,
+        )?;
     } else {
         if before.len() > MAX_AUGMENT_ROLLOUT_BYTES {
             return Err(source_budget::EnrichmentBudgetExceeded {
@@ -170,7 +342,13 @@ fn augment_modern_codex_source(
         // Never follow appends indefinitely. Consumers receive the conversation
         // only after enrichment and these observable-snapshot checks succeed.
         let mut reader = BufReader::new((&file).take(before.len()));
-        let bytes_read = augment_modern_codex_reader(conversation, progress_tick, &mut reader)?;
+        let bytes_read = augment_modern_codex_reader_with_ordering(
+            conversation,
+            progress_tick,
+            &mut reader,
+            ordering,
+            segment_index,
+        )?;
         if bytes_read != before.len() {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -212,10 +390,22 @@ fn same_rollout_snapshot(
 /// An error may leave this private in-memory conversation partially enriched.
 /// Each public scan route propagates the error before publishing it; do not
 /// clone whole rollouts just to implement an in-memory rollback.
+#[cfg(test)]
 fn augment_modern_codex_reader(
     conversation: &mut NormalizedConversation,
     progress_tick: Option<&(dyn Fn() + Send + Sync)>,
     reader: &mut impl BufRead,
+) -> Result<u64> {
+    let mut ordering = AugmentOrdering::default();
+    augment_modern_codex_reader_with_ordering(conversation, progress_tick, reader, &mut ordering, 0)
+}
+
+fn augment_modern_codex_reader_with_ordering(
+    conversation: &mut NormalizedConversation,
+    progress_tick: Option<&(dyn Fn() + Send + Sync)>,
+    reader: &mut impl BufRead,
+    ordering: &mut AugmentOrdering,
+    segment_index: usize,
 ) -> Result<u64> {
     let mut message_indices_by_signature: HashMap<ModernCodexMessageSignature, usize> =
         conversation
@@ -239,13 +429,10 @@ fn augment_modern_codex_reader(
         .map(|(index, message)| (modern_codex_raw_signature(&message.extra), index))
         .collect();
     // `idx` is a compacted transcript position, not evidence about this raw
-    // rollout. Keep a parallel raw-line position for every message the second
-    // pass can tie to a record. Recovered messages receive their line number
-    // before ordering, so a synthetic zero can never beat an existing record
-    // on a timestamp tie; when both records belong to this rollout their raw
-    // order is authoritative even if one timestamp is absent.
-    let mut raw_record_positions = vec![None::<usize>; conversation.messages.len()];
-    let mut added = false;
+    // rollout. Cross-pass evidence in `ordering` ties every matched or
+    // recovered message to its `(segment, line)` raw position. The final
+    // permutation is a tuple-key sort over that evidence, never a comparator
+    // that mixes positioned and unpositioned messages pairwise.
     let mut line = String::new();
     let mut bytes_read = 0_u64;
     let mut line_no = 0_usize;
@@ -322,6 +509,8 @@ fn augment_modern_codex_reader(
             });
 
         if let Some(existing_index) = existing_index {
+            let prior_message_signature =
+                modern_codex_message_signature(&conversation.messages[existing_index]);
             let existing = &mut conversation.messages[existing_index];
             if merge_modern_codex_tool_call(existing, &message) {
                 message_indices_by_signature
@@ -331,53 +520,36 @@ fn augment_modern_codex_reader(
                         .map(|call_id| (call_id, existing_index)),
                 );
             }
+            let merged_message_signature = modern_codex_message_signature(existing);
             message_indices_by_raw_entry.insert(raw_signature, existing_index);
-            if let Some(position) = raw_record_positions.get_mut(existing_index)
-                && position.is_none_or(|position| line_no < position)
-            {
-                *position = Some(line_no);
-            }
+            ordering.record_position(raw_signature, segment_index, line_no);
+            // Compacted historical rows may carry a skeleton in `extra` rather
+            // than this exact raw record. Bind both the pre-merge and enriched
+            // message identities to the same position so the next merged
+            // segment keeps the authoritative rank established here.
+            ordering.record_message_position(&prior_message_signature, segment_index, line_no);
+            ordering.record_message_position(&merged_message_signature, segment_index, line_no);
             continue;
         }
 
+        ordering.record_position(raw_signature, segment_index, line_no);
+        ordering.record_message_position(&message_signature, segment_index, line_no);
         let message_index = conversation.messages.len();
         conversation.messages.push(message);
-        raw_record_positions.push(Some(line_no));
         let stored = &conversation.messages[message_index];
         message_indices_by_signature.insert(message_signature, message_index);
         message_indices_by_call_id
             .extend(modern_codex_message_call_ids(stored).map(|call_id| (call_id, message_index)));
         message_indices_by_raw_entry.insert(raw_signature, message_index);
-        added = true;
     }
 
-    if added {
-        let mut order = (0..conversation.messages.len()).collect::<Vec<_>>();
-        order.sort_by(|left_index, right_index| {
-            let left = &conversation.messages[*left_index];
-            let right = &conversation.messages[*right_index];
-            if let (Some(left_position), Some(right_position)) = (
-                raw_record_positions[*left_index],
-                raw_record_positions[*right_index],
-            ) {
-                return left_position.cmp(&right_position);
-            }
-            left.created_at
-                .cmp(&right.created_at)
-                .then_with(|| left.idx.cmp(&right.idx))
-                .then_with(|| left_index.cmp(right_index))
-        });
-        let mut message_slots = conversation
+    if conversation.messages.len() > 1
+        && conversation
             .messages
-            .drain(..)
-            .map(Some)
-            .collect::<Vec<_>>();
-        conversation.messages.extend(order.into_iter().map(|index| {
-            message_slots[index]
-                .take()
-                .expect("each message permutation index is consumed once")
-        }));
-        reindex_messages(&mut conversation.messages);
+            .iter()
+            .any(|message| ordering.position_for(message).is_some())
+    {
+        order_conversation_messages(&mut conversation.messages, ordering);
     }
     Ok(bytes_read)
 }
@@ -1277,6 +1449,175 @@ mod tests {
             "a missing timestamp must not jump ahead of the raw record that precedes it"
         );
         assert_eq!(conversation.messages[1].created_at, None);
+        Ok(())
+    }
+
+    #[test]
+    fn augmentation_total_order_accepts_the_mixed_position_counterexample() {
+        let raw_a = transcript_message_record("counterexample-a", Some("2026-06-28T10:00:09.000Z"));
+        let raw_b = transcript_message_record("counterexample-b", Some("2026-06-28T10:00:05.000Z"));
+        let raw_c = transcript_message_record("counterexample-c", Some("2026-06-28T10:00:06.000Z"));
+        let mut ordering = AugmentOrdering::default();
+        ordering.record_position(modern_codex_raw_signature(&raw_a), 0, 5);
+        ordering.record_position(modern_codex_raw_signature(&raw_b), 0, 9);
+        let message_a = modern_codex_message(&raw_a).expect("message a");
+        let message_b = modern_codex_message(&raw_b).expect("message b");
+        let message_c = modern_codex_message(&raw_c).expect("message c");
+        let mut messages = vec![message_a, message_b, message_c];
+
+        let keys = augmentation_order_keys(&messages, &ordering);
+        assert!(keys[0] < keys[1], "raw line 5 precedes raw line 9");
+        assert!(
+            keys[1] < keys[2],
+            "the unpositioned message anchors after its predecessor"
+        );
+        assert!(keys[0] < keys[2]);
+        order_conversation_messages(&mut messages, &ordering);
+        assert_eq!(
+            messages
+                .iter()
+                .map(|message| message.content.as_str())
+                .collect::<Vec<_>>(),
+            vec!["counterexample-a", "counterexample-b", "counterexample-c"]
+        );
+    }
+
+    #[test]
+    fn augmentation_order_key_comparison_is_transitive_for_mixed_positions() {
+        let timestamps = [
+            None,
+            Some("2026-06-28T10:00:05.000Z"),
+            Some("2026-06-28T10:00:06.000Z"),
+            Some("2026-06-28T10:00:09.000Z"),
+        ];
+        // Exhaustively cover every positioned/unpositioned combination for
+        // three messages and every combination of absent/tied/inverted
+        // timestamps. The message timestamp is deliberately irrelevant to the
+        // key; this matrix proves mixed evidence can no longer form the
+        // A < B < C < A cycle rejected by driftsort.
+        for position_mask in 0_u8..8 {
+            for timestamp_case in 0..64_usize {
+                let timestamp_at =
+                    |index| timestamps[(timestamp_case / 4_usize.pow(index as u32)) % 4];
+                let raws = [
+                    transcript_message_record("transitivity-a", timestamp_at(0)),
+                    transcript_message_record("transitivity-b", timestamp_at(1)),
+                    transcript_message_record("transitivity-c", timestamp_at(2)),
+                ];
+                let mut ordering = AugmentOrdering::default();
+                for (index, raw) in raws.iter().enumerate() {
+                    if position_mask & (1 << index) != 0 {
+                        ordering.record_position(
+                            modern_codex_raw_signature(raw),
+                            usize::from(index == 2),
+                            [5, 9, 7][index],
+                        );
+                    }
+                }
+                let messages = raws
+                    .iter()
+                    .map(|raw| modern_codex_message(raw).expect("fixture message"))
+                    .collect::<Vec<_>>();
+                let keys = augmentation_order_keys(&messages, &ordering);
+
+                for a in 0..3 {
+                    assert_eq!(keys[a].cmp(&keys[a]), std::cmp::Ordering::Equal);
+                    for b in 0..3 {
+                        if a != b {
+                            assert_ne!(keys[a], keys[b], "input indexes make every key unique");
+                        }
+                        let ab = keys[a].cmp(&keys[b]);
+                        assert_eq!(keys[b].cmp(&keys[a]), ab.reverse());
+                        for c in 0..3 {
+                            let bc = keys[b].cmp(&keys[c]);
+                            let ac = keys[a].cmp(&keys[c]);
+                            if ab == bc {
+                                assert_eq!(
+                                    ac, ab,
+                                    "transitivity failed for mask {position_mask} case {timestamp_case}: {keys:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn augmentation_multi_segment_positions_survive_later_passes() -> Result<()> {
+        let first =
+            transcript_message_record("segment-one-first", Some("2026-06-28T10:00:10.000Z"));
+        let second_without_timestamp = transcript_message_record("segment-one-second", None);
+        let segment_two_new = transcript_message_record(
+            "segment-two-new-even-though-timestamp-is-earlier",
+            Some("2026-06-28T10:00:01.000Z"),
+        );
+        let mut conversation = conversation_at(std::path::Path::new("merged-thread.jsonl"));
+        // Simulate the primary merged-thread parse providing both segment-one
+        // messages in the wrong order. Enrichment must correct them by raw
+        // stream position even though neither record is newly inserted there.
+        for raw in [&second_without_timestamp, &first] {
+            conversation
+                .messages
+                .push(modern_codex_message(raw).expect("fixture message"));
+        }
+        reindex_messages(&mut conversation.messages);
+
+        let serialize = |records: &[&Value]| {
+            records
+                .iter()
+                .map(|record| serde_json::to_string(record).expect("fixture JSON"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n"
+        };
+        let mut ordering = AugmentOrdering::default();
+        augment_modern_codex_reader_with_ordering(
+            &mut conversation,
+            None,
+            &mut io::Cursor::new(serialize(&[&first, &second_without_timestamp])),
+            &mut ordering,
+            0,
+        )?;
+        assert_eq!(
+            conversation
+                .messages
+                .iter()
+                .map(|message| message.content.as_str())
+                .collect::<Vec<_>>(),
+            vec!["segment-one-first", "segment-one-second"],
+            "segment zero raw order must beat timestamp absence and the incoming compacted order"
+        );
+
+        augment_modern_codex_reader_with_ordering(
+            &mut conversation,
+            None,
+            &mut io::Cursor::new(serialize(&[&segment_two_new])),
+            &mut ordering,
+            1,
+        )?;
+        assert_eq!(
+            conversation
+                .messages
+                .iter()
+                .map(|message| message.content.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "segment-one-first",
+                "segment-one-second",
+                "segment-two-new-even-though-timestamp-is-earlier",
+            ],
+            "the second segment must append after retained segment-zero ranks, not reorder by timestamps"
+        );
+        assert_eq!(
+            conversation
+                .messages
+                .iter()
+                .map(|message| message.idx)
+                .collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
         Ok(())
     }
 
