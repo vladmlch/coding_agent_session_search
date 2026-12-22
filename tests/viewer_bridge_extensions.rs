@@ -704,11 +704,14 @@ fn fixup_parent_links_lookup_cost_is_index_served() -> Result<()> {
 
     // The facts table's `parent_conversation_id` carries a real FK to
     // conversations(id) and ensure_schema enables FK enforcement, so the
-    // parent conversations the fixup links to must exist.
+    // parent conversations the fixup links to must exist. The just-published
+    // parent must also carry the external id passed to the fixup: production
+    // re-evaluates the sole-current-match rule against canonical rows.
+    let parent_external_id = "/cost/dir/evid-7.jsonl";
     for (id, external_id, source_path) in [
         (
             900_001_i64,
-            "cost-parent-1",
+            parent_external_id,
             "/cost/dir/cost-parent-1.jsonl",
         ),
         (
@@ -725,7 +728,6 @@ fn fixup_parent_links_lookup_cost_is_index_served() -> Result<()> {
         )?;
     }
 
-    let parent_external_id = "/cost/dir/evid-7.jsonl";
     // The fixup must still find the one real child (correctness gate for
     // the timed path — a vacuous probe-fest would pass the timing alone).
     let claimed =
@@ -811,6 +813,16 @@ fn fixup_seed_conversation(
 ) -> Result<()> {
     let mut external_id = String::with_capacity(16);
     let _ = write!(external_id, "child-{id}");
+    fixup_seed_conversation_with_external_id(conn, id, agent_id, source_id, &external_id)
+}
+
+fn fixup_seed_conversation_with_external_id(
+    conn: &Connection,
+    id: i64,
+    agent_id: i64,
+    source_id: &str,
+    external_id: &str,
+) -> Result<()> {
     let mut source_path = String::with_capacity(32);
     let _ = write!(source_path, "/seed/child-{id}.jsonl");
     conn.execute_with_params(
@@ -821,7 +833,7 @@ fn fixup_seed_conversation(
             id,
             agent_id,
             source_id,
-            external_id.as_str(),
+            external_id,
             source_path.as_str()
         ]),
     )?;
@@ -856,10 +868,49 @@ fn fixup_seed_fact(
     Ok(())
 }
 
-/// The engine's own match predicate (the old query's arms, evaluated as a
-/// scalar): byte-exact equality or the two LIKE suffix shapes.
+/// The oracle's own copy of the FAD `SegmentName::of` contract
+/// (connectors/codex/segments.rs): the thread UUID is read from the
+/// FINAL path segment only — `rollout-<ts>-<uuid>` or
+/// `rollout-<ts>-<uuid>_<cont>` with `<cont>` a second full UUID. A UUID
+/// inside an ancestor directory, a non-rollout basename, a non-UUID `_`
+/// tail or a double continuation names no thread. The stored id keeps
+/// the producing platform's separators, so the final segment starts
+/// after the last `/` OR `\` (a Windows rollout id is backslash-joined;
+/// rollout filenames can never carry a literal `\`). Written
+/// independently of the production parse so the differential stays
+/// honest.
+fn oracle_rollout_thread_id(external_id: &str) -> Option<&str> {
+    let name = external_id.rsplit(['/', '\\']).next()?;
+    let rest = name.strip_prefix("rollout-")?;
+    let head = match rest.rsplit_once('_') {
+        Some((head, tail)) if is_ascii_uuid(tail) => head,
+        _ => rest,
+    };
+    let split = head.len().checked_sub(36)?;
+    if split == 0 || head.as_bytes()[split - 1] != b'-' {
+        return None;
+    }
+    let thread = head.get(split..)?;
+    is_ascii_uuid(thread).then_some(thread)
+}
+
+fn is_ascii_uuid(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => *byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+}
+
+/// The engine's own match predicate (the old query's generic arms,
+/// evaluated as a scalar) plus the codex rollout rule: byte-exact
+/// equality, the two LIKE suffix shapes, or — codex only — literal
+/// equality with the basename's parsed thread UUID. The relaxed dash
+/// LIKEs no longer decide the match; they only bound the fetch.
 fn fixup_engine_evidence_matches(
     conn: &Connection,
+    parent_provider: &str,
     parent_external_id: &str,
     evidence: &str,
 ) -> Result<bool> {
@@ -869,15 +920,88 @@ fn fixup_engine_evidence_matches(
              OR (?1 LIKE '%' || ?2 || '.jsonl')",
         &param_slice_to_values(params![parent_external_id, evidence]),
     )?;
-    Ok(matches!(
+    if matches!(
         matched.first().map(|row| row.get_typed::<i64>(0)),
         Some(Ok(1))
-    ))
+    ) {
+        return Ok(true);
+    }
+    if parent_provider == "codex" {
+        return Ok(oracle_rollout_thread_id(parent_external_id)
+            .is_some_and(|thread| thread.eq_ignore_ascii_case(evidence)));
+    }
+    Ok(false)
 }
 
-/// The pre-change candidate query + update loop, verbatim (only the row
-/// plumbing adapted to a bare Connection): the differential oracle is the
-/// exact old behavior, not a paraphrase of it.
+/// The forward rule, oracle form: every conversation id matching the
+/// evidence inside the provider + source scope, self-excluded — the
+/// generic arms by SQL, the codex thread component by
+/// [`oracle_rollout_thread_id`] over the relaxed dash-suffix fetch.
+fn legacy_matching_parent_ids(
+    conn: &Connection,
+    provider: &str,
+    source_id: &str,
+    self_id: i64,
+    evidence: &str,
+) -> Result<Vec<i64>> {
+    let mut ids: Vec<i64> = conn
+        .query_with_params(
+            "SELECT c.id FROM conversations c \
+             JOIN agents a ON a.id = c.agent_id \
+             WHERE a.slug = ?1 AND c.source_id = ?2 AND c.id != ?3 AND (\
+                 c.external_id = ?4 OR c.external_id LIKE ?5 OR c.external_id LIKE ?6)",
+            &param_slice_to_values(params![
+                provider,
+                source_id,
+                self_id,
+                evidence,
+                format!("%/{evidence}"),
+                format!("%{evidence}.jsonl")
+            ]),
+        )?
+        .iter()
+        .map(|row| -> Result<i64> { Ok(row.get_typed(0)?) })
+        .collect::<Result<Vec<_>>>()?;
+    if provider == "codex" && is_ascii_uuid(evidence) {
+        let candidates = conn.query_with_params(
+            "SELECT c.id, c.external_id FROM conversations c \
+             JOIN agents a ON a.id = c.agent_id \
+             WHERE a.slug = ?1 AND c.source_id = ?2 AND c.id != ?3 AND (\
+                 c.external_id LIKE ?4 OR c.external_id LIKE ?5 ESCAPE '\\')",
+            &param_slice_to_values(params![
+                provider,
+                source_id,
+                self_id,
+                format!("%-{evidence}"),
+                format!("%-{evidence}\\_%")
+            ]),
+        )?;
+        for row in &candidates {
+            let external_id: String = row.get_typed(1)?;
+            if oracle_rollout_thread_id(&external_id)
+                .is_some_and(|thread| thread.eq_ignore_ascii_case(evidence))
+            {
+                ids.push(row.get_typed(0)?);
+            }
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
+/// The pre-change candidate fetch (verbatim old-style WHERE, now a proven
+/// superset of the current rule) + the current rule applied per row —
+/// the differential oracle for the index-probe rewrite AND the
+/// current-ambiguity recheck.
+///
+/// The match rule now confines the codex rollout arms to the basename's
+/// thread UUID (FAD `SegmentName::of`): the relaxed dash LIKEs in the
+/// WHERE only bound the fetch, [`fixup_engine_evidence_matches`] decides
+/// the match. Claiming itself re-runs the forward rule
+/// ([`legacy_matching_parent_ids`]) against the CURRENT archive: the
+/// just-published parent must be the sole current match; several current
+/// matches mark the manifest ambiguous and leave the link NULL.
 #[allow(clippy::too_many_lines)]
 fn fixup_legacy_pending_parent_links(
     conn: &Connection,
@@ -886,9 +1010,9 @@ fn fixup_legacy_pending_parent_links(
     parent_source_id: &str,
     parent_external_id: &str,
 ) -> Result<usize> {
-    let candidates: Vec<(i64, Option<String>)> = conn
+    let candidates: Vec<(i64, Option<String>, String)> = conn
         .query_with_params(
-            "SELECT f.conversation_id, f.coverage_detail_json \
+            "SELECT f.conversation_id, f.coverage_detail_json, f.parent_external_id \
              FROM viewer_session_facts f \
              JOIN conversations c ON c.id = f.conversation_id \
              JOIN agents a ON a.id = c.agent_id \
@@ -899,7 +1023,9 @@ fn fixup_legacy_pending_parent_links(
                AND a.slug = ?1 AND c.source_id = ?2 \
                AND (?3 = f.parent_external_id \
                     OR ?3 LIKE '%/' || f.parent_external_id \
-                    OR ?3 LIKE '%' || f.parent_external_id || '.jsonl') \
+                    OR ?3 LIKE '%' || f.parent_external_id || '.jsonl' \
+                    OR (?1 = 'codex' AND (?3 LIKE '%-' || f.parent_external_id \
+                        OR ?3 LIKE '%-' || f.parent_external_id || '\\_%' ESCAPE '\\'))) \
              ORDER BY f.conversation_id",
             &param_slice_to_values(params![
                 parent_provider,
@@ -909,10 +1035,17 @@ fn fixup_legacy_pending_parent_links(
             ]),
         )?
         .iter()
-        .map(|row| -> Result<(i64, Option<String>)> { Ok((row.get_typed(0)?, row.get_typed(1)?)) })
+        .map(|row| -> Result<(i64, Option<String>, String)> {
+            Ok((row.get_typed(0)?, row.get_typed(1)?, row.get_typed(2)?))
+        })
         .collect::<Result<Vec<_>>>()?;
     let mut resolved = 0_usize;
-    for (child_id, detail) in candidates {
+    for (child_id, detail, evidence) in candidates {
+        // The relaxed WHERE only bounded the fetch; the current rule
+        // decides the match.
+        if !fixup_engine_evidence_matches(conn, parent_provider, parent_external_id, &evidence)? {
+            continue;
+        }
         let parsed = detail
             .as_deref()
             .and_then(|text| serde_json::from_str::<Value>(text).ok());
@@ -924,30 +1057,68 @@ fn fixup_legacy_pending_parent_links(
         {
             continue;
         }
-        resolved += 1;
-        let patched = match (detail, parsed) {
-            (Some(text), Some(mut value)) => {
-                if let Some(slot) = value.pointer_mut("/parent/resolution") {
-                    *slot = json!("resolved");
-                }
-                Some(serde_json::to_string(&value).unwrap_or(text))
+        // Current-ambiguity recheck: the just-published parent must be
+        // the SOLE current match to claim the child; several matches
+        // record ambiguity and leave the link NULL.
+        let matches = legacy_matching_parent_ids(
+            conn,
+            parent_provider,
+            parent_source_id,
+            child_id,
+            &evidence,
+        )?;
+        match matches.as_slice() {
+            [sole] if *sole == parent_conversation_id => {
+                resolved += 1;
+                let patched = match (detail, parsed) {
+                    (Some(text), Some(mut value)) => {
+                        if let Some(slot) = value.pointer_mut("/parent/resolution") {
+                            *slot = json!("resolved");
+                        }
+                        Some(serde_json::to_string(&value).unwrap_or(text))
+                    }
+                    _ => None,
+                };
+                match patched {
+                    Some(detail) => conn.execute_with_params(
+                        "UPDATE viewer_session_facts \
+                         SET parent_conversation_id = ?1, coverage_detail_json = ?2 \
+                         WHERE conversation_id = ?3",
+                        &param_slice_to_values(params![parent_conversation_id, detail, child_id]),
+                    )?,
+                    None => conn.execute_with_params(
+                        "UPDATE viewer_session_facts \
+                         SET parent_conversation_id = ?1 \
+                         WHERE conversation_id = ?2",
+                        &param_slice_to_values(params![parent_conversation_id, child_id]),
+                    )?,
+                };
             }
-            _ => None,
-        };
-        match patched {
-            Some(detail) => conn.execute_with_params(
-                "UPDATE viewer_session_facts \
-                 SET parent_conversation_id = ?1, coverage_detail_json = ?2 \
-                 WHERE conversation_id = ?3",
-                &param_slice_to_values(params![parent_conversation_id, detail, child_id]),
-            )?,
-            None => conn.execute_with_params(
-                "UPDATE viewer_session_facts \
-                 SET parent_conversation_id = ?1 \
-                 WHERE conversation_id = ?2",
-                &param_slice_to_values(params![parent_conversation_id, child_id]),
-            )?,
-        };
+            // This parent is one of several current matches: record the
+            // ambiguity the forward pass would have written, link stays
+            // NULL. A row whose match set does not include this parent
+            // is not this publication's row to touch — leave it pending.
+            _ if matches.contains(&parent_conversation_id) => {
+                let patched = match (detail, parsed) {
+                    (Some(text), Some(mut value)) => {
+                        if let Some(slot) = value.pointer_mut("/parent/resolution") {
+                            *slot = json!("ambiguous");
+                        }
+                        Some(serde_json::to_string(&value).unwrap_or(text))
+                    }
+                    _ => None,
+                };
+                if let Some(detail) = patched {
+                    conn.execute_with_params(
+                        "UPDATE viewer_session_facts \
+                         SET coverage_detail_json = ?1 \
+                         WHERE conversation_id = ?2",
+                        &param_slice_to_values(params![detail, child_id]),
+                    )?;
+                }
+            }
+            _ => {}
+        }
     }
     Ok(resolved)
 }
@@ -971,6 +1142,7 @@ impl FixupLcg {
 /// nested path suffixes, the `a/b` vs `xa/b` suffix collision, empty/NULL
 /// evidence, pre-resolved/self/wrong-scope rows, wildcard evidence,
 /// case-sensitivity, non-ASCII ids, ambiguous and unparseable manifests,
+/// codex rollout-UUID dash suffixes (original and continuation-headed),
 /// several candidates — plus a deterministic 120-pair (P, E) sweep whose
 /// alphabet stresses suffix boundaries, wildcards, case and multi-byte
 /// characters. The no-miss check pins the index design directly: any pair
@@ -985,6 +1157,41 @@ fn fixup_parent_links_differential_matches_legacy_query() -> Result<()> {
     const AMBIGUOUS: Option<&str> = Some(r#"{"parent":{"resolution":"ambiguous"}}"#);
     const NO_SLOT: Option<&str> = Some(r#"{"extractor":"fixture"}"#);
     const INVALID: Option<&str> = Some("not json{{");
+
+    // Codex rollout-UUID shapes (FAD feat/subagent-verdicts): P7 is the
+    // extensionless original-segment id, P8 the continuation-headed id,
+    // P9 the same shape under claude_code (provider scoping), P10 the
+    // ancestor-directory UUID witness (the basename names UUID6, the
+    // directory carries UUID5), P11a/P11b two distinct rollout ids over
+    // one thread UUID (unresolved -> ambiguous arrival).
+    const UUID1: &str = "01a1d1b4-aaaa-bbbb-cccc-000000000001";
+    const UUID1_UPPER: &str = "01A1D1B4-AAAA-BBBB-CCCC-000000000001";
+    const UUID2: &str = "01a1d1b4-aaaa-bbbb-cccc-000000000002";
+    const UUID3: &str = "019c9999-dddd-eeee-ffff-000000000003";
+    const UUID4: &str = "01a1d1b4-aaaa-bbbb-cccc-000000000004";
+    const UUID5: &str = "01a1d1b4-aaaa-bbbb-cccc-000000000005";
+    const UUID6: &str = "01a1d1b4-aaaa-bbbb-cccc-000000000006";
+    const UUID7: &str = "01a1d1b4-aaaa-bbbb-cccc-000000000007";
+    const UUID8: &str = "01a1d1b4-aaaa-bbbb-cccc-000000000008";
+    const UUID9: &str = "01a1d1b4-aaaa-bbbb-cccc-000000000009";
+    const UUID2_UUID3: &str =
+        "01a1d1b4-aaaa-bbbb-cccc-000000000002_019c9999-dddd-eeee-ffff-000000000003";
+    const P7_EXT: &str =
+        "2026-11-12/rollout-2026-11-12T22-40-18-01a1d1b4-aaaa-bbbb-cccc-000000000001";
+    const P8_EXT: &str = "2026-11-12/rollout-2026-11-12T23-00-00-01a1d1b4-aaaa-bbbb-cccc-000000000002_019c9999-dddd-eeee-ffff-000000000003";
+    const P9_EXT: &str =
+        "2026-11-12/rollout-2026-11-12T22-40-18-01a1d1b4-aaaa-bbbb-cccc-000000000004";
+    const P10_EXT: &str = "copied-01a1d1b4-aaaa-bbbb-cccc-000000000005_backup/rollout-2026-11-12T23-00-00-01a1d1b4-aaaa-bbbb-cccc-000000000006";
+    const P11A_EXT: &str =
+        "2026-11-14/rollout-2026-11-14T01-00-00-01a1d1b4-aaaa-bbbb-cccc-000000000007";
+    const P11B_EXT: &str =
+        "2026-11-15/rollout-2026-11-15T02-00-00-01a1d1b4-aaaa-bbbb-cccc-000000000007";
+    // I3 (Windows separator leg): FAD keeps the producing platform's
+    // separators in the stored external_id, so P12/P13 are the same
+    // original/continuation-headed shapes backslash-joined.
+    const P12_EXT: &str =
+        "2026\\11\\12\\rollout-2026-11-12T22-40-18-01a1d1b4-aaaa-bbbb-cccc-000000000008";
+    const P13_EXT: &str = "2026\\11\\12\\rollout-2026-11-12T23-00-00-01a1d1b4-aaaa-bbbb-cccc-000000000009_019c9999-dddd-eeee-ffff-000000000010";
 
     // Truth-table rows: (conversation_id, evidence, manifest, pre-set link).
     type FixupRow<'a> = (i64, Option<&'a str>, Option<&'a str>, Option<i64>);
@@ -1004,7 +1211,7 @@ fn fixup_parent_links_differential_matches_legacy_query() -> Result<()> {
         (12, Some("rollout-x"), UNRESOLVED, None),   // wrong agent scope
         (13, Some("rollout-x"), UNRESOLVED, None),   // wrong source scope
         (16, Some("rollout-xj"), UNRESOLVED, None),  // suffix boundary
-        (17, Some("x.jsonl"), UNRESOLVED, None),     // arm B boundary ('-' before)
+        (17, Some("x.jsonl"), UNRESOLVED, None),     // 'x.jsonl' is no thread component
         (18, Some("rollout-x.jsonl.jsonl"), UNRESOLVED, None), // arm C boundary
         (19, Some("rollout-x"), INVALID, None),      // unparseable manifest
         (20, Some("rollout-x"), None, None),         // NULL manifest
@@ -1035,6 +1242,36 @@ fn fixup_parent_links_differential_matches_legacy_query() -> Result<()> {
         (39, Some("r%ll"), UNRESOLVED, None), // sentinel, arm C
         (40, Some("sX2026/roll"), UNRESOLVED, None), // '_' literal vs X
         (42, Some("rollout-x"), UNRESOLVED, None), // agent row missing
+        // P7 = extensionless codex rollout id: the dash arms.
+        (43, Some(UUID1), UNRESOLVED, None), // full thread UUID
+        (44, Some(UUID1_UPPER), UNRESOLVED, None), // thread UUID, ASCII-ci
+        (45, Some("000000000001"), UNRESOLVED, None), // fragment: no thread equality
+        (46, Some(UUID1), AMBIGUOUS, None),  // candidate, never claimed
+        (47, Some(UUID1), UNRESOLVED, None), // wrong agent scope (claude_code)
+        // P8 = continuation-headed codex rollout id.
+        (48, Some(UUID2), UNRESOLVED, None), // original thread UUID
+        (49, Some(UUID2_UUID3), UNRESOLVED, None), // '<uuid>_<uuid>' is not a thread UUID
+        (50, Some(UUID3), UNRESOLVED, None), // continuation UUID is not the thread UUID
+        (51, Some(UUID2), UNRESOLVED, None), // wrong agent scope (claude_code)
+        (
+            53,
+            Some("01a1d1b4-aaaa-bbbb-cccc-00000000000_"),
+            UNRESOLVED,
+            None,
+        ), // sentinel '_' wildcard, not a thread UUID
+        // P9 = codex-shaped id under claude_code: dash arms must not fire.
+        (52, Some(UUID4), UNRESOLVED, None),
+        // P10 = ancestor-directory UUID witness: the basename names UUID6;
+        // the UUID5 in the directory names no thread.
+        (54, Some(UUID5), UNRESOLVED, None),
+        (55, Some(UUID6), UNRESOLVED, None), // basename thread UUID
+        // P11a/P11b: two rollout ids over one thread — the recheck must
+        // record ambiguity, not claim the first.
+        (56, Some(UUID7), UNRESOLVED, None),
+        // P12/P13 = backslash-joined Windows rollout ids: the thread UUID
+        // must resolve exactly like the slash form.
+        (57, Some(UUID8), UNRESOLVED, None), // Windows original rollout id
+        (58, Some(UUID9), UNRESOLVED, None), // Windows continuation-headed id
         // The corrupt self-row for P1: conversation 900 IS P1's parent id.
         (900, Some("rollout-x"), UNRESOLVED, None),
         // Empty/NULL evidence never matches anything.
@@ -1052,18 +1289,39 @@ fn fixup_parent_links_differential_matches_legacy_query() -> Result<()> {
         fixup_seed_conversation(&legacy, id, agent_id, source)?;
         fixup_seed_conversation(&indexed, id, agent_id, source)?;
     }
-    for (id, agent_id, source) in [
-        (42_i64, 999, "local"), // agent row 999 does not exist
-        (900_i64, 1, "local"),  // doubles as P1's parent conversation
-        (555_i64, 1, "local"),  // row 10's pre-set link target
-        (901_i64, 1, "local"),
-        (902_i64, 1, "local"),
-        (903_i64, 1, "local"),
-        (904_i64, 1, "local"),
-        (905_i64, 1, "local"),
-    ] {
+    for id in 43..=58_i64 {
+        let (agent_id, source) = match id {
+            47 | 51 | 52 => (2, "local"), // claude_code rows
+            _ => (1, "local"),
+        };
         fixup_seed_conversation(&legacy, id, agent_id, source)?;
         fixup_seed_conversation(&indexed, id, agent_id, source)?;
+    }
+    fixup_seed_conversation(&legacy, 42, 999, "local")?; // agent row 999 does not exist
+    fixup_seed_conversation(&indexed, 42, 999, "local")?;
+    fixup_seed_conversation(&legacy, 555, 1, "local")?; // row 10's pre-set link target
+    fixup_seed_conversation(&indexed, 555, 1, "local")?;
+    // Parent conversations carry their true external_id — the fixup's
+    // current-ambiguity recheck scans `conversations.external_id` with
+    // the forward rule.
+    for (id, agent_id, source, external_id) in [
+        (900_i64, 1, "local", "/deep/nest/ed/rollout-x.jsonl"),
+        (901_i64, 1, "local", "/root/xa/b"),
+        (902_i64, 1, "local", "abc"),
+        (903_i64, 1, "local", ""),
+        (904_i64, 2, "local", "/p/sess-É.jsonl"),
+        (905_i64, 1, "local", "/logs/s_2026/roll.jsonl"),
+        (906_i64, 1, "local", P7_EXT),  // codex rollout parent
+        (907_i64, 1, "local", P8_EXT),  // continuation-headed codex parent
+        (908_i64, 2, "local", P9_EXT),  // claude_code parent, codex-shaped id
+        (909_i64, 1, "local", P10_EXT), // ancestor-directory UUID witness
+        (910_i64, 1, "local", P11A_EXT),
+        (911_i64, 1, "local", P11B_EXT),
+        (912_i64, 1, "local", P12_EXT), // Windows original rollout parent
+        (913_i64, 1, "local", P13_EXT), // Windows continuation-headed parent
+    ] {
+        fixup_seed_conversation_with_external_id(&legacy, id, agent_id, source, external_id)?;
+        fixup_seed_conversation_with_external_id(&indexed, id, agent_id, source, external_id)?;
     }
     for &(id, evidence, manifest, parent) in rows {
         fixup_seed_fact(&legacy, id, evidence, manifest, parent)?;
@@ -1077,6 +1335,14 @@ fn fixup_parent_links_differential_matches_legacy_query() -> Result<()> {
         (903, "codex", "local", ""),
         (904, "claude_code", "local", "/p/sess-É.jsonl"),
         (905, "codex", "local", "/logs/s_2026/roll.jsonl"),
+        (906, "codex", "local", P7_EXT),
+        (907, "codex", "local", P8_EXT),
+        (908, "claude_code", "local", P9_EXT),
+        (909, "codex", "local", P10_EXT),
+        (910, "codex", "local", P11A_EXT),
+        (911, "codex", "local", P11B_EXT),
+        (912, "codex", "local", P12_EXT),
+        (913, "codex", "local", P13_EXT),
     ];
     for &(parent_id, provider, source, parent_external_id) in parent_calls {
         let legacy_claimed = fixup_legacy_pending_parent_links(
@@ -1126,6 +1392,23 @@ fn fixup_parent_links_differential_matches_legacy_query() -> Result<()> {
         (32, None),      // codex row invisible to the claude_code parent
         (42, None),      // missing agent row
         (38, None),      // ambiguous among several candidates
+        (17, None),      // 'x.jsonl' is no thread component or generic suffix
+        (43, Some(906)), // full thread UUID
+        (44, Some(906)), // thread UUID, ASCII-ci
+        (45, None),      // fragment: not literal thread equality
+        (46, None),      // ambiguous never claimed
+        (47, None),      // wrong agent scope
+        (48, Some(907)), // original thread UUID before '_'
+        (49, None),      // '<uuid>_<uuid>' is not a thread UUID
+        (50, None),      // continuation UUID is not the thread UUID
+        (51, None),      // wrong agent scope
+        (52, None),      // dash arms are codex-scoped
+        (53, None),      // wildcard evidence is not a thread UUID
+        (54, None),      // ancestor-directory UUID names no thread
+        (55, Some(909)), // the basename thread UUID resolves
+        (56, None),      // two current matches: marked ambiguous, never claimed
+        (57, Some(912)), // the backslash-joined rollout id resolves its thread
+        (58, Some(913)), // the backslash-joined continuation id resolves too
     ] {
         let got = link(&indexed, id)?;
         ensure!(
@@ -1154,13 +1437,17 @@ fn fixup_parent_links_differential_matches_legacy_query() -> Result<()> {
         manifest_of(&indexed, 1)?.as_deref() == Some(r#"{"parent":{"resolution":"resolved"}}"#),
         "a claimed row's manifest must record the resolution"
     );
+    ensure!(
+        manifest_of(&indexed, 56)?.as_deref() == Some(r#"{"parent":{"resolution":"ambiguous"}}"#),
+        "an unresolved child with two current matches must record ambiguity"
+    );
 
     // Deterministic (P, E) sweep: 120 generated parent/evidence pairs over
     // an alphabet stressing suffix boundaries, wildcards, case and
     // multi-byte characters, interleaved into the archive one pair at a
     // time so both sides see identical incremental growth.
     let mut rng = FixupLcg(0x5EED_2026_1110_0007);
-    let alphabet = ['a', 'A', '/', '.', 'x', 'j', '_', '%', 'é', '9'];
+    let alphabet = ['a', 'A', '/', '.', 'x', 'j', '_', '%', 'é', '9', '\\'];
     for i in 0..120_i64 {
         let parent_len = 3 + rng.below(10);
         let evidence_len = 1 + rng.below(8);
@@ -1175,7 +1462,15 @@ fn fixup_parent_links_differential_matches_legacy_query() -> Result<()> {
         let (child_id, parent_id) = (2000 + i, 30_000 + i);
         for conn in [&legacy, &indexed] {
             fixup_seed_conversation(conn, child_id, 1, "local")?;
-            fixup_seed_conversation(conn, parent_id, 1, "local")?;
+            // The generated parent stores its true external_id — the
+            // recheck's forward scan reads `conversations.external_id`.
+            fixup_seed_conversation_with_external_id(
+                conn,
+                parent_id,
+                1,
+                "local",
+                &parent_external_id,
+            )?;
             fixup_seed_fact(conn, child_id, Some(evidence.as_str()), UNRESOLVED, None)?;
         }
         let legacy_claimed = fixup_legacy_pending_parent_links(
@@ -1199,7 +1494,7 @@ fn fixup_parent_links_differential_matches_legacy_query() -> Result<()> {
         );
         // No-miss property, checked directly against the engine: a pair
         // the engine matches must be reachable by a probe key.
-        if fixup_engine_evidence_matches(&legacy, &parent_external_id, &evidence)? {
+        if fixup_engine_evidence_matches(&legacy, "codex", &parent_external_id, &evidence)? {
             let key = facts::parent_lookup_key(&evidence);
             let probes = facts::parent_fixup_probe_keys(&parent_external_id);
             ensure!(
@@ -1221,8 +1516,8 @@ fn fixup_parent_links_differential_matches_legacy_query() -> Result<()> {
         if evidence.is_empty() {
             continue;
         }
-        for &(_, _, _, parent_external_id) in parent_calls {
-            if fixup_engine_evidence_matches(&legacy, parent_external_id, evidence)? {
+        for &(_, provider, _, parent_external_id) in parent_calls {
+            if fixup_engine_evidence_matches(&legacy, provider, parent_external_id, evidence)? {
                 let key = facts::parent_lookup_key(evidence);
                 let probes = facts::parent_fixup_probe_keys(parent_external_id);
                 ensure!(
@@ -1248,6 +1543,13 @@ fn fixup_parent_links_differential_matches_legacy_query() -> Result<()> {
         .collect()
     };
     let (legacy_state, indexed_state) = (dump(&legacy)?, dump(&indexed)?);
+    if legacy_state != indexed_state {
+        for (l, i) in legacy_state.iter().zip(indexed_state.iter()) {
+            if l != i {
+                eprintln!("DIVERGED row: legacy {l:?} vs indexed {i:?}");
+            }
+        }
+    }
     ensure!(
         legacy_state == indexed_state,
         "final facts state diverged: {} legacy rows vs {} indexed rows",
@@ -1306,8 +1608,16 @@ fn facts_parent_lookup_key_migration_for_pre_v9_archives() -> Result<()> {
         fixup_seed_conversation(&conn, id, 1, "local")?;
     }
     for (id, external_id, source_path) in [
-        (800_i64, "migrate-parent-a", "/arch/migrate-parent-a.jsonl"),
-        (801_i64, "migrate-parent-b", "/arch/migrate-parent-b.jsonl"),
+        (
+            800_i64,
+            "/arch/migrate-clean.jsonl",
+            "/arch/migrate-parent-a.jsonl",
+        ),
+        (
+            801_i64,
+            "/arch/migrate_wild.jsonl",
+            "/arch/migrate-parent-b.jsonl",
+        ),
     ] {
         conn.execute_with_params(
             "INSERT INTO conversations \
@@ -1650,10 +1960,10 @@ fn revisions_same_values_rewrite_is_not_a_content_update() -> Result<()> {
         "same-values UPDATE must not bump canonical_revision: {status}"
     );
 
-    // Re-ingesting the same conversation is quiet at steady state. The
-    // FIRST replay legitimately bumps: it backfills derived `ended_at`
-    // columns the original insert left NULL — real stored-byte change.
-    // Every later identical replay must produce no false content update.
+    // Re-ingesting the same conversation is quiet from the first replay:
+    // insertion now derives the tail columns from the rows it inserted, so no
+    // backfill write remains for a replay to repair. Every identical replay
+    // must produce no false content update.
     let agent_id: i64 = writer
         .query_row("SELECT agent_id FROM conversations WHERE id=1")?
         .get_typed(0)?;
@@ -1694,17 +2004,10 @@ fn revisions_same_values_rewrite_is_not_a_content_update() -> Result<()> {
         ensure!(outcome.conversation_id == 1);
         let status = bridge.exchange(json!({"op":"status","id":10 + round}))?;
         let canonical = status["result"]["generation"]["canonical_revision"].as_i64();
-        if round == 0 {
-            ensure!(
-                canonical == Some(2),
-                "first replay must bump once per real backfill write: {status}"
-            );
-        } else {
-            ensure!(
-                canonical == Some(2),
-                "steady-state identical re-ingest produced a false content update: {status}"
-            );
-        }
+        ensure!(
+            canonical == Some(0),
+            "identical re-ingest round {round} produced a false content update: {status}"
+        );
     }
 
     // A genuinely changed served column still bumps through the same lane.
@@ -1713,7 +2016,7 @@ fn revisions_same_values_rewrite_is_not_a_content_update() -> Result<()> {
     drop(writer);
     let status = bridge.exchange(json!({"op":"status","id":4}))?;
     ensure!(
-        status["result"]["generation"]["canonical_revision"].as_i64() == Some(3),
+        status["result"]["generation"]["canonical_revision"].as_i64() == Some(1),
         "real canonical update must bump canonical_revision: {status}"
     );
     bridge.shutdown()
