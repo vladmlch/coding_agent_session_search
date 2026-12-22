@@ -1,5 +1,6 @@
 use super::reconcile_and_codebuff::{
     clear_semantic_embed_watermark_after_deletion, delete_duplicate_conversation_rows,
+    mark_derived_lexical_rebuild_debt_in_tx,
 };
 use super::source_and_historical_import::historical_table_exists;
 use super::storage_core::FrankenStorage;
@@ -488,7 +489,9 @@ impl FrankenStorage {
         let pending: Option<String> = self
             .conn
             .query_row_map(
-                "SELECT value FROM meta WHERE key = 'forget_derived_rebuild_pending'",
+                "SELECT value FROM meta
+                 WHERE key IN ('forget_derived_rebuild_pending', 'lexical_rebuild_pending')
+                 LIMIT 1",
                 fparams![],
                 |row| row.get_typed(0),
             )
@@ -499,8 +502,10 @@ impl FrankenStorage {
     /// The caller must hold the maintenance lease and clear this only after
     /// canonical-derived and lexical rebuilding have both succeeded.
     pub fn clear_forget_derived_rebuild_pending(&self) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM meta WHERE key = 'forget_derived_rebuild_pending'")?;
+        self.conn.execute(
+            "DELETE FROM meta
+             WHERE key IN ('forget_derived_rebuild_pending', 'lexical_rebuild_pending')",
+        )?;
         Ok(())
     }
 
@@ -759,9 +764,6 @@ impl FrankenStorage {
             return Ok(report);
         }
 
-        tx.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES ('forget_derived_rebuild_pending', '1')",
-        )?;
         let forgotten_at_ms = Self::now_millis();
         for key in &session_tombstones {
             tx.execute_compat(
@@ -797,10 +799,10 @@ impl FrankenStorage {
                 ],
             )?;
         }
+        mark_derived_lexical_rebuild_debt_in_tx(&tx)?;
         for candidate in &matched {
             delete_duplicate_conversation_rows(&tx, candidate.id)?;
         }
-        clear_semantic_embed_watermark_after_deletion(&tx)?;
         tx.commit()?;
         self.invalidate_fts_messages_present_cache();
         report.conversations_deleted = matched.len();
@@ -910,10 +912,10 @@ impl FrankenStorage {
         // transaction. Messages, snippets, conversation_tags, token_usage,
         // etc. carry `ON DELETE CASCADE`; the two external-lookup tables do
         // not, so delete them explicitly first (mirrors `purge_agent_archive`).
+        mark_derived_lexical_rebuild_debt_in_tx(&tx)?;
         for candidate in &result.pairs {
             delete_duplicate_conversation_rows(&tx, candidate.drop_conversation_id)?;
         }
-        clear_semantic_embed_watermark_after_deletion(&tx)?;
         tx.commit()?;
 
         // The derived FTS shadow rows for the dropped messages are now stale.
@@ -1024,10 +1026,10 @@ impl FrankenStorage {
             return Ok(result);
         }
 
+        mark_derived_lexical_rebuild_debt_in_tx(&tx)?;
         for drop_id in &drop_ids {
             delete_duplicate_conversation_rows(&tx, *drop_id)?;
         }
-        clear_semantic_embed_watermark_after_deletion(&tx)?;
         tx.commit()?;
         self.invalidate_fts_messages_present_cache();
         Ok(result)

@@ -1,5 +1,8 @@
 use super::*;
-use crate::franken_sync::compat::{ConnectionExt as FrankenConnectionExt, RowExt as FrankenRowExt};
+use crate::franken_sync::compat::{
+    ConnectionExt as FrankenConnectionExt, OptionalExtension as FrankenOptionalExtension,
+    RowExt as FrankenRowExt,
+};
 use crate::sources::provenance::LOCAL_SOURCE_ID;
 use serial_test::serial;
 use std::path::{Path, PathBuf};
@@ -183,6 +186,9 @@ fn collapse_external_id_prefix_duplicates_drops_prefixed_twin_only() {
     storage
         .set_last_embedded_message_id(max_message_id)
         .unwrap();
+    storage
+        .set_last_embedded_message_id_for_embedder("fnv1a-384", max_message_id)
+        .unwrap();
 
     // Dry-run: detects the pair, mutates nothing.
     let dry = storage
@@ -239,8 +245,30 @@ fn collapse_external_id_prefix_duplicates_drops_prefixed_twin_only() {
     assert_eq!(applied.messages_affected, 2);
     assert_eq!(conv_count(&storage), 1, "twin row dropped");
     assert_eq!(msg_count(&storage), 2, "twin's messages dropped");
-    // 2l1b0.78: the twin's vectors remain in the semantic artifact.
+    // 2l1b0.78: the twin's vectors remain in the semantic artifact, and a
+    // reused rowid must not be associated with them through either the legacy
+    // or embedder-scoped watermark.
     assert_eq!(storage.get_last_embedded_message_id().unwrap(), None);
+    assert_eq!(
+        storage
+            .get_last_embedded_message_id_for_embedder("fnv1a-384")
+            .unwrap(),
+        None
+    );
+    assert!(
+        storage.forget_derived_rebuild_pending().unwrap(),
+        "dedup deletion must commit durable derived-rebuild debt"
+    );
+    let lexical_debt: Option<String> = storage
+        .conn
+        .query_row_map(
+            "SELECT value FROM meta WHERE key = 'lexical_rebuild_pending'",
+            fparams![],
+            |row| row.get_typed(0),
+        )
+        .optional()
+        .unwrap();
+    assert_eq!(lexical_debt.as_deref(), Some("1"));
 
     let surviving: String = storage
         .conn

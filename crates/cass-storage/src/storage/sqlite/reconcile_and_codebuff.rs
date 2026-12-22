@@ -118,8 +118,25 @@ pub(super) fn replay_owns_provider_workspace(
 pub(super) fn clear_semantic_embed_watermark_after_deletion(
     tx: &FrankenTransaction<'_>,
 ) -> Result<()> {
-    tx.execute("DELETE FROM meta WHERE key = 'last_embedded_message_id'")?;
+    tx.execute(
+        "DELETE FROM meta
+         WHERE key = 'last_embedded_message_id'
+            OR key GLOB 'last_embedded_message_id:embedder:*'",
+    )?;
     Ok(())
+}
+
+/// Canonical rows are deleted before derived search assets can be rebuilt.
+/// Record that debt in the same transaction as the deletion. The legacy
+/// `forget_derived_rebuild_pending` key is retained because the search lane
+/// already fails closed on it; `lexical_rebuild_pending` names the general
+/// dedup debt explicitly for operators and later maintenance owners.
+pub(super) fn mark_derived_lexical_rebuild_debt_in_tx(tx: &FrankenTransaction<'_>) -> Result<()> {
+    tx.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('forget_derived_rebuild_pending', '1')",
+    )?;
+    tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('lexical_rebuild_pending', '1')")?;
+    clear_semantic_embed_watermark_after_deletion(tx)
 }
 
 /// Delete one duplicate conversation and its children inside `tx`. Messages,

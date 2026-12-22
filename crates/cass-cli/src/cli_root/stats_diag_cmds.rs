@@ -919,6 +919,11 @@ pub(crate) fn run_dedup(
                 "conversations_collapsed": 0,
                 "messages_removed": 0,
                 "lexical_rebuilt": false,
+                "fts_rebuilt": false,
+                "analytics_rebuilt": false,
+                "daily_stats_rebuilt": false,
+                "token_daily_stats_rebuilt": false,
+                "lexical_rebuild_pending": false,
                 "pairs": [],
                 "misattributed_mirror": {
                     "conversations_removed": 0,
@@ -935,14 +940,62 @@ pub(crate) fn run_dedup(
         return Ok(());
     }
 
-    let storage =
-        crate::storage::sqlite::FrankenStorage::open(&db_path).map_err(|err| CliError {
-            code: 3,
-            kind: CliErrorKind::DbOpen.kind_str(),
-            message: format!("failed to open canonical DB for dedup: {err}"),
-            hint: Some("Run 'cass doctor check --json' for a read-only diagnosis.".to_string()),
+    if apply && let Some(active_index) = active_index_run_details(&data_dir, &db_path) {
+        return Err(CliError {
+            code: 7,
+            kind: "lock-busy",
+            message: format!(
+                "refusing to apply dedup while an index run is active in {}",
+                active_index.data_dir.display()
+            ),
+            hint: Some(
+                "Wait for indexing/watch work to finish, then rerun `cass dedup --apply`."
+                    .to_string(),
+            ),
             retryable: true,
-        })?;
+        });
+    }
+
+    // A probe alone races a new index/daemon job. Keep the same maintenance
+    // leases as indexing until every derived surface has stopped serving the
+    // deleted rows (the forget path uses this exact ownership shape).
+    let _mutation_guard = apply
+        .then(|| {
+            crate::indexer::acquire_search_maintenance_mutation_lock(
+                &data_dir,
+                &db_path,
+                crate::search::asset_state::SearchMaintenanceJobKind::LexicalRefresh,
+            )
+            .map_err(|error| {
+                let detail = format!("{error:#}");
+                if error_chain_indicates_active_cass_index(&detail) {
+                    return active_index_run_details(&data_dir, &db_path)
+                        .map(|details| details.to_cli_error())
+                        .unwrap_or_else(|| index_storage_contention_cli_error(&detail));
+                }
+                CliError {
+                    code: 5,
+                    kind: "dedup",
+                    message: format!("failed to acquire dedup maintenance lock: {detail}"),
+                    hint: Some(format!("Check permissions under {}.", data_dir.display())),
+                    retryable: true,
+                }
+            })
+        })
+        .transpose()?;
+
+    let storage = if apply {
+        crate::storage::sqlite::FrankenStorage::open(&db_path)
+    } else {
+        crate::storage::sqlite::FrankenStorage::open_strict_readonly(&db_path)
+    }
+    .map_err(|err| CliError {
+        code: 3,
+        kind: CliErrorKind::DbOpen.kind_str(),
+        message: format!("failed to open canonical DB for dedup: {err}"),
+        hint: Some("Run 'cass doctor check --json' for a read-only diagnosis.".to_string()),
+        retryable: true,
+    })?;
 
     let result = storage
         .collapse_external_id_prefix_duplicates(!apply)
@@ -975,51 +1028,168 @@ pub(crate) fn run_dedup(
     let conversations_removed =
         result.conversations_affected + mirror_result.conversations_affected;
 
-    // On apply, rebuild the lexical FTS index so the dropped twins stop
-    // surfacing in search. Only worth doing when something was removed.
-    let mut lexical_rebuilt = false;
-    if apply && conversations_removed > 0 {
-        match storage.rebuild_lexical_index_after_dedup() {
-            Ok(()) => lexical_rebuilt = true,
-            Err(err) => {
-                tracing::warn!(
-                    target: "coding_agent_search::cli_root::stats_diag_cmds",
-                    "duplicate cleanup removed rows but lexical rebuild failed: {err}; run 'cass index --full' to refresh search"
-                );
+    // A previous attempt may have committed canonical deletion and then
+    // failed before publishing derived assets. Its transactionally durable
+    // marker must repair even when this retry finds no new duplicates.
+    let rebuild_pending = storage
+        .forget_derived_rebuild_pending()
+        .map_err(|error| CliError {
+            code: 5,
+            kind: "dedup",
+            message: format!("failed to read dedup rebuild state: {error}"),
+            hint: Some("Retry the same dedup command with --apply.".to_string()),
+            retryable: true,
+        })?;
+
+    // Canonical deletion is only half of dedup: the FTS fallback, all
+    // analytics rollups and daily/token rollups must be re-derived from the
+    // surviving archive before the on-disk lexical generation is published.
+    // Analytics failures are typed errors because no durable marker can make
+    // a stale count correct; the lexical marker remains set either way.
+    let remaining_conversations = if apply && (conversations_removed > 0 || rebuild_pending) {
+        let derived_error = |kind: CliErrorKind, surface: &str, error: anyhow::Error| {
+            CliError {
+                code: 5,
+                kind: kind.kind_str(),
+                message: format!(
+                    "collapsed {conversations_removed} duplicate conversation(s) but failed to rebuild {surface}: {error}"
+                ),
+                hint: Some(
+                    "The canonical rows are already deleted; retry the same dedup command with --apply to finish rebuilding derived search data, or run 'cass index --full'."
+                        .to_string(),
+                ),
+                retryable: true,
             }
+        };
+        storage
+            .rebuild_fts()
+            .map_err(|e| derived_error(CliErrorKind::ArchiveFtsRebuild, "the FTS fallback", e))?;
+        storage.rebuild_analytics().map_err(|e| {
+            derived_error(
+                CliErrorKind::ArchiveAnalyticsRebuild,
+                "analytics rollups",
+                e,
+            )
+        })?;
+        storage
+            .rebuild_daily_stats()
+            .map_err(|e| derived_error(CliErrorKind::ArchiveDailyStatsRebuild, "daily stats", e))?;
+        storage.rebuild_token_daily_stats().map_err(|e| {
+            derived_error(
+                CliErrorKind::ArchiveTokenDailyStatsRebuild,
+                "token daily stats",
+                e,
+            )
+        })?;
+        Some(
+            storage.total_conversation_count().map_err(|e| {
+                derived_error(CliErrorKind::ArchiveCount, "the conversation count", e)
+            })?,
+        )
+    } else {
+        None
+    };
+    let derived_rebuild_performed = remaining_conversations.is_some();
+
+    // WS-B.5 (z2uon): an applied dedup deletes rows and rewrites FTS,
+    // analytics and daily-stats tables; close through the checkpointing path
+    // so the next opener does not replay that work from the WAL.
+    if derived_rebuild_performed {
+        if let Err(err) =
+            crate::indexer::close_storage_with_wal_checkpoint(storage, &db_path, "dedup")
+        {
+            tracing::warn!(
+                target: "coding_agent_search::cli_root::stats_diag_cmds",
+                error = %format!("{err:#}"),
+                db_path = %db_path.display(),
+                "dedup: final WAL checkpoint did not complete"
+            );
+            eprintln!("Warning: final WAL checkpoint after dedup did not complete: {err:#}");
+        }
+    } else if !apply {
+        storage
+            .close_without_checkpoint()
+            .map_err(|error| CliError {
+                code: 5,
+                kind: "dedup",
+                message: format!("failed to close dedup preview: {error}"),
+                hint: None,
+                retryable: false,
+            })?;
+    }
+
+    let mut lexical_rebuilt = false;
+    if let Some(remaining_conversations) = remaining_conversations {
+        crate::indexer::rebuild_tantivy_from_db(
+            &db_path,
+            &data_dir,
+            remaining_conversations,
+            None,
+        )
+        .map_err(|e| CliError {
+            code: 5,
+            kind: CliErrorKind::LexicalRebuild.kind_str(),
+            message: format!(
+                concat!(
+                    "collapsed {conversations_removed} duplicate conversation(s) but failed ",
+                    "to rebuild the lexical search index, which may still return their text: {e}"
+                ),
+                conversations_removed = conversations_removed,
+                e = e,
+            ),
+            hint: Some(
+                concat!(
+                    "Retry the same dedup command with --apply, or run 'cass index --full', ",
+                    "to rebuild the lexical index from the canonical database."
+                )
+                .to_string(),
+            ),
+            retryable: true,
+        })?;
+        lexical_rebuilt = true;
+
+        // Only a successfully published lexical generation completes the
+        // deletion-derived debt. Keep maintenance ownership while clearing it.
+        let completion_storage =
+            crate::storage::sqlite::FrankenStorage::open(&db_path).map_err(|error| CliError {
+                code: 5,
+                kind: "dedup",
+                message: format!(
+                    "rebuilt derived assets but failed to reopen dedup state: {error}"
+                ),
+                hint: Some("Retry the same dedup command with --apply.".to_string()),
+                retryable: true,
+            })?;
+        completion_storage
+            .clear_forget_derived_rebuild_pending()
+            .map_err(|error| CliError {
+                code: 5,
+                kind: "dedup",
+                message: format!(
+                    "rebuilt derived assets but failed to finish dedup state: {error}"
+                ),
+                hint: Some("Retry the same dedup command with --apply.".to_string()),
+                retryable: true,
+            })?;
+        if let Err(error) = crate::indexer::close_storage_with_wal_checkpoint(
+            completion_storage,
+            &db_path,
+            "dedup-complete",
+        ) {
+            tracing::warn!(target: "coding_agent_search::cli_root::stats_diag_cmds", error = %format!("{error:#}"), "dedup completion checkpoint did not finish");
         }
     }
 
-    // WS-B.5 (z2uon): an applied dedup deletes rows and rewrites the FTS
-    // shadow; close through the checkpointing path so the next opener does
-    // not replay that work from the WAL. Dry runs and no-op applies wrote
-    // nothing and must not checkpoint anything.
-    if apply
-        && conversations_removed > 0
-        && let Err(err) =
-            crate::indexer::close_storage_with_wal_checkpoint(storage, &db_path, "dedup")
-    {
-        tracing::warn!(
-            target: "coding_agent_search::cli_root::stats_diag_cmds",
-            error = %format!("{err:#}"),
-            db_path = %db_path.display(),
-            "dedup: final WAL checkpoint did not complete"
-        );
-        eprintln!("Warning: final WAL checkpoint after dedup did not complete: {err:#}");
-    }
-
     let messages_removed = result.messages_affected + mirror_result.messages_affected;
-    let mut recommended_action = if conversations_removed == 0 {
+    let mut recommended_action = if conversations_removed == 0 && !derived_rebuild_performed {
         "No pre-existing duplicate conversations found. Nothing to do.".to_string()
     } else if apply {
         if lexical_rebuilt {
             format!(
-                "Collapsed {conversations_removed} duplicate conversation(s) and rebuilt the in-DB FTS shadow. Run 'cass index --full' to also refresh the on-disk lexical search index."
+                "Collapsed {conversations_removed} duplicate conversation(s) and reconciled canonical FTS, on-disk lexical search, analytics rollups, daily stats, and token daily stats."
             )
         } else {
-            format!(
-                "Collapsed {conversations_removed} duplicate conversation(s). Run 'cass index --full' to refresh the lexical index."
-            )
+            "No duplicate rows were removed, but transactionally pending derived search data was rebuilt.".to_string()
         }
     } else {
         format!(
@@ -1062,6 +1232,11 @@ pub(crate) fn run_dedup(
             "conversations_collapsed": result.conversations_affected,
             "messages_removed": result.messages_affected,
             "lexical_rebuilt": lexical_rebuilt,
+            "fts_rebuilt": derived_rebuild_performed,
+            "analytics_rebuilt": derived_rebuild_performed,
+            "daily_stats_rebuilt": derived_rebuild_performed,
+            "token_daily_stats_rebuilt": derived_rebuild_performed,
+            "lexical_rebuild_pending": rebuild_pending && !lexical_rebuilt,
             "pairs": pairs,
             "misattributed_mirror": misattributed_mirror,
             "recommended_action": recommended_action,
