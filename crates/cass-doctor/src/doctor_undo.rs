@@ -14,9 +14,17 @@
 //!    write-tmp-then-rename) and verify the post-undo Blake3 matches
 //!    `before_blake3`.
 //!
-//! The undo itself is a fresh doctor run with its own `run-id`; its actions
-//! are appended to that run's `actions.jsonl`. So `undo` of `undo` is a
-//! well-defined operation (re-applies the original mutation).
+//! The undo itself is a fresh doctor run with its own `run-id`, but undo
+//! restores files directly and does not journal inverse `Mutation` records;
+//! invoking undo again on the undo run therefore does not re-apply the
+//! original mutation as a recorded operation.
+//!
+//! Lock admission is non-blocking (`try_lock`/try-acquire): contention is a
+//! clean `UndoError::LockContention` refusal before validation or mutation,
+//! never a wait behind a live writer. If a step fails after earlier steps were
+//! applied, the undo journal records `exit_code: 5` with
+//! `partial-failure`; `exit_code: 0` is reserved for a completely verified
+//! rollback.
 //!
 //! Pass-2 wires `undo_run()` into `cass doctor --undo <run-id>` in
 //! `src/lib.rs::run_doctor_undo`. The error variants in `UndoError` are
@@ -24,7 +32,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::io::Write as _;
@@ -113,6 +121,45 @@ pub(crate) struct UndoReceipt {
     pub steps: Vec<UndoStepReceipt>,
 }
 
+/// Map a journaled SQLite bundle member to the canonical `.db` path whose
+/// writer lease admits mutations to the whole bundle.
+fn undo_sqlite_archive_base_path(path: &Path) -> Option<PathBuf> {
+    let text = path.as_os_str().to_string_lossy();
+    if text.ends_with(".db") {
+        return Some(path.to_path_buf());
+    }
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let bundle_suffix = format!(".db{suffix}");
+        if text.ends_with(&bundle_suffix) {
+            let base_len = text.len().saturating_sub(suffix.len());
+            return Some(PathBuf::from(&text[..base_len]));
+        }
+    }
+    None
+}
+
+/// Every non-default archive targeted by the journaled mutations, sorted and
+/// deduplicated before lock admission. The canonical data-dir archive is
+/// already covered by the maintenance lock acquired at undo startup.
+fn undo_additional_archive_targets(data_dir: &Path, records: &[ActionRecord]) -> Vec<PathBuf> {
+    let canonical_db = data_dir.join("agent_search.db");
+    let mut targets = BTreeSet::new();
+    for record in records {
+        let ActionRecord::Mutation { path, .. } = record else {
+            continue;
+        };
+        let target = PathBuf::from(path);
+        let Some(base) = undo_sqlite_archive_base_path(&target) else {
+            continue;
+        };
+        let base = cass_model::model::paths::normalize_path_identity(&base);
+        if !cass_model::model::paths::path_identities_match(&base, &canonical_db) {
+            targets.insert(base);
+        }
+    }
+    targets.into_iter().collect()
+}
+
 /// Run undo for `original_run_id`. The new undo run's id is generated and
 /// returned. The function fails closed: at the first hash mismatch the undo
 /// refuses to proceed (rather than producing a half-undone state).
@@ -165,6 +212,34 @@ pub(crate) fn undo_run(
             parse_errors.len()
         )));
     }
+
+    // A repair run can target an archive selected with `--db <other>` rather
+    // than the canonical data-dir database. Lease every distinct target bundle
+    // base before whole-run preflight or creation of the undo directory; the
+    // canonical archive remains covered by the maintenance lease above.
+    let additional_archive_targets = undo_additional_archive_targets(data_dir, &records);
+    let mut additional_archive_leases = Vec::with_capacity(additional_archive_targets.len());
+    for archive_path in &additional_archive_targets {
+        match cass_storage::storage::archive_lease::ArchiveWriteLease::try_acquire(archive_path) {
+            Ok(cass_storage::storage::archive_lease::ArchiveLeaseAttempt::Acquired(lease)) => {
+                additional_archive_leases.push(lease);
+            }
+            Ok(cass_storage::storage::archive_lease::ArchiveLeaseAttempt::Busy(lock_path)) => {
+                return Err(UndoError::LockContention(format!(
+                    "archive writer lease for targeted archive {} is contested at {}",
+                    archive_path.display(),
+                    lock_path.display()
+                )));
+            }
+            Err(error) => {
+                return Err(UndoError::LockContention(format!(
+                    "archive writer lease for targeted archive {} is unavailable: {error}",
+                    archive_path.display()
+                )));
+            }
+        }
+    }
+    let _additional_archive_leases = additional_archive_leases;
 
     // Collect Mutation records in reverse order
     let mut mutations_rev: Vec<&ActionRecord> = records
@@ -1175,6 +1250,120 @@ mod tests {
         assert!(
             saw_partial_status,
             "undo journal must record partial-failure"
+        );
+    }
+
+    #[test]
+    fn sqlite_archive_base_mapping_covers_every_bundle_sidecar() {
+        let base = Path::new("archives").join("custom.db");
+        assert_eq!(undo_sqlite_archive_base_path(&base), Some(base.clone()));
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let mut sidecar = base.as_os_str().to_os_string();
+            sidecar.push(suffix);
+            assert_eq!(
+                undo_sqlite_archive_base_path(&PathBuf::from(sidecar)),
+                Some(base.clone()),
+                "sidecar suffix {suffix}"
+            );
+        }
+        assert_eq!(
+            undo_sqlite_archive_base_path(Path::new("archives/custom.sqlite")),
+            None
+        );
+    }
+
+    #[test]
+    fn undo_additional_archive_targets_dedupes_bundle_sidecars_and_sorts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().join("cass-data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let z_db = tmp.path().join("z-custom.db");
+        let a_db = tmp.path().join("a-custom.db");
+        let record = |path: &Path| ActionRecord::Mutation {
+            run_id: "run".to_string(),
+            fm_id: "fm".to_string(),
+            path: path.display().to_string(),
+            op: "write".to_string(),
+            before_blake3: None,
+            after_blake3: None,
+            started_at_ms: 1,
+            ended_at_ms: 2,
+        };
+        let z_wal = PathBuf::from(format!("{}-wal", z_db.display()));
+        let records = vec![
+            record(&z_db),
+            record(&z_wal),
+            record(&data_dir.join("agent_search.db")),
+            record(&data_dir.join("notes.txt")),
+            record(&a_db),
+        ];
+
+        let targets = undo_additional_archive_targets(&data_dir, &records);
+
+        assert_eq!(
+            targets,
+            vec![
+                cass_model::model::paths::normalize_path_identity(&a_db),
+                cass_model::model::paths::normalize_path_identity(&z_db),
+            ]
+        );
+    }
+
+    #[test]
+    fn undo_refuses_when_non_default_target_archive_lease_is_held() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().join("cass-data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let external = tempfile::tempdir().unwrap();
+        let custom_db = external.path().join("custom.db");
+        let run_id = RunId::from_parts("sha", 1_700_000_000_000);
+        let run_dir = create_run_dir(&data_dir, &run_id).unwrap();
+        fs::write(&custom_db, b"before").unwrap();
+        fs::create_dir_all(run_dir.join("backups")).unwrap();
+        fs::write(run_dir.join("backups").join("custom.db"), b"before").unwrap();
+        fs::write(&custom_db, b"after").unwrap();
+        append_action(
+            &run_dir,
+            &ActionRecord::Mutation {
+                run_id: run_id.as_str().to_string(),
+                fm_id: "fm-test-external-db".to_string(),
+                path: custom_db.display().to_string(),
+                op: "write".to_string(),
+                before_blake3: Some(blake3::hash(b"before").to_hex().to_string()),
+                after_blake3: Some(blake3::hash(b"after").to_hex().to_string()),
+                started_at_ms: 1,
+                ended_at_ms: 2,
+            },
+        )
+        .unwrap();
+
+        let _held =
+            match cass_storage::storage::archive_lease::ArchiveWriteLease::try_acquire(&custom_db)
+                .expect("open external archive lease")
+            {
+                cass_storage::storage::archive_lease::ArchiveLeaseAttempt::Acquired(lease) => lease,
+                cass_storage::storage::archive_lease::ArchiveLeaseAttempt::Busy(path) => {
+                    panic!(
+                        "test could not hold external archive lease at {}",
+                        path.display()
+                    )
+                }
+            };
+        let error = undo_run(&data_dir, &run_id, "sha2")
+            .expect_err("a held non-default archive lease must refuse undo");
+        match error {
+            UndoError::LockContention(detail) => {
+                assert!(
+                    detail.contains("custom.db"),
+                    "contention diagnostic must name the external archive: {detail}"
+                );
+            }
+            other => panic!("expected lock contention, got {other:?}"),
+        }
+        assert_eq!(
+            fs::read(&custom_db).unwrap(),
+            b"after",
+            "lock refusal must happen before any undo mutation"
         );
     }
 }
