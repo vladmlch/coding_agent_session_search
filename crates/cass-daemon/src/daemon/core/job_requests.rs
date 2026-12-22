@@ -138,10 +138,25 @@ fn read_status(db_path: &str) -> anyhow::Result<Vec<EmbeddingJobDetail>> {
     // Rust. Oversized identity/state fields are rejected, never relabelled.
     // Error diagnostics may be truncated, with an explicit display marker.
     // This bounds the response projection, not the engine's scan/IO costs.
+    let read_job = |row: &cass_storage::franken_sync::Row| {
+        Ok(EmbeddingJobDetail {
+            job_id: row.get_typed(0)?,
+            model_id: row.get_typed(1)?,
+            status: row.get_typed(2)?,
+            total_docs: row.get_typed(3)?,
+            completed_docs: row.get_typed(4)?,
+            error_message: row.get_typed(5)?,
+        })
+    };
+    // Active work must remain visible no matter how much terminal history
+    // accumulates. Treat unknown states as active fail-closed evidence rather
+    // than silently dropping them with old completed/failed rows.
     let mut jobs = connection.query_map_collect(
         "SELECT id, substr(model_id, 1, ?2), substr(status, 1, ?3), \
          total_docs, completed_docs, substr(error_message, 1, ?4) \
-         FROM embedding_jobs WHERE db_path = ?1 ORDER BY id DESC LIMIT ?5",
+         FROM embedding_jobs WHERE db_path = ?1 \
+           AND status NOT IN ('completed', 'failed', 'cancelled', 'canceled') \
+         ORDER BY id DESC LIMIT ?5",
         params![
             db_path,
             (MAX_MODEL_CHARS + 1) as i64,
@@ -149,19 +164,28 @@ fn read_status(db_path: &str) -> anyhow::Result<Vec<EmbeddingJobDetail>> {
             (MAX_ERROR_CHARS + 1) as i64,
             (MAX_STATUS_ROWS + 1) as i64,
         ],
-        |row| {
-            Ok(EmbeddingJobDetail {
-                job_id: row.get_typed(0)?,
-                model_id: row.get_typed(1)?,
-                status: row.get_typed(2)?,
-                total_docs: row.get_typed(3)?,
-                completed_docs: row.get_typed(4)?,
-                error_message: row.get_typed(5)?,
-            })
-        },
+        read_job,
     )?;
     if jobs.len() > MAX_STATUS_ROWS {
-        anyhow::bail!("embedding job status exceeds the {MAX_STATUS_ROWS}-row response limit");
+        anyhow::bail!("active embedding job status exceeds the {MAX_STATUS_ROWS}-row response limit");
+    }
+    let terminal_budget = MAX_STATUS_ROWS - jobs.len();
+    if terminal_budget > 0 {
+        jobs.extend(connection.query_map_collect(
+            "SELECT id, substr(model_id, 1, ?2), substr(status, 1, ?3), \
+             total_docs, completed_docs, substr(error_message, 1, ?4) \
+             FROM embedding_jobs WHERE db_path = ?1 \
+               AND status IN ('completed', 'failed', 'cancelled', 'canceled') \
+             ORDER BY id DESC LIMIT ?5",
+            params![
+                db_path,
+                (MAX_MODEL_CHARS + 1) as i64,
+                (MAX_STATE_CHARS + 1) as i64,
+                (MAX_ERROR_CHARS + 1) as i64,
+                terminal_budget as i64,
+            ],
+            read_job,
+        )?);
     }
     for job in &mut jobs {
         if job.model_id.chars().count() > MAX_MODEL_CHARS
@@ -344,9 +368,58 @@ mod tests {
         Ok(())
     }
 
+    fn seed_terminal_jobs(path: &str, first_id: i64, count: usize) -> anyhow::Result<()> {
+        let connection = Connection::open(path)?;
+        schema(&connection)?;
+        connection.execute("BEGIN IMMEDIATE")?;
+        for offset in 0..count {
+            connection.execute_compat(
+                "INSERT INTO embedding_jobs VALUES (?1, ?2, 'hash', 'completed', 0, 0, NULL)",
+                params![first_id + offset as i64, path],
+            )?;
+        }
+        connection.execute("COMMIT")?;
+        connection.close()?;
+        Ok(())
+    }
+
     #[test]
-    fn status_refuses_excess_rows_instead_of_claiming_an_incomplete_list_is_complete()
-    -> anyhow::Result<()> {
+    fn status_bounds_terminal_history_at_exactly_256_and_257_rows() -> anyhow::Result<()> {
+        for count in [MAX_STATUS_ROWS, MAX_STATUS_ROWS + 1] {
+            let temp = tempfile::tempdir()?;
+            let path = temp.path().join("jobs.db").to_string_lossy().into_owned();
+            seed_terminal_jobs(&path, 1, count)?;
+            let rows = read_status(&path)?;
+            assert_eq!(rows.len(), MAX_STATUS_ROWS, "terminal count {count}");
+            assert_eq!(rows[0].job_id, count as i64);
+            assert!(rows.iter().all(|job| job.status == "completed"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn status_keeps_an_older_active_job_visible_beyond_257_terminal_rows() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("jobs.db").to_string_lossy().into_owned();
+        seed_terminal_jobs(&path, 2, 300)?;
+        let connection = Connection::open(path.clone())?;
+        connection.execute_compat(
+            "INSERT INTO embedding_jobs VALUES (1, ?1, 'minilm', 'running', 10, 4, NULL)",
+            params![path.as_str()],
+        )?;
+        connection.close()?;
+        let rows = read_status(&path)?;
+        assert_eq!(rows.len(), MAX_STATUS_ROWS);
+        assert_eq!(rows[0].job_id, 1);
+        assert_eq!(rows[0].status, "running");
+        assert_eq!(rows[1].job_id, 301);
+        assert!(rows[1..].iter().all(|job| job.status == "completed"));
+        assert!(rows.iter().all(|job| job.job_id != 2));
+        Ok(())
+    }
+
+    #[test]
+    fn status_still_refuses_when_active_rows_alone_exceed_the_response_cap() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("jobs.db").to_string_lossy().into_owned();
         let connection = Connection::open(path.clone())?;
@@ -354,7 +427,7 @@ mod tests {
         connection.execute("BEGIN IMMEDIATE")?;
         for id in 1..=MAX_STATUS_ROWS + 1 {
             connection.execute_compat(
-                "INSERT INTO embedding_jobs VALUES (?1, ?2, 'hash', 'completed', 0, 0, NULL)",
+                "INSERT INTO embedding_jobs VALUES (?1, ?2, 'hash', 'running', 0, 0, NULL)",
                 params![id as i64, path.as_str()],
             )?;
         }
