@@ -1,26 +1,26 @@
+#[allow(unused_imports)]
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
+#[allow(unused_imports)]
+use cass_indexer::indexer::IndexOptions;
 #[cfg(not(test))]
 use cass_model::dependency_pin_correlation::build_metadata::current as current_build_metadata;
 #[cfg(test)]
 use cass_model::dependency_pin_correlation::build_metadata::current_for_unit_test as current_build_metadata;
 #[allow(unused_imports)]
+use cass_model::model::cli_error::{CliError, CliResult, RobotFormat};
+#[allow(unused_imports)]
+use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
+#[allow(unused_imports)]
+use cass_model::model::paths::default_data_dir;
+#[allow(unused_imports)]
+use cass_model::robot_budget_envelope::BudgetSnapshot;
+#[allow(unused_imports)]
 use cass_storage::franken_sync::compat::{
     ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
     open_with_flags as open_franken_with_flags,
 };
-#[allow(unused_imports)]
-use cass_indexer::indexer::IndexOptions;
-#[allow(unused_imports)]
-use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
-#[allow(unused_imports)]
-use cass_model::robot_budget_envelope::BudgetSnapshot;
-#[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use cass_model::model::cli_error::{CliError, CliResult, RobotFormat};
-#[allow(unused_imports)]
-use cass_model::model::paths::default_data_dir;
-#[allow(unused_imports)]
-use anyhow::Result;
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -1133,9 +1133,7 @@ pub fn run_doctor_explain(
 /// stable enumeration of the canonical surface; future passes refine the
 /// per-detector / per-fixer metadata.
 #[doc(hidden)]
-pub fn run_doctor_emit_capabilities(
-    structured_format: Option<RobotFormat>,
-) -> CliResult<()> {
+pub fn run_doctor_emit_capabilities(structured_format: Option<RobotFormat>) -> CliResult<()> {
     let envelope = serde_json::json!({
         "schema_version": 2,
         "doctor_contract_version": 1,

@@ -1,8 +1,7 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
 #[allow(unused_imports)]
@@ -10,9 +9,10 @@ use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use anyhow::Result;
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -364,7 +364,8 @@ pub fn state_meta_json_inner(
     let lexical_repair_deferred_reason = db_snapshot.lexical_repair_deferred_reason.clone();
 
     let index_path = cass_search::search::tantivy::expected_index_dir(data_dir);
-    let lexical_index_initialized = cass_search::search::tantivy::searchable_index_exists(&index_path);
+    let lexical_index_initialized =
+        cass_search::search::tantivy::searchable_index_exists(&index_path);
     if last_indexed_at.is_none() && lexical_index_initialized {
         last_indexed_at = cass_search::search::tantivy::searchable_index_modified_time(&index_path)
             .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
@@ -418,17 +419,15 @@ pub fn state_meta_json_inner(
                 engine_incompatible: false,
                 fresh: false,
                 stale: true,
-                rebuilding: index_run
-                    .mode
-                    .is_some_and(cass_search::search::asset_state::SearchMaintenanceMode::rebuild_active)
-                    && index_run.active,
+                rebuilding: index_run.mode.is_some_and(
+                    cass_search::search::asset_state::SearchMaintenanceMode::rebuild_active,
+                ) && index_run.active,
                 stalled: false,
                 last_progress_age_ms: None,
                 last_progress_at_ms: index_run.last_progress_at_ms,
-                watch_active: index_run
-                    .mode
-                    .is_some_and(cass_search::search::asset_state::SearchMaintenanceMode::watch_active)
-                    && index_run.active,
+                watch_active: index_run.mode.is_some_and(
+                    cass_search::search::asset_state::SearchMaintenanceMode::watch_active,
+                ) && index_run.active,
                 last_indexed_at_ms: last_indexed_at,
                 age_seconds: last_indexed_at
                     .and_then(|ts| (ts > 0).then(|| now_secs.saturating_sub((ts / 1000) as u64))),
@@ -599,7 +598,9 @@ pub fn state_meta_json_inner(
         );
         // GH #496: the per-page byte budget page prep fetches against.
         let (startup_page_bytes, steady_page_bytes) =
-            cass_indexer::indexer::lexical_rebuild_page_fetch_message_bytes(&lexical_rebuild_pipeline);
+            cass_indexer::indexer::lexical_rebuild_page_fetch_message_bytes(
+                &lexical_rebuild_pipeline,
+            );
         pipeline.insert(
             "startup_page_fetch_message_bytes".to_string(),
             serde_json::json!(startup_page_bytes),
@@ -673,13 +674,14 @@ pub fn state_meta_json_inner(
     let semantic_policy = cass_search::search::policy::SemanticPolicy::resolve(
         &cass_search::search::policy::CliSemanticOverrides::default(),
     );
-    let policy_registry = serde_json::to_value(cass_search::policy_registry::policy_registry_snapshot(
-        &semantic_policy,
-        semantic.available,
-        semantic.fallback_mode,
-        &lexical_rebuild_pipeline_json,
-    ))
-    .unwrap_or(serde_json::Value::Null);
+    let policy_registry =
+        serde_json::to_value(cass_search::policy_registry::policy_registry_snapshot(
+            &semantic_policy,
+            semantic.available,
+            semantic.fallback_mode,
+            &lexical_rebuild_pipeline_json,
+        ))
+        .unwrap_or(serde_json::Value::Null);
     let ingest_quarantine_summary =
         cass_indexer::indexer::conversation_ingest_quarantine_summary(data_dir);
     let quarantined_conversations = ingest_quarantine_summary.quarantined_conversations;

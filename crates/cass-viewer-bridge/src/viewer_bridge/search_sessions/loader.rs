@@ -610,8 +610,8 @@ fn session_ctx_from_parts(
     // converged, or a meta edit awaiting doc replacement) means this
     // session's region set cannot prove `False` — it degrades to honest
     // pending coverage instead of silently missing hits.
-    let docs_pending =
-        docs_state != Some(cass_viewer_extensions::viewer_extensions::search_regions::DOCS_PUBLISHED);
+    let docs_pending = docs_state
+        != Some(cass_viewer_extensions::viewer_extensions::search_regions::DOCS_PUBLISHED);
     // Fast-lane convergence: `published` marks under the CURRENT
     // REGION_VERSION. A version-skew mark means the persisted region rows
     // predate the current chunking/packing contract, so their session×scope

@@ -284,9 +284,8 @@ impl OwnedWriter {
         {
             return Ok(());
         }
-        let mut index =
-            cass_search::search::tantivy::TantivyIndex::open_or_create(index_path)
-                .context("opening the published lexical index for region-doc convergence")?;
+        let mut index = cass_search::search::tantivy::TantivyIndex::open_or_create(index_path)
+            .context("opening the published lexical index for region-doc convergence")?;
         index.converge_pending_search_region_docs(&self.connection, i64::MAX)?;
         index
             .commit_with_region_doc_stamps(&self.connection)

@@ -544,7 +544,8 @@ fn redact_swarm_scalar_with_engine(engine: &RedactionEngine, input: &str) -> Red
     // report lost the ability to say *what kind* of secret had been there.
     let mut redacted =
         redact_rch_command(engine, input).unwrap_or_else(|| engine.redact_text(input));
-    let floored = cass_model::resource_plan::redact_secrets::redact_text(&redacted.output).into_owned();
+    let floored =
+        cass_model::resource_plan::redact_secrets::redact_text(&redacted.output).into_owned();
     if floored != redacted.output {
         redacted.output = floored;
         // `changes` counts pattern-class passes rather than individual matches.

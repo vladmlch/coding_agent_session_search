@@ -73,7 +73,7 @@ pub fn workspace_source_dirs() -> Vec<PathBuf> {
 }
 
 /// Resolve a workspace-relative source path (for example `"src/model/cli_error_kind.rs"`
-/// or `"src/cli_root"`) in either the monolith layout or `crates/*/`.
+/// or `"src/cli_root"`) in either the legacy monolith layout or `crates/*/`.
 #[allow(dead_code)]
 pub fn resolve_workspace_source(rel_path: &str) -> PathBuf {
     let root = workspace_root();

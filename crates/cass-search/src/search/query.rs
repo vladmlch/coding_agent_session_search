@@ -74,11 +74,11 @@ pub use cache::CacheStats;
 #[cfg(test)]
 pub(crate) use fusion::deduplicate_hits;
 pub use fusion::rrf_fuse_hits;
-#[cfg(test)]
-pub(crate) use fusion::{deduplicate_hits_with_query, is_tool_invocation_noise};
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use fusion::stable_content_hash;
+#[cfg(test)]
+pub(crate) use fusion::{deduplicate_hits_with_query, is_tool_invocation_noise};
 #[doc(hidden)]
 pub use parsing::fuzz_transpile_to_fts5;
 pub use parsing::{

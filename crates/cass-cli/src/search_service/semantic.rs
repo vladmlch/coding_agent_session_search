@@ -1,0 +1,890 @@
+//! Opt-in, retained global vector retrieval using the production semantic path.
+//!
+//! Models, vectors and filter maps are loaded once per semantic epoch. Strict
+//! archive reads and local model loaders never start writers or downloads. File
+//! witnesses detect ordinary publication/replacement and same-size writes; they
+//! are change detectors, not an immutable corpus-generation certificate.
+//! Only local providers exist: the external HTTP embedder was removed by the
+//! local-only conversion and this service sends no queries out of the process.
+
+use std::collections::BTreeMap;
+use std::fs::{File, Metadata};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::search::embedder::Embedder;
+use crate::search::fastembed_embedder::FastEmbedder;
+use crate::search::hash_embedder::HashEmbedder;
+use crate::search::model_manager::{
+    load_hash_semantic_context_strict, load_semantic_context_for_embedder_strict,
+};
+use crate::search::query::{
+    FieldMask, SearchClient, SearchClientOptions, SearchFilters, SearchHit, rrf_fuse_hits,
+};
+use crate::search::semantic_manifest::{
+    SemanticCurrentPointerV1, SemanticManifest, SemanticShardManifest,
+};
+use crate::search::vector_index::vector_index_path;
+use crate::sources::provenance::SourceFilter;
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::Session;
+use super::protocol::{self, Filters};
+
+#[path = "hybrid_completion.rs"]
+mod completion;
+
+const MAX_GUARDED_FILES: usize = 4096;
+const MAX_SHARD_MANIFEST_BYTES: u64 = 1024 * 1024;
+const NATIVE_ANN_UNAVAILABLE: &str = "persistent_native_ann_requires_reclaimable_owners";
+const MAX_ADMISSION_BACKOFF_SECS: u64 = 30;
+
+/// Bound repeated cold admission after missing/corrupt assets or failed public
+/// endpoint preflight. This is a per-worker retry gate, not a result cache or a
+/// background retry task. It retains no query, credentials or reader owners.
+#[derive(Default)]
+struct AdmissionRetry {
+    failures: u32,
+    failed_at: Option<Instant>,
+}
+
+impl AdmissionRetry {
+    fn failed(&mut self, now: Instant) {
+        self.failures = self.failures.saturating_add(1);
+        self.failed_at = Some(now);
+    }
+
+    fn retry_after_ms(&self, now: Instant) -> u64 {
+        let Some(failed_at) = self.failed_at else {
+            return 0;
+        };
+        let seconds =
+            (1_u64 << self.failures.saturating_sub(1).min(5)).min(MAX_ADMISSION_BACKOFF_SECS);
+        let remaining =
+            Duration::from_secs(seconds).saturating_sub(now.saturating_duration_since(failed_at));
+        // Round up: a sub-millisecond remainder must not look ready. The
+        // duration is at most 30 seconds, even for a saturated failure counter.
+        u64::try_from(remaining.as_nanos().div_ceil(1_000_000)).unwrap_or(u64::MAX)
+    }
+}
+
+fn ann_metadata(requested: bool) -> Value {
+    json!({
+        "requested": requested, "used": false, "attempted": false, "stats": null,
+        "unavailable_reason": requested.then_some(NATIVE_ANN_UNAVAILABLE),
+        "detail": requested.then_some(
+            "native ANN is disabled in the persistent service until its owners can be reclaimed"
+        ),
+    })
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum EmbedderChoice {
+    Minilm,
+    MultilingualMinilm,
+    Hash,
+    /// Removed local-only spelling: startup refuses it with a removed notice.
+    #[value(
+        help = "REMOVED: the external HTTP embedder is gone; startup fails with a local-only notice"
+    )]
+    External,
+}
+
+impl EmbedderChoice {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Minilm => "minilm",
+            Self::MultilingualMinilm => "multilingual-minilm",
+            Self::Hash => "hash",
+            Self::External => "external",
+        }
+    }
+
+    fn id(self) -> Result<String> {
+        match self {
+            Self::Hash => Ok(HashEmbedder::default().id().to_owned()),
+            Self::External => Err(Refusal::Unavailable(
+                "the external HTTP embedding provider was removed by the local-only conversion; select a local embedder (minilm, multilingual-minilm, hash)".into(),
+            )
+            .into()),
+            _ => FastEmbedder::config_for(self.name())
+                .map(|config| config.embedder_id)
+                .context("unknown configured semantic embedder"),
+        }
+    }
+
+    fn local_model(self) -> bool {
+        matches!(self, Self::Minilm | Self::MultilingualMinilm)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Mode {
+    Semantic,
+    #[default]
+    Hybrid,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Refusal {
+    #[error(
+        "semantic assets or archive changed; call reload or unload before retrying semantic retrieval"
+    )]
+    Changed,
+    #[error(
+        "semantic_admission_backoff: retry in {retry_after_ms} ms or unload/reload after resolving the failure; no semantic work was started; last failure: {reason}"
+    )]
+    AdmissionBackoff { retry_after_ms: u64, reason: String },
+    #[error("semantic retrieval is unavailable: {0}")]
+    Unavailable(String),
+}
+
+pub(super) fn error_kind(error: &anyhow::Error) -> &'static str {
+    match error.downcast_ref::<Refusal>() {
+        Some(Refusal::Changed) => "semantic_reload_required",
+        Some(Refusal::Unavailable(_) | Refusal::AdmissionBackoff { .. }) => "semantic_unavailable",
+        None => "semantic_search_failed",
+    }
+}
+
+/// Keep a handle as well as metadata so same-size path replacement is visible.
+/// On Unix ctime also detects in-place writes whose mtime was restored.
+#[derive(Debug, PartialEq, Eq)]
+struct FileStamp {
+    handle: same_file::Handle,
+    bytes: u64,
+    modified: SystemTime,
+    #[cfg(unix)]
+    changed: Option<(i64, i64)>,
+    sidecar_edges: Option<(Vec<u8>, Vec<u8>)>,
+}
+
+fn read_edge_bytes(file: &mut File, bytes: u64) -> Result<(Vec<u8>, Vec<u8>)> {
+    const EDGE_SAMPLE_BYTES: u64 = 4096;
+    let head_len = usize::try_from(bytes.min(EDGE_SAMPLE_BYTES)).unwrap_or(usize::MAX);
+    let mut head = vec![0_u8; head_len];
+    file.read_exact(&mut head)?;
+    if bytes <= EDGE_SAMPLE_BYTES {
+        return Ok((head, Vec::new()));
+    }
+    let tail_start = bytes.saturating_sub(EDGE_SAMPLE_BYTES).max(head_len as u64);
+    let tail_len = usize::try_from(bytes - tail_start).unwrap_or(usize::MAX);
+    file.seek(SeekFrom::Start(tail_start))?;
+    let mut tail = vec![0_u8; tail_len];
+    file.read_exact(&mut tail)?;
+    Ok((head, tail))
+}
+
+impl FileStamp {
+    fn read(path: &Path, is_sqlite_sidecar: bool) -> Result<Option<Self>> {
+        let metadata = match std::fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        ensure!(
+            metadata.is_file() && !metadata.file_type().is_symlink(),
+            "semantic service requires regular, non-symlink asset files: {}",
+            path.display()
+        );
+        let mut file = File::open(path)?;
+        let opened = file.metadata()?;
+        ensure!(
+            same_metadata(&metadata, &opened, !is_sqlite_sidecar),
+            "semantic asset changed while opening its witness"
+        );
+        let sidecar_edges = if is_sqlite_sidecar {
+            Some(read_edge_bytes(&mut file, opened.len())?)
+        } else {
+            None
+        };
+        Ok(Some(Self {
+            handle: same_file::Handle::from_file(file)?,
+            bytes: opened.len(),
+            modified: opened.modified()?,
+            #[cfg(unix)]
+            changed: (!is_sqlite_sidecar).then(|| {
+                use std::os::unix::fs::MetadataExt;
+                (opened.ctime(), opened.ctime_nsec())
+            }),
+            sidecar_edges,
+        }))
+    }
+}
+
+fn same_metadata(left: &Metadata, right: &Metadata, check_ctime: bool) -> bool {
+    let same_contents = left.len() == right.len() && left.modified().ok() == right.modified().ok();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        same_contents
+            && (left.dev(), left.ino()) == (right.dev(), right.ino())
+            && (!check_ctime
+                || (left.ctime(), left.ctime_nsec()) == (right.ctime(), right.ctime_nsec()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = check_ctime;
+        same_contents
+    }
+}
+
+fn suffixed(path: &Path, suffix: &str) -> PathBuf {
+    let mut value = path.as_os_str().to_os_string();
+    value.push(suffix);
+    PathBuf::from(value)
+}
+
+struct WatchedAsset {
+    is_sqlite_sidecar: bool,
+    stamp: Option<FileStamp>,
+}
+
+#[derive(Default)]
+struct AssetGuard(BTreeMap<PathBuf, WatchedAsset>);
+
+impl AssetGuard {
+    fn add(&mut self, path: PathBuf) -> Result<()> {
+        self.add_asset(path, false)
+    }
+
+    fn add_asset(&mut self, path: PathBuf, is_sqlite_sidecar: bool) -> Result<()> {
+        ensure!(
+            self.0.len() < MAX_GUARDED_FILES,
+            "semantic service asset witness limit exceeded"
+        );
+        let stamp = FileStamp::read(&path, is_sqlite_sidecar)?;
+        self.0.insert(
+            path,
+            WatchedAsset {
+                is_sqlite_sidecar,
+                stamp,
+            },
+        );
+        Ok(())
+    }
+
+    fn vector(&mut self, path: PathBuf) -> Result<()> {
+        self.add(suffixed(&path, ".wal"))?;
+        self.add(path)
+    }
+
+    fn capture(data_dir: &Path, db: &Path, embedder_id: &str) -> Result<Self> {
+        let mut guard = Self::default();
+        // Exclude ctime on SQLite -wal/-journal because C SQLite calls
+        // robustFchown under euid==0 on O_RDONLY opens without modifying content.
+        guard.add(db.to_path_buf())?;
+        guard.add_asset(suffixed(db, "-wal"), true)?;
+        guard.add_asset(suffixed(db, "-journal"), true)?;
+        for path in [
+            SemanticManifest::path(data_dir),
+            SemanticShardManifest::path(data_dir),
+            SemanticCurrentPointerV1::path(data_dir),
+        ] {
+            guard.add(path)?;
+        }
+        guard.vector(vector_index_path(data_dir, embedder_id))?;
+        let shard_path = SemanticShardManifest::path(data_dir);
+        if let Some(stamp) = guard
+            .0
+            .get(&shard_path)
+            .and_then(|asset| asset.stamp.as_ref())
+        {
+            ensure!(
+                stamp.bytes <= MAX_SHARD_MANIFEST_BYTES,
+                "semantic shard manifest exceeds 1 MiB"
+            );
+            if let Some(manifest) = SemanticShardManifest::load(data_dir)? {
+                for shard in manifest
+                    .shards
+                    .iter()
+                    .filter(|shard| shard.embedder_id == embedder_id)
+                {
+                    let resolve = |recorded: &str| -> Result<PathBuf> {
+                        let path = Path::new(recorded);
+                        ensure!(
+                            !recorded.is_empty()
+                                && path
+                                    .components()
+                                    .all(|component| matches!(component, Component::Normal(_))),
+                            "semantic shard asset path must stay inside the configured data directory"
+                        );
+                        // ubs:ignore[rust.security.path-traversal] — path validated to contain only Component::Normal above
+                        Ok(data_dir.join(path))
+                    };
+                    guard.vector(resolve(&shard.index_path)?)?;
+                }
+            }
+        }
+        guard.check()?;
+        Ok(guard)
+    }
+
+    fn check(&self) -> Result<()> {
+        for (path, expected) in &self.0 {
+            if FileStamp::read(path, expected.is_sqlite_sidecar)
+                .ok()
+                .as_ref()
+                != Some(&expected.stamp)
+            {
+                return Err(Refusal::Changed.into());
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Configuration {
+    data_dir: PathBuf,
+    embedder: EmbedderChoice,
+}
+
+#[derive(Default)]
+pub(super) struct Semantic {
+    config: Option<Configuration>,
+    client: Option<SearchClient>,
+    active_identity: Option<String>,
+    guard: AssetGuard,
+    requires_reload: bool,
+    load_attempts: u64,
+    successful_loads: u64,
+    calls_completed: u64,
+    queries_attempted: u64,
+    last_failure: Option<String>,
+    admission_retry: AdmissionRetry,
+}
+
+impl Semantic {
+    pub(super) fn new(data_dir: PathBuf, embedder: EmbedderChoice) -> Self {
+        Self {
+            config: Some(Configuration { data_dir, embedder }),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn enabled(&self) -> bool {
+        self.config.is_some()
+    }
+
+    pub(super) fn model_loaded(&self) -> bool {
+        self.client.is_some()
+            && self
+                .config
+                .as_ref()
+                .is_some_and(|config| config.embedder.local_model())
+    }
+
+    pub(super) fn archive_access_attempted(&self) -> bool {
+        self.load_attempts != 0
+    }
+
+    pub(super) fn unload(&mut self) {
+        drop(self.client.take());
+        self.active_identity = None;
+        self.guard = AssetGuard::default();
+        self.requires_reload = false;
+        self.last_failure = None;
+        self.admission_retry = AdmissionRetry::default();
+    }
+
+    pub(super) fn status(&self) -> Value {
+        json!({
+            "enabled": self.enabled(), "loaded": self.client.is_some(),
+            "embedder": self.config.as_ref().map(|config| config.embedder),
+            "embedder_id": self.active_identity,
+            "neural": self.config.as_ref().map(|config| config.embedder.local_model()),
+            "local_model_loaded": self.model_loaded(),
+            "context_epoch": self.client.as_ref().map(|_| self.successful_loads),
+            "load_attempts": self.load_attempts, "successful_loads": self.successful_loads,
+            "calls_completed": self.calls_completed, "requires_reload": self.requires_reload,
+            "queries_attempted": self.queries_attempted,
+            "admission_retry": {
+                "consecutive_failures": self.admission_retry.failures,
+                "retry_after_ms": self.admission_retry.retry_after_ms(Instant::now()),
+                "max_delay_ms": MAX_ADMISSION_BACKOFF_SECS * 1000,
+                "automatic_retries": false,
+            },
+            "last_failure": self.last_failure, "change_detection": "file_identity_size_mtime_and_unix_ctime",
+            "snapshot_policy": "retained_assets_with_archive_change_checks", "immutable_generation_certified": false,
+            "canonical_database_access_enabled": self.enabled(), "maintenance_performed": false,
+            "ann_supported": false, "ann_unavailable_reason": NATIVE_ANN_UNAVAILABLE,
+        })
+    }
+
+    /// Passive request admission precedes the shared reader pool. Known-unready
+    /// semantic work must neither reserve capacity nor mask lexical fallback.
+    fn admit_request(&self, now: Instant) -> Result<()> {
+        if self.requires_reload {
+            return Err(Refusal::Changed.into());
+        }
+        if self.client.is_none() {
+            let retry_after_ms = self.admission_retry.retry_after_ms(now);
+            if retry_after_ms != 0 {
+                return Err(Refusal::AdmissionBackoff {
+                    retry_after_ms,
+                    reason: self
+                        .last_failure
+                        .clone()
+                        .unwrap_or_else(|| "semantic admission failed".into()),
+                }
+                .into());
+            }
+        }
+        Ok(())
+    }
+
+    fn ensure_loaded(&mut self, db: &Path) -> Result<()> {
+        self.admit_request(Instant::now())?;
+        if self.client.is_some() {
+            return self.check();
+        }
+        let result = self.load(db);
+        if result.is_ok() {
+            self.admission_retry = AdmissionRetry::default();
+        } else {
+            // Backoff starts after teardown of the unsuccessful load, not at
+            // its start: a slow preflight must not consume its own retry delay.
+            self.admission_retry.failed(Instant::now());
+        }
+        result
+    }
+
+    fn load(&mut self, db: &Path) -> Result<()> {
+        let config = self
+            .config
+            .as_ref()
+            .context("semantic service is disabled")?;
+        self.load_attempts = self.load_attempts.saturating_add(1);
+        // Resolve the provider identity only on a semantic request. Startup,
+        // status and ordinary lexical search must not touch model assets.
+        let expected_id = config.embedder.id()?;
+        let guard = AssetGuard::capture(&config.data_dir, db, &expected_id)?;
+        let setup = match config.embedder {
+            EmbedderChoice::Hash => load_hash_semantic_context_strict(&config.data_dir, db),
+            _ => load_semantic_context_for_embedder_strict(
+                &config.data_dir,
+                db,
+                config.embedder.name(),
+            ),
+        };
+        let context = setup
+            .context
+            .ok_or_else(|| Refusal::Unavailable(setup.availability.summary()))?;
+        ensure!(
+            context.embedder.id() == expected_id,
+            "semantic provider identity changed during admission; retry with a fixed configuration"
+        );
+        // Every retained artifact must have been witnessed before model_manager
+        // selected/opened it. Unrecognized future layouts fail closed.
+        for artifact in context
+            .artifacts
+            .iter()
+            .chain(context.quality_artifact.iter())
+        {
+            ensure!(
+                guard
+                    .0
+                    .get(artifact.fsvi_path())
+                    .is_some_and(|asset| asset.stamp.is_some()),
+                "semantic artifact lacks a pre-admission file witness"
+            );
+        }
+        let client = SearchClient::open_semantic(
+            db,
+            SearchClientOptions {
+                enable_reload: false,
+                enable_warm: false,
+                strict_read_only: true,
+            },
+        )?
+        .context("canonical semantic archive is missing")?;
+        client.set_semantic_artifacts_context(
+            context.embedder,
+            context.artifacts,
+            context.quality_artifact,
+            context.filter_maps,
+            context.roles,
+        )?;
+        guard.check()?;
+        self.client = Some(client);
+        self.active_identity = Some(expected_id);
+        self.guard = guard;
+        self.successful_loads = self.successful_loads.saturating_add(1);
+        self.last_failure = None;
+        Ok(())
+    }
+
+    fn check(&mut self) -> Result<()> {
+        if self.requires_reload || self.guard.check().is_err() {
+            drop(self.client.take());
+            self.active_identity = None;
+            self.guard = AssetGuard::default();
+            self.requires_reload = true;
+            return Err(Refusal::Changed.into());
+        }
+        Ok(())
+    }
+}
+
+fn search_filters(filters: Filters) -> SearchFilters {
+    SearchFilters {
+        agents: filters.agents.into_iter().collect(),
+        workspaces: filters.workspaces.into_iter().collect(),
+        source_filter: filters
+            .source_id
+            .map_or(SourceFilter::All, SourceFilter::SourceId),
+        created_from: filters.created_from,
+        created_to: filters.created_to,
+        session_paths: Default::default(),
+    }
+}
+
+impl Session {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn semantic_search(
+        &mut self,
+        query: &str,
+        mode: Mode,
+        approximate: bool,
+        filters: Filters,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Value> {
+        let result =
+            self.semantic_search_with_readers(query, mode, approximate, filters, limit, offset);
+        // Invalidation destroys the semantic owners, not the Session. An idle
+        // failed worker must not keep the pool full until an explicit unload.
+        // Wait for the entire attempt (including lexical fallback and local
+        // temporary owners) to finish before releasing the shared slot. A
+        // surviving lexical reader, reranker or semantic provider still owns it.
+        if self.semantic.client.is_none() && self.client.is_none() && !self.refiner.loaded() {
+            drop(self.reader_lease.take());
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn semantic_search_with_readers(
+        &mut self,
+        query: &str,
+        mode: Mode,
+        approximate: bool,
+        filters: Filters,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Value> {
+        let started = Instant::now();
+        let reused = self.semantic.client.is_some();
+        let setup = self.semantic.admit_request(Instant::now()).and_then(|()| {
+            let lease = if self.reader_lease.is_none() {
+                self.acquire_reader_lease()?
+            } else {
+                None
+            };
+            let archive = self
+                .archive
+                .as_deref()
+                .context("semantic search requires an explicit --db")?;
+            let setup = self.semantic.ensure_loaded(archive);
+            if setup.is_ok() && lease.is_some() {
+                self.reader_lease = lease;
+            } else {
+                drop(lease);
+            }
+            setup
+        });
+        let setup_ms = started.elapsed().as_millis();
+        let started = Instant::now();
+        // Independent retrieval introduces semantic candidates absent from the
+        // lexical shortlist. Both legs use a bounded page candidate window.
+        let window = (offset + limit + 1)
+            .saturating_mul(3)
+            .min(protocol::MAX_WINDOW);
+        let semantic = setup.and_then(|()| -> Result<(Vec<SearchHit>, Value)> {
+            let client = self
+                .semantic
+                .client
+                .as_ref()
+                .context("semantic reader is not loaded")?;
+            self.semantic.queries_attempted = self.semantic.queries_attempted.saturating_add(1);
+            let (hits, stats) = client.search_semantic(
+                query,
+                search_filters(filters.clone()),
+                if mode == Mode::Hybrid {
+                    window
+                } else {
+                    limit + 1
+                },
+                if mode == Mode::Hybrid { 0 } else { offset },
+                FieldMask::new(false, true, true, false),
+                // The pinned native ANN backend leaks a data mapping during
+                // graph admission. A persistent worker cannot honor unload
+                // after that allocation. Exact vector owners are reclaimable;
+                // do not invoke either ANN search or lazy ANN diagnostics.
+                false,
+            )?;
+            ensure!(
+                stats.is_none(),
+                "exact semantic service unexpectedly invoked native ANN"
+            );
+            let metadata = ann_metadata(approximate);
+            self.semantic.check()?;
+            self.semantic.calls_completed = self.semantic.calls_completed.saturating_add(1);
+            Ok((hits, metadata))
+        });
+        let mut lexical_fallback = None;
+        // Request-local ownership only: keep the already-paid native page until
+        // the final semantic witness check, without cloning or caching its hits.
+        let mut native_lexical_page = None;
+        let (mut hits, realized, ann, lexical_degrade) = match semantic {
+            Ok((semantic_hits, ann)) if mode == Mode::Hybrid => {
+                let lexical_reused = self.client.is_some();
+                let lexical_started = Instant::now();
+                let lexical_setup = self.ensure_loaded();
+                let lexical_setup_ms = lexical_started.elapsed().as_millis();
+                let lexical_started = Instant::now();
+                let lexical = lexical_setup.and_then(|()| {
+                    self.client
+                        .as_ref()
+                        .context("lexical reader is not loaded")?
+                        .search(
+                            query,
+                            search_filters(filters.clone()),
+                            window,
+                            0,
+                            FieldMask::new(false, true, true, false),
+                        )
+                });
+                let lexical_search_ms = lexical_started.elapsed().as_millis();
+                // A successful semantic leg must not bypass the caller's
+                // explicit lexical recovery grant. Recover only a Quill fuel
+                // refusal, using the SAME candidate window, exact filters,
+                // reader admission and whole-request watchdog as this fusion.
+                // A successful empty Quill page remains authoritative.
+                let lexical = lexical.or_else(|error| {
+                    let page = self.lexical_recovery.recover(
+                        self.archive.as_deref(),
+                        error,
+                        super::lexical_fallback::Search {
+                            query,
+                            filters: search_filters(filters),
+                            limit: window,
+                            offset: 0,
+                        },
+                    )?;
+                    // Recovery drops its temporary archive client before
+                    // returning. Keep its changed-backend receipt, not a
+                    // claim that these candidates came from the Quill epoch.
+                    lexical_fallback = Some(page.metadata);
+                    Ok::<_, anyhow::Error>(page.hits)
+                });
+                match lexical {
+                    Ok(lexical_hits) => {
+                        ensure!(
+                            lexical_hits.len() <= window,
+                            "lexical candidate budget exceeded"
+                        );
+                        let fused =
+                            rrf_fuse_hits(&lexical_hits, &semantic_hits, query, limit + 1, offset);
+                        // Only the independent pinned Quill page is reusable if
+                        // the archive/vector witness later changes. Archive
+                        // fallback results have no such snapshot guarantee.
+                        if lexical_fallback.is_none() {
+                            native_lexical_page = Some(completion::NativePage {
+                                hits: lexical_hits,
+                                window,
+                                reader_epoch: self.successful_opens,
+                                reader_reused: lexical_reused,
+                                setup_ms: lexical_setup_ms,
+                                search_ms: lexical_search_ms,
+                            });
+                        }
+                        (fused, "hybrid", ann, None)
+                    }
+                    Err(error) => (
+                        semantic_hits
+                            .into_iter()
+                            .skip(offset)
+                            .take(limit + 1)
+                            .collect(),
+                        "semantic",
+                        ann,
+                        Some(format!("{error:#}")),
+                    ),
+                }
+            }
+            Ok((hits, ann)) => (hits, "semantic", ann, None),
+            Err(error) => {
+                let reason = format!("{error:#}");
+                // Keep the original failure actionable during backoff rather
+                // than replacing it with the retry gate's synthetic refusal.
+                if !matches!(
+                    error.downcast_ref::<Refusal>(),
+                    Some(Refusal::AdmissionBackoff { .. })
+                ) {
+                    self.semantic.last_failure = Some(reason.clone());
+                }
+                if mode == Mode::Semantic {
+                    return Err(error);
+                }
+                let mut lexical = self.search(query, filters, limit, offset)?;
+                lexical["requested_mode"] = json!(mode);
+                lexical["realized_mode"] = json!("lexical");
+                lexical["semantic_fallback_reason"] = json!(reason);
+                lexical["semantic_reused"] = json!(reused);
+                lexical["semantic_setup_ms"] = json!(setup_ms);
+                lexical["ann"] = ann_metadata(approximate);
+                return Ok(lexical);
+            }
+        };
+        // Check again after the lexical leg before returning any fused result.
+        // A changed archive never turns stale semantic coordinates into success.
+        if let Err(error) = self.semantic.check() {
+            // A second search could burn another full fuel allowance and lose
+            // a native page that already succeeded. Complete from that page,
+            // or refuse without replaying a failed/uncertified archive leg.
+            let lexical_failure = lexical_degrade
+                .as_deref()
+                .or_else(|| lexical_fallback.as_ref()?.get("primary_error")?.as_str());
+            // Invalid semantic/fused candidates are not part of the response.
+            drop(hits);
+            return completion::after_invalidation(
+                self,
+                error,
+                native_lexical_page,
+                completion::Request {
+                    mode,
+                    limit,
+                    offset,
+                    approximate,
+                    semantic_reused: reused,
+                    semantic_setup_ms: setup_ms,
+                },
+                lexical_failure,
+            );
+        }
+        // The independent prefix is no longer needed after successful validation.
+        drop(native_lexical_page);
+        ensure!(
+            hits.len() <= limit + 1,
+            "semantic backend exceeded the requested page"
+        );
+        let has_next = hits.len() > limit;
+        let next_offset = offset.checked_add(limit).filter(|next| {
+            has_next
+                && next
+                    .checked_add(limit)
+                    .and_then(|n| n.checked_add(1))
+                    .is_some_and(|n| n <= protocol::MAX_WINDOW)
+        });
+        hits.truncate(limit);
+        let hits = super::summarize_hits(hits)?;
+        self.queries_completed = self.queries_completed.saturating_add(1);
+        Ok(json!({
+            "hits": hits, "count": hits.len(), "limit": limit, "offset": offset,
+            "has_more": if has_next { Some(true) } else { None }, "next_offset": next_offset,
+            "page_window_exhausted": has_next && next_offset.is_none(), "preview_only": true,
+            "requested_mode": mode, "realized_mode": realized,
+            "semantic_fallback_reason": null, "lexical_degrade_reason": lexical_degrade,
+            "degraded": lexical_degrade.is_some() || lexical_fallback.is_some(),
+            "lexical_backend": if realized == "hybrid" {
+                Some(if lexical_fallback.is_some() { "frankensqlite" } else { "quill" })
+            } else { None },
+            "lexical_result_reader_epoch": if realized == "hybrid" && lexical_fallback.is_none() {
+                Some(self.successful_opens)
+            } else { None },
+            "lexical_fallback": lexical_fallback,
+            "semantic_reused": reused, "semantic_setup_ms": setup_ms, "search_ms": started.elapsed().as_millis(),
+            "candidate_window_per_leg": if mode == Mode::Hybrid { window } else { limit + offset + 1 },
+            "ann": ann, "snapshot": self.status(),
+        }))
+    }
+}
+
+#[cfg(test)]
+#[path = "semantic_admission_tests.rs"]
+mod admission_tests;
+
+#[cfg(test)]
+mod embedder_selection_tests {
+    use super::super::{ServiceCli, ServiceCommand};
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn semantic_service_selection_is_explicit_and_requires_archive_coordinates() {
+        let base = ["cass", "serve", "--stdio", "--data-dir", "missing-data"];
+        let cli = ServiceCli::try_parse_from(base).unwrap();
+        let ServiceCommand::Serve {
+            semantic_embedder, ..
+        } = cli.command;
+        assert!(semantic_embedder.is_none());
+
+        assert!(
+            ServiceCli::try_parse_from(base.into_iter().chain(["--semantic-embedder", "hash"]))
+                .is_err()
+        );
+        let cli = ServiceCli::try_parse_from(base.into_iter().chain([
+            "--db",
+            "missing-data/agent_search.db",
+            "--semantic-embedder",
+            "hash",
+        ]))
+        .unwrap();
+        let ServiceCommand::Serve {
+            semantic_embedder, ..
+        } = cli.command;
+        assert!(matches!(semantic_embedder, Some(EmbedderChoice::Hash)));
+        assert!(
+            ServiceCli::try_parse_from([
+                "cass",
+                "serve",
+                "--stdio",
+                "--index",
+                "missing-index",
+                "--db",
+                "missing.db",
+                "--semantic-embedder",
+                "hash",
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn removed_external_spelling_fails_with_a_local_only_notice() {
+        // The removed spelling still parses so clap accepts it; resolution
+        // refuses it before any provider or endpoint work could occur.
+        assert_eq!(EmbedderChoice::External.name(), "external");
+        let error = EmbedderChoice::External.id().unwrap_err();
+        assert!(
+            error.to_string().contains("removed"),
+            "unexpected notice: {error}"
+        );
+        assert!(
+            error.to_string().contains("local embedder"),
+            "unexpected notice: {error}"
+        );
+    }
+
+    #[test]
+    fn local_provider_selection_keeps_local_identities_and_metadata() {
+        for choice in [
+            EmbedderChoice::Hash,
+            EmbedderChoice::Minilm,
+            EmbedderChoice::MultilingualMinilm,
+        ] {
+            assert_ne!(choice.name(), "external");
+            assert!(!choice.id().unwrap().starts_with("external-"));
+            let semantic = Semantic::new(PathBuf::from("unused"), choice);
+            assert_eq!(semantic.status()["neural"], choice.local_model());
+            assert_eq!(semantic.status()["local_model_loaded"], false);
+            assert!(!semantic.model_loaded());
+        }
+    }
+}

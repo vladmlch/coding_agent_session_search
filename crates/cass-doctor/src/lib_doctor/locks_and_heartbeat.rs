@@ -1,20 +1,20 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
 #[allow(unused_imports)]
 use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
-use cass_model::robot_budget_envelope::BudgetSnapshot;
-#[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
 use cass_model::model::paths::path_identities_match;
 #[allow(unused_imports)]
-use anyhow::Result;
+use cass_model::robot_budget_envelope::BudgetSnapshot;
+#[allow(unused_imports)]
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -645,10 +645,13 @@ pub(crate) fn build_doctor_operation_state_report(
     }
 
     let interrupted_states = collect_doctor_interrupted_operation_states(data_dir, index_path);
-    let maintenance_targets_current_db = maintenance_snapshot
-        .db_path
-        .as_ref()
-        .is_none_or(|lock_db_path| cass_model::model::paths::path_identities_match(lock_db_path, db_path));
+    let maintenance_targets_current_db =
+        maintenance_snapshot
+            .db_path
+            .as_ref()
+            .is_none_or(|lock_db_path| {
+                cass_model::model::paths::path_identities_match(lock_db_path, db_path)
+            });
     let active_index_maintenance = maintenance_snapshot.active && maintenance_targets_current_db;
     let active_rebuild = maintenance_snapshot.active
         && maintenance_targets_current_db

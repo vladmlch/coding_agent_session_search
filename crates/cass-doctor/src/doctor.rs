@@ -754,7 +754,10 @@ impl DoctorCommandRequest {
 }
 
 pub fn execute_doctor_command(request: DoctorCommandRequest) -> CliResult<()> {
-    execute_doctor_command_with_wrap(request, cass_model::model::cli_error::WrapConfig::new(None, false))
+    execute_doctor_command_with_wrap(
+        request,
+        cass_model::model::cli_error::WrapConfig::new(None, false),
+    )
 }
 
 #[doc(hidden)]

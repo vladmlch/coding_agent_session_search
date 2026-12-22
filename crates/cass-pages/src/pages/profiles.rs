@@ -707,7 +707,10 @@ mod tests {
     #[test]
     fn test_preferences_path_uses_default_data_dir() {
         let path = ProfilePreferences::default_path().expect("default path");
-        assert_eq!(path, cass_model::model::paths::default_data_dir().join("profile_prefs.toml"));
+        assert_eq!(
+            path,
+            cass_model::model::paths::default_data_dir().join("profile_prefs.toml")
+        );
     }
 
     #[test]

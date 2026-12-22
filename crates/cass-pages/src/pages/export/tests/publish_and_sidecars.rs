@@ -23,12 +23,12 @@ use super::super::publish_replace::{
     reject_non_regular_existing_publish_destination, replacement_path_entry_exists,
 };
 use super::write_test_publish_journal;
-use cass_storage::franken_sync::compat::{ConnectionExt, RowExt};
-use cass_storage::franken_sync::{Connection, params};
 use crate::pages::{
     sqlite_content_artifact_paths, sqlite_fixed_artifact_paths, sqlite_runtime_artifact_paths,
 };
 use anyhow::Result;
+use cass_storage::franken_sync::compat::{ConnectionExt, RowExt};
+use cass_storage::franken_sync::{Connection, params};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

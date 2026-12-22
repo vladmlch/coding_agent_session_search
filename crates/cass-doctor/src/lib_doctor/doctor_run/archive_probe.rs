@@ -1,20 +1,20 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
+#[allow(unused_imports)]
+use cass_model::model::cli_error::CliError;
 #[allow(unused_imports)]
 use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use cass_model::model::cli_error::CliError;
-#[allow(unused_imports)]
-use anyhow::Result;
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -129,8 +129,7 @@ pub const DOCTOR_FRANKEN_DEEP_INTEGRITY_MAX_BYTES: u64 = 256 * 1024 * 1024;
 /// (`CASS_DOCTOR_DB_PROBE_TIMEOUT_SECS`), so lifting the byte cap without
 /// raising the deadline yields a timed-out probe, not an unbounded wait on the
 /// doctor thread.
-pub const CASS_DOCTOR_FULL_PAGE_INTEGRITY_PROBE: &str =
-    "CASS_DOCTOR_FULL_PAGE_INTEGRITY_PROBE";
+pub const CASS_DOCTOR_FULL_PAGE_INTEGRITY_PROBE: &str = "CASS_DOCTOR_FULL_PAGE_INTEGRITY_PROBE";
 
 /// Wall-clock budget for the `archive_wal` `--fix` checkpoint (GH #382 /
 /// g3zyo). `CASS_DOCTOR_WAL_CHECKPOINT_TIMEOUT_SECS` overrides the 120 s
@@ -367,8 +366,10 @@ pub fn run_bounded_doctor_archive_db_probe(
         let mut fts_state = None;
         set_phase("legacy_omp_analytics_authority");
         let legacy_omp_analytics_pending =
-            cass_storage::storage::sqlite::legacy_omp_analytics_pending_with_query(|sql| conn.query(sql))
-                .map_err(|error| format!("{error:#}"));
+            cass_storage::storage::sqlite::legacy_omp_analytics_pending_with_query(|sql| {
+                conn.query(sql)
+            })
+            .map_err(|error| format!("{error:#}"));
         if conv_count.is_some() && msg_count.is_some() {
             if let Some(reason) = deep_integrity_skip_reason {
                 set_phase("integrity_probe_deferred_large_archive");

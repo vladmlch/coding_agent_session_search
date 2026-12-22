@@ -1,8 +1,7 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
 #[allow(unused_imports)]
@@ -10,9 +9,10 @@ use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use anyhow::Result;
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -619,9 +619,7 @@ pub(crate) fn doctor_summary_failure_marker_path(data_dir: &Path) -> Option<Stri
 }
 
 #[doc(hidden)]
-pub fn build_doctor_runtime_summary(
-    input: DoctorRuntimeSummaryInput<'_>,
-) -> serde_json::Value {
+pub fn build_doctor_runtime_summary(input: DoctorRuntimeSummaryInput<'_>) -> serde_json::Value {
     let fallback_mode = doctor_fallback_mode_from_state(input.state);
     let doctor_lock = doctor_probe_mutation_lock(input.data_dir);
     let active_doctor_repair = matches!(

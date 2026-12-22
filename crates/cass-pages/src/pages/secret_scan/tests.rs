@@ -13,10 +13,10 @@ use super::types::{
     ENTROPY_BASE64_RE, ENTROPY_HEX_RE, REDACTED_CONTEXT, ScanContext,
 };
 use super::*;
-use cass_storage::franken_sync::compat::{ConnectionExt, RowExt};
-use cass_storage::franken_sync::params;
 use crate::pages::sqlite_fixed_artifact_paths;
 use anyhow::Result;
+use cass_storage::franken_sync::compat::{ConnectionExt, RowExt};
+use cass_storage::franken_sync::params;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -338,7 +338,8 @@ fn staged_export_scan_reads_flat_pages_schema_and_binds_digest() -> Result<()> {
     // WAL/journal sidecars. Building the fixture directly at `db_path`
     // would leave an `export.db-wal` and trip the sidecar refusal.
     let builder_path = temp.path().join("builder.db");
-    let conn = cass_storage::franken_sync::Connection::open(builder_path.to_string_lossy().as_ref())?;
+    let conn =
+        cass_storage::franken_sync::Connection::open(builder_path.to_string_lossy().as_ref())?;
     conn.execute_batch(
         r#"
         PRAGMA journal_mode = 'delete';

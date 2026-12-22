@@ -2698,7 +2698,9 @@ mod tests {
 
         let attrs = fs::read_to_string(crate::ws_paths_1c::workspace_root().join(".gitattributes"))
             .expect("read .gitattributes");
-        assert!(attrs.contains("crates/cass-pages/src/pages_assets/vendor/sqlite3.mjs whitespace=-trailing-space"));
+        assert!(attrs.contains(
+            "crates/cass-pages/src/pages_assets/vendor/sqlite3.mjs whitespace=-trailing-space"
+        ));
         assert!(attrs.contains(
             "crates/cass-pages/src/pages_assets/vendor/sqlite3-opfs-async-proxy.js whitespace=-trailing-space"
         ));

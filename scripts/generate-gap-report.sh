@@ -119,7 +119,7 @@ jq -r '.data[0].files[] |
     while IFS='|' read -r percent uncovered filename; do
         # Categorize the file
         case "$filename" in
-            src/lib.rs|src/cli_root/*|src/lib_doctor/*|src/cli_app/*|crates/cass-doctor/src/lib_doctor/*) category="CLI entry point" ;;
+            src/lib.rs|crates/cass-cli/src/cli_root/*|src/lib_doctor/*|crates/cass-cli/src/cli_app/*|crates/cass-doctor/src/lib_doctor/*) category="CLI entry point" ;;
             src/doctor*.rs|src/doctor_recover/*|src/recovery_support_bundle.rs|crates/cass-doctor/src/lib.rs|crates/cass-doctor/src/doctor*.rs|crates/cass-doctor/src/doctor_recover/*|crates/cass-doctor/src/recovery_support_bundle.rs) category="Doctor" ;;
             src/logical_archive/*|crates/cass-archive/src/lib.rs|crates/cass-archive/src/logical_archive/*) category="Archive" ;;
             src/daemon/*|crates/cass-daemon/src/lib.rs|crates/cass-daemon/src/daemon/*) category="Daemon" ;;

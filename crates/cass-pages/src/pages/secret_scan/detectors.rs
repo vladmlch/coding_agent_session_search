@@ -3,8 +3,8 @@ use super::types::{
     REDACTED_CONTEXT, ScanContext, SecretFinding, SecretLocation, SecretScanConfig,
     SecretScanFilters, SecretSeverity,
 };
-use cass_storage::franken_sync::compat::ParamValue;
 use anyhow::{Context, Result, bail};
+use cass_storage::franken_sync::compat::ParamValue;
 use regex::Regex;
 
 struct FindingCandidate<'a> {

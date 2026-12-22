@@ -16,9 +16,7 @@ use std::time::{Duration, Instant};
 mod util;
 use util::cass_bin;
 
-// Exercise the exact bounded scanner, including cancellation in mid-record.
-#[path = "../src/followup_coordinates/stream.rs"]
-mod stream;
+use coding_agent_search::{MAX_RECORD_BYTES, MAX_WINDOW_RECORDS};
 
 struct ViewRun {
     json: Value,
@@ -227,11 +225,11 @@ fn physical_view_skips_oversized_unselected_lines_and_counts_the_tail() {
     let path = root.path().join("large.txt");
     let mut source = std::fs::File::create(&path).unwrap();
     let chunk = [b'x'; 8192];
-    for _ in 0..(stream::MAX_RECORD_BYTES / chunk.len() + 1) {
+    for _ in 0..(MAX_RECORD_BYTES / chunk.len() + 1) {
         source.write_all(&chunk).unwrap();
     }
     source.write_all(b"\ntarget\r\n").unwrap();
-    for _ in 0..(stream::MAX_RECORD_BYTES / chunk.len() + 1) {
+    for _ in 0..(MAX_RECORD_BYTES / chunk.len() + 1) {
         source.write_all(&chunk).unwrap();
     }
     source.write_all(b"\ntail").unwrap();
@@ -256,10 +254,7 @@ fn physical_view_skips_oversized_unselected_lines_and_counts_the_tail() {
 fn requested_oversized_physical_record_fails_without_emitting_a_target() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("large.jsonl");
-    let content = format!(
-        "{{\"content\":\"{}\"}}\n",
-        "x".repeat(stream::MAX_RECORD_BYTES)
-    );
+    let content = format!("{{\"content\":\"{}\"}}\n", "x".repeat(MAX_RECORD_BYTES));
     std::fs::write(&path, content.as_bytes()).unwrap();
     for subcommand in ["view", "expand"] {
         let output = physical_command(root.path(), &path, subcommand)
@@ -299,7 +294,7 @@ fn physical_window_count_is_bounded_without_rejecting_large_context_on_small_fil
 
         std::fs::write(
             &path,
-            "{\"content\":\"one\"}\n".repeat(stream::MAX_WINDOW_RECORDS + 1),
+            "{\"content\":\"one\"}\n".repeat(MAX_WINDOW_RECORDS + 1),
         )
         .unwrap();
         let output = physical_command(root.path(), &path, subcommand)

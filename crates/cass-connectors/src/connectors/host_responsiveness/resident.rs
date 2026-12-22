@@ -7,7 +7,7 @@ use super::{
 use std::sync::{LazyLock, Mutex};
 
 mod policy;
-use policy::{Decision, Policy, Sample};
+pub use policy::{Decision, Policy, Sample};
 
 #[derive(Default)]
 struct State {

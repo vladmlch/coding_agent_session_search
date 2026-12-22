@@ -1,24 +1,24 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::doctor;
+#[allow(unused_imports)]
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
+#[allow(unused_imports)]
+use cass_model::model::cli_error::{CliError, CliResult, RobotFormat};
 #[allow(unused_imports)]
 use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use cass_model::model::cli_error::{CliError, CliResult, RobotFormat};
-#[allow(unused_imports)]
-use crate::doctor;
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use cass_storage::raw_mirror;
-#[allow(unused_imports)]
-use anyhow::Result;
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -434,7 +434,8 @@ pub(crate) fn finalize_and_render_doctor_report(
         }
     });
 
-    let rebuild_quarantine = cass_search::search::lexical_quarantine_diagnostics::collect(&data_dir);
+    let rebuild_quarantine =
+        cass_search::search::lexical_quarantine_diagnostics::collect(&data_dir);
     if let Some(fmt) = structured_format {
         let mut quarantine_report = if command_surface == doctor::DoctorCommandSurface::Check {
             collect_diag_quarantine_report_without_cleanup_plan(&data_dir, &index_path)

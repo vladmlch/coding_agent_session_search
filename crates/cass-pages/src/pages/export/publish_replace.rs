@@ -16,8 +16,8 @@ use crate::pages::profiles::ShareProfile;
 use crate::pages::{
     sqlite_artifact_paths, sqlite_content_bearing_artifact_paths, sqlite_sidecar_path,
 };
-use cass_model::time_parser::parse_time_input;
 use anyhow::{Context, Result, bail};
+use cass_model::time_parser::parse_time_input;
 use chrono::{DateTime, Utc};
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};

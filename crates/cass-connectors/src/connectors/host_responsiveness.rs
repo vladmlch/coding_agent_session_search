@@ -63,6 +63,8 @@ pub use memory::{
 };
 #[doc(hidden)]
 pub use resident::MemoryTelemetry;
+#[doc(hidden)]
+pub use resident::{Decision, Policy, Sample};
 
 /// Lower bound for the published capacity, as a percentage of the caller's
 /// desired fan-out. Never shrinks below this regardless of signals.

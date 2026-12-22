@@ -17,10 +17,10 @@ mod reimport;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
-use cass_storage::franken_sync::FrankenError;
 use cass_search::search::archive_rebuild::ArchiveIndexPlan;
+use cass_storage::franken_sync::FrankenError;
 use cass_storage::storage::run_lock::IndexRunBusy;
+use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(name = "cass", disable_version_flag = true)]

@@ -210,19 +210,21 @@ pub(super) fn require_export_publish_guard(
             final_path.display()
         );
     }
-    let held_identity = cass_storage::franken_sync::FileIdentity::from_file(&publish_guard._lock_file)
-        .with_context(|| {
-            format!(
-                "failed re-identifying held Pages export publish lock {}",
-                publish_guard.lock_path.display()
-            )
-        })?
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "filesystem stopped exposing a stable identity for held Pages export publish lock {}",
-                publish_guard.lock_path.display()
-            )
-        })?;
+    let held_identity = cass_storage::franken_sync::FileIdentity::from_file(
+        &publish_guard._lock_file,
+    )
+    .with_context(|| {
+        format!(
+            "failed re-identifying held Pages export publish lock {}",
+            publish_guard.lock_path.display()
+        )
+    })?
+    .ok_or_else(|| {
+        anyhow::anyhow!(
+            "filesystem stopped exposing a stable identity for held Pages export publish lock {}",
+            publish_guard.lock_path.display()
+        )
+    })?;
     if held_identity != publish_guard.lock_identity {
         bail!(
             "held Pages export publish lock {} changed identity",

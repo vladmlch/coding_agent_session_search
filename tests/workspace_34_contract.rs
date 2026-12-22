@@ -1,15 +1,23 @@
 #[test]
 fn root_and_members_share_types() {
-    fn search_hit_id(hit: coding_agent_search::search::query::SearchHit) -> cass_search::search::query::SearchHit {
+    fn search_hit_id(
+        hit: coding_agent_search::search::query::SearchHit,
+    ) -> cass_search::search::query::SearchHit {
         hit
     }
-    fn search_hit_rev(hit: cass_search::search::query::SearchHit) -> coding_agent_search::search::query::SearchHit {
+    fn search_hit_rev(
+        hit: cass_search::search::query::SearchHit,
+    ) -> coding_agent_search::search::query::SearchHit {
         hit
     }
-    fn conversation_id(conv: coding_agent_search::model::types::Conversation) -> cass_model::model::types::Conversation {
+    fn conversation_id(
+        conv: coding_agent_search::model::types::Conversation,
+    ) -> cass_model::model::types::Conversation {
         conv
     }
-    fn conversation_rev(conv: cass_model::model::types::Conversation) -> coding_agent_search::model::types::Conversation {
+    fn conversation_rev(
+        conv: cass_model::model::types::Conversation,
+    ) -> coding_agent_search::model::types::Conversation {
         conv
     }
     fn stamp_id(

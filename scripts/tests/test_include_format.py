@@ -41,6 +41,12 @@ def write_fixture(repo: Path, rels=module.EXPECTED):
             "../gh473_tests.rs",
             "../gh494_tests.rs",
         ],
+        "crates/cass-cli/src/cli_root/search_self_heal_tests.rs": [
+            "gh494_repair_tests.rs",
+        ],
+        "crates/cass-cli/src/search_service/mcp_tests.rs": [
+            "mcp_refinement_evidence_tests.rs",
+        ],
     }
     for rel in rels:
         path = repo / rel
@@ -154,7 +160,7 @@ class IncludeFormatTests(unittest.TestCase):
         with patch.object(module.shutil, "which", lambda name: None):
             self.assertEqual(module.check(self.fixture()), 1)
 
-    def test_success_invokes_pinned_arguments_for_ten_files(self):
+    def test_success_invokes_pinned_arguments_for_twelve_files(self):
         repo = self.fixture()
         calls = []
         def fake_run(command, **kwargs):
@@ -162,7 +168,7 @@ class IncludeFormatTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
         with patch.object(module.shutil, "which", lambda name: "/bin/rustfmt"), patch.object(module.subprocess, "run", fake_run):
             self.assertEqual(module.check(repo), 0)
-        self.assertEqual(len(calls), 10)
+        self.assertEqual(len(calls), 12)
         for call in calls:
             self.assertEqual(call[:6], ["/bin/rustfmt", "--edition", "2024", "--check", "--config", "skip_children=true"])
             self.assertTrue(Path(call[-1]).is_absolute())

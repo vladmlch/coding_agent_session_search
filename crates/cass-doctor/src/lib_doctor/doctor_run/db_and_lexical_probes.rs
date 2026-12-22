@@ -1,8 +1,9 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::doctor_recover;
+#[allow(unused_imports)]
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
 #[allow(unused_imports)]
@@ -10,11 +11,10 @@ use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use crate::doctor_recover;
-#[allow(unused_imports)]
-use anyhow::Result;
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -443,8 +443,8 @@ pub(crate) fn probe_doctor_database_and_wal(
     if let Some(auto) = cass_indexer::indexer::background_refresh::load_state(&data_dir)
         && auto.consecutive_failures > 0
     {
-        let tripped =
-            auto.consecutive_failures >= cass_indexer::indexer::background_refresh::FAILURE_TRIP_THRESHOLD;
+        let tripped = auto.consecutive_failures
+            >= cass_indexer::indexer::background_refresh::FAILURE_TRIP_THRESHOLD;
         add_check!(
             "auto_refresh",
             "warn",
@@ -769,7 +769,8 @@ pub(crate) fn probe_doctor_lexical_and_workspace(
                 // query pays for); folded inputs linger on disk after a merge,
                 // so the file count would keep warning after a successful
                 // consolidation. Files are the fallback when the reader fails.
-                let live_segments = cass_search::search::quill_bridge::live_segment_count(&index_path);
+                let live_segments =
+                    cass_search::search::quill_bridge::live_segment_count(&index_path);
                 let counted = live_segments.map(|n| (n, "segments")).or_else(|| {
                     cass_search::search::quill_bridge::segment_file_count(&index_path)
                         .map(|n| (n, "segment files"))
@@ -970,7 +971,10 @@ pub(crate) fn probe_doctor_lexical_and_workspace(
             None
         };
         if fix_can_mutate && let Some(attestation) = live_attestation.as_ref() {
-            cass_search::search::storage_integrity::persist_integrity_attestation(&data_dir, attestation);
+            cass_search::search::storage_integrity::persist_integrity_attestation(
+                &data_dir,
+                attestation,
+            );
         }
         let base_report = if let Some(reason) = storage_integrity_skipped_reason.as_deref() {
             let (state, readability) = match matching_cached_integrity_attestation
@@ -1017,7 +1021,9 @@ pub(crate) fn probe_doctor_lexical_and_workspace(
             report.attestation_check_depth = Some(attestation.check_depth.clone());
             report.attested_at_ms = Some(attestation.checked_at_ms);
             report.attested_db_fingerprint = Some(
-                cass_search::search::storage_integrity::integrity_attestation_fingerprint(&attestation),
+                cass_search::search::storage_integrity::integrity_attestation_fingerprint(
+                    &attestation,
+                ),
             );
         }
         report

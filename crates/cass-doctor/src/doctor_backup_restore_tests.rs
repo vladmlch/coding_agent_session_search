@@ -52,7 +52,9 @@ fn create_probe_database(path: &Path, with_wal: bool) -> u64 {
         connection
             .execute_with_params(
                 "INSERT INTO restore_probe VALUES (2, ?1);",
-                &[cass_storage::franken_sync::SqliteValue::Text(WAL_MARKER.into())],
+                &[cass_storage::franken_sync::SqliteValue::Text(
+                    WAL_MARKER.into(),
+                )],
             )
             .unwrap();
         assert_eq!(

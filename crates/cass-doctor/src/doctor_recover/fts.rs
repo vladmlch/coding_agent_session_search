@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
+use cass_model::model::cli_error::{CliError, CliResult, RobotFormat};
+use cass_model::model::paths::default_data_dir;
 use cass_storage::storage::sqlite::{
     FrankenStorage, FtsConsistencyRepair, FtsDryRunParity, FtsShadowParity, FtsShadowParityStatus,
 };
-use cass_model::model::cli_error::{CliError, CliResult, RobotFormat};
-use cass_model::model::paths::default_data_dir;
 
 use super::{
     ENGINE_REPAIRS_MISSING_FTS5_SHADOW_AUTOINDEX, fts_dry_run_rowid_comparison_cap,

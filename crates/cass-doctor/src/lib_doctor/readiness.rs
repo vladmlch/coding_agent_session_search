@@ -1,8 +1,7 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
 #[allow(unused_imports)]
@@ -10,9 +9,10 @@ use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use anyhow::Result;
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -111,7 +111,8 @@ pub fn print_human_readiness_section(
     surface: cass_search::search::readiness_projection::SurfaceKind,
 ) {
     let table = build_truth_table_from_state(state);
-    let summary = cass_search::search::human_readiness_summary::project_human_summary(&table, surface);
+    let summary =
+        cass_search::search::human_readiness_summary::project_human_summary(&table, surface);
     if !summary.is_safe(table.archive_risk) {
         return;
     }
@@ -305,11 +306,7 @@ pub fn shell_quote_arg(arg: &str) -> String {
 }
 
 #[doc(hidden)]
-pub fn cass_dataset_command(
-    data_dir: &Path,
-    db_path: &Path,
-    subcommand_args: &[&str],
-) -> String {
+pub fn cass_dataset_command(data_dir: &Path, db_path: &Path, subcommand_args: &[&str]) -> String {
     let mut parts = vec!["cass".to_string()];
     let default_db_path = data_dir.join("agent_search.db");
     if db_path != default_db_path {

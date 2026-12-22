@@ -30,10 +30,19 @@ pub use cass_viewer_extensions::viewer_extensions;
 #[cfg(unix)]
 pub use cass_daemon::daemon;
 pub use cass_doctor::{doctor, doctor_recover};
-mod followup_coordinates;
-mod index_result;
-pub(crate) mod recipes_robot_docs;
-mod timeline_json;
+
+pub use cass_cli::{
+    AgentsAction, AggregateField, AggregationBucket, Aggregations, ArgumentSchema,
+    CapabilitiesLimits, CapabilitiesResponse, Cli, ColorPref, CommandSchema, Commands,
+    ConvExportFormat, DisplayFormat, EnvVarCapability, ExitCodeCapability, FieldAggregation,
+    ImportCommand, IntrospectResponse, InvocationInterpretation, MappingsAction,
+    MessageClassification, MirrorCommand, MistakeRecoveryCapability, ModelsCommand,
+    PagesDeployTarget, ParsedCli, ProgressMode, ProgressResolved, QuarantineCommand,
+    RebuildProfileArg, RobotTopic, SemanticSearchOptions, SourceIngestReuseCapability,
+    SourcesCommand, TimeFilter, TimelineGrouping, WorkflowCapability, classify_message,
+    detect_agent_format, extract_correlation_id, group_messages_for_export, parse_cli,
+    register_external_subcommands, run, run_with_parsed, try_run_with_parsed_fast,
+};
 
 /// Shut down synchronous bridge runtimes cached on the calling thread.
 ///
@@ -42,132 +51,62 @@ mod timeline_json;
 #[doc(hidden)]
 pub use search::quill_bridge::shutdown_thread_local_bridge_runtimes;
 
-pub fn ensure_runtime_hooks_registered() {
-    dependency_pin_correlation::build_metadata::BuildMetadata::register_idempotent(
-        dependency_pin_correlation::build_metadata::BuildMetadata {
-            ingest_contract: env!("CASS_SOURCE_INGEST_CONTRACT"),
-            ingest_reuse: env!("CASS_SOURCE_INGEST_REUSE") == "true",
-            ingest_reuse_blocker: env!("CASS_SOURCE_INGEST_REUSE_BLOCKER"),
-            build_commit: option_env!("CASS_BUILD_COMMIT"),
-            build_commit_date: option_env!("CASS_BUILD_COMMIT_DATE"),
-            git_sha: option_env!("VERGEN_GIT_SHA"),
-        },
-    );
-    search::archive_rebuild::register_archive_lexical_repair_hook(|db_path, data_dir| {
-        indexer::repair_lexical_index_from_canonical_db_for_search(db_path, data_dir, None)
-            .map(|outcome| outcome.indexed_docs)
-    });
+pub use cass_model::model::cli_error::{CliError, CliResult, RobotFormat};
+pub use cass_model::model::paths::{default_data_dir, default_db_path, resolve_data_dir};
+
+#[doc(hidden)]
+pub use cass_cli::{MAX_RECORD_BYTES, MAX_WINDOW_RECORDS};
+
+fn build_metadata() -> cass_model::dependency_pin_correlation::build_metadata::BuildMetadata {
+    cass_model::dependency_pin_correlation::build_metadata::BuildMetadata {
+        ingest_contract: env!("CASS_SOURCE_INGEST_CONTRACT"),
+        ingest_reuse: env!("CASS_SOURCE_INGEST_REUSE") == "true",
+        ingest_reuse_blocker: env!("CASS_SOURCE_INGEST_REUSE_BLOCKER"),
+        build_commit: option_env!("CASS_BUILD_COMMIT"),
+        build_commit_date: option_env!("CASS_BUILD_COMMIT_DATE"),
+        git_sha: option_env!("VERGEN_GIT_SHA"),
+    }
 }
 
-pub(crate) mod cli_app;
-pub(crate) mod cli_root;
-#[allow(unused_imports)]
-pub(crate) use cass_doctor::lib_doctor;
+/// Register process-wide runtime hooks, delegating composition to `cass-cli`.
+///
+/// The compile-time metadata values are minted only by this root package's
+/// build script; the registration and archive-repair hook composition live in
+/// `cass-cli`, so no OnceLock state or build logic is duplicated here.
+pub fn ensure_runtime_hooks_registered() {
+    cass_cli::ensure_runtime_hooks_registered_with_metadata(build_metadata());
+}
 
-#[allow(unused_imports)]
-use crate::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
-#[allow(unused_imports)]
-use anyhow::Result;
-#[allow(unused_imports)]
-use base64::prelude::*;
-#[allow(unused_imports)]
-use chrono::Utc;
-#[allow(unused_imports)]
-use clap::{Arg, ArgAction, Command, CommandFactory, Parser, Subcommand, ValueEnum, ValueHint};
-#[allow(unused_imports)]
-use indexer::IndexOptions;
-#[allow(unused_imports)]
-pub(crate) use model::cli_error_kind::ErrorKind as CliErrorKind;
-#[allow(unused_imports)]
-use robot_budget_envelope::BudgetSnapshot;
-#[allow(unused_imports)]
-use serde::{Deserialize, Serialize};
-#[allow(unused_imports)]
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-#[allow(unused_imports)]
-use std::fs::{File, OpenOptions};
-#[allow(unused_imports)]
-use std::io::{self, BufRead, BufReader, IsTerminal, Read, Seek, SeekFrom, Write};
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
-#[allow(unused_imports)]
-use std::sync::{Arc, Mutex};
-#[allow(unused_imports)]
-use std::time::{Duration, Instant};
-#[allow(unused_imports)]
-use tracing::{info, warn};
-#[allow(unused_imports)]
-use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
+#[cfg(test)]
+mod facade_smoke_tests {
+    use super::*;
 
-pub use cli_root::cli_types::{
-    AgentsAction, AggregateField, AggregationBucket, Aggregations, ColorPref, ConvExportFormat,
-    DisplayFormat, FieldAggregation, ImportCommand, MappingsAction, MirrorCommand, ModelsCommand,
-    PagesDeployTarget, ProgressMode, ProgressResolved, QuarantineCommand, RebuildProfileArg,
-    RobotTopic, SourcesCommand, TimelineGrouping,
-};
-pub use cli_root::commands::{Cli, Commands, InvocationInterpretation};
-pub use cli_root::entry::{ParsedCli, parse_cli, run, run_with_parsed, try_run_with_parsed_fast};
-pub use cli_root::search_filters::{SemanticSearchOptions, TimeFilter};
-pub use model::cli_error::{CliError, CliResult, RobotFormat};
+    #[test]
+    fn parse_cli_smoke_through_reexported_facade() {
+        let parsed = parse_cli(vec![
+            "cass".to_owned(),
+            "search".to_owned(),
+            "probe".to_owned(),
+        ])
+        .expect("facade parse_cli accepts a canonical search invocation");
+        assert!(parsed.cli.command.is_some());
+    }
 
-pub use cli_app::introspect::capabilities::{
-    ArgumentSchema, CapabilitiesLimits, CapabilitiesResponse, CommandSchema, EnvVarCapability,
-    ExitCodeCapability, IntrospectResponse, MistakeRecoveryCapability, SourceIngestReuseCapability,
-    WorkflowCapability,
-};
-pub use cli_app::introspect::clap_schema::register_external_subcommands;
-pub use cli_app::view_export::message_grouping::{
-    AgentFormat, MessageClassification, classify_message, detect_agent_format,
-    extract_correlation_id, group_messages_for_export,
-};
-pub use model::paths::{default_data_dir, default_db_path, resolve_data_dir};
+    #[test]
+    fn runtime_hook_registration_is_idempotent() {
+        ensure_runtime_hooks_registered();
+        ensure_runtime_hooks_registered();
+    }
 
-#[allow(unused_imports)]
-pub(crate) use cli_app::{
-    ViewWindow, cached_index_payload, doctor_archive_wide_collectors_deferred_reason,
-    extract_message_timestamp, maybe_test_view_delay, normalized_source_identity_sql_expr,
-    output_bounded_view_partial, run_expand, run_view, validate_followup_source_id,
-};
-#[allow(unused_imports)]
-pub(crate) use cli_root::{
-    auto_refresh_is_scratch_data_dir, cass_lexical_index_initialized,
-    lexical_rebuild_progress_note, maybe_test_search_worker_delay, run_read_only_search_worker,
-};
-#[allow(unused_imports)]
-pub(crate) use export::message_parse::{
-    extract_role, extract_text_content, extract_text_content_without_tool_blocks,
-    extract_tool_calls, format_as_markdown, smart_truncate, strip_flattened_tool_call_lines,
-    strip_tool_marker,
-};
-#[allow(unused_imports)]
-pub(crate) use lib_doctor::{
-    DEFAULT_STALE_THRESHOLD_SECS, DOCTOR_LEAKED_PAGES_REPAIR_BACKUP_MANIFEST_KIND,
-    DoctorCandidateLiveInventory, DoctorCandidatePromotionReport, DoctorRuntimeSummaryInput,
-    build_doctor_runtime_summary, build_truth_table_for_data_dir, build_truth_table_from_state,
-    canonical_followup_source_id, cass_not_initialized, cass_not_initialized_recommended_action,
-    cli_error_json_payload, diagnostics_connector_paths, doctor_candidate_id,
-    doctor_candidate_live_inventory, doctor_candidate_promotion_derived_status,
-    doctor_candidate_promotion_root, doctor_candidate_root,
-    doctor_copy_regular_file_to_private_target, doctor_fast_coverage_risk_unchecked,
-    doctor_forensic_create_private_dir_all, doctor_now_ms,
-    doctor_open_error_message_is_affirmative_corruption, doctor_redacted_path,
-    doctor_sqlite_sidecar_path, doctor_write_private_json_artifact, encode_structured_value,
-    file_blake3_hex, followup_source_is_local, is_fsqlite_runtime_lock_sidecar,
-    normalized_provenance_origin_host, normalized_provenance_origin_kind,
-    normalized_provenance_source_id, promote_doctor_reconstruct_candidate_bundle,
-    robot_format_from_env, run_doctor_archive_normalize_impl, run_doctor_archive_scan_impl,
-    run_doctor_backups_impl, run_doctor_impl, state_meta_json_for_health,
-    write_doctor_restore_candidate_manifest,
-};
-#[allow(unused_imports)]
-pub(crate) use model::cli_error::WrapConfig;
-#[allow(unused_imports)]
-pub(crate) use model::paths::{
-    default_data_dir_with_source, normalize_path_identity, path_identities_match,
-    stored_path_identity_matches,
-};
-#[allow(unused_imports)]
-pub(crate) use storage::sqlite::open_and_locks::bounded_canonical_db_corruption_probe;
+    #[test]
+    fn external_subcommand_registration_accepts_a_builder() {
+        register_external_subcommands(Vec::new);
+    }
+
+    #[test]
+    fn facade_type_reexports_compile() {
+        let _format = RobotFormat::Json;
+        let _parse: fn(Vec<String>) -> CliResult<ParsedCli> = parse_cli;
+        let _default_db: fn() -> std::path::PathBuf = default_db_path;
+    }
+}

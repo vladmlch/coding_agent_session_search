@@ -26,9 +26,7 @@ pub use render::{
     render_answer_pack_without_trust_correlation,
 };
 #[doc(hidden)]
-pub use render::{
-    render_answer_pack_value_with_correlation, render_answer_pack_with_correlation,
-};
+pub use render::{render_answer_pack_value_with_correlation, render_answer_pack_with_correlation};
 pub use types::{
     OmittedPackCandidate, PackCandidate, PackEvidenceRole, PackFreshnessPolicy,
     PackLexicalReadiness, PackOmittedReason, PackPlanRequest, PackPlannerBudget,

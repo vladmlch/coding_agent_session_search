@@ -1,7 +1,6 @@
-#[path = "../crates/cass-model/src/resource_plan/memoization.rs"]
-mod memoization;
-
-use memoization::{ContentAddressedMemoCache, MemoContentHash, MemoKey, MemoLookup};
+use cass_model::resource_plan::memoization::{
+    ContentAddressedMemoCache, MemoContentHash, MemoKey, MemoLookup,
+};
 
 fn key(label: &str) -> MemoKey {
     MemoKey::new(

@@ -1,20 +1,20 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
+#[allow(unused_imports)]
+use cass_model::model::cli_error::CliError;
 #[allow(unused_imports)]
 use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use cass_model::model::cli_error::CliError;
-#[allow(unused_imports)]
-use anyhow::Result;
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -256,7 +256,8 @@ pub fn doctor_table_columns(
 
 pub(crate) fn query_doctor_source_inventory_db_rows(
     conn: &cass_storage::franken_sync::Connection,
-) -> std::result::Result<Vec<DoctorSourceInventoryDbRow>, cass_storage::franken_sync::FrankenError> {
+) -> std::result::Result<Vec<DoctorSourceInventoryDbRow>, cass_storage::franken_sync::FrankenError>
+{
     use cass_storage::franken_sync::compat::ConnectionExt as _;
 
     let conversation_columns = doctor_table_columns(conn, "conversations");

@@ -296,7 +296,7 @@ def mirror(repo, baseline=False):
 
 def watchdog(repo):
     extraction = Extraction(repo, "watchdog")
-    artifacts_path = "src/cli_app/index_cmd/artifacts_and_refresh.rs"
+    artifacts_path = "crates/cass-cli/src/cli_app/index_cmd/artifacts_and_refresh.rs"
     artifacts_source = extraction.source(artifacts_path)
     core_diagnostics = extraction.piece(
         artifacts_path,
@@ -305,7 +305,7 @@ def watchdog(repo):
         len(artifacts_source),
         "exact diagnostic collection and bounded diagnostic reader",
     )
-    watchdog_path = "src/cli_app/index_cmd/stall_watchdog.rs"
+    watchdog_path = "crates/cass-cli/src/cli_app/index_cmd/stall_watchdog.rs"
     watchdog_source = extraction.source(watchdog_path)
     core_watchdog = extraction.between(
         watchdog_path,
@@ -330,7 +330,7 @@ def watchdog(repo):
             "production platform exit helper",
         ),
     )
-    tests_path = "src/cli_app/tests/stall_diagnostics.rs"
+    tests_path = "crates/cass-cli/src/cli_app/tests/stall_diagnostics.rs"
     tests_source = extraction.source(tests_path)
     tests = (
         "#[cfg(test)]\nmod stall_diagnostics_tests {\n"

@@ -71,9 +71,7 @@ use lexical::{InspectLexicalAssetsInput, inspect_lexical_assets};
 use semantic::semantic_state_not_inspected;
 
 #[doc(hidden)]
-pub fn inspect_search_assets(
-    input: InspectSearchAssetsInput<'_>,
-) -> Result<SearchAssetSnapshot> {
+pub fn inspect_search_assets(input: InspectSearchAssetsInput<'_>) -> Result<SearchAssetSnapshot> {
     let InspectSearchAssetsInput {
         data_dir,
         db_path,

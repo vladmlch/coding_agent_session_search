@@ -152,11 +152,7 @@ impl BundleLedger {
     /// source fingerprint matches; any change, partial state, or absent
     /// entry forces an inspect.
     #[doc(hidden)]
-    pub fn decision(
-        &self,
-        bundle_fingerprint: &str,
-        source_fingerprint: &str,
-    ) -> SalvageDecision {
+    pub fn decision(&self, bundle_fingerprint: &str, source_fingerprint: &str) -> SalvageDecision {
         let Some(entry) = self.bundles.get(bundle_fingerprint) else {
             return SalvageDecision::Inspect; // never seen
         };
@@ -172,11 +168,7 @@ impl BundleLedger {
 
     /// Record (insert or replace) a bundle's coverage outcome.
     #[doc(hidden)]
-    pub fn record(
-        &mut self,
-        bundle_fingerprint: impl Into<String>,
-        entry: BundleLedgerEntry,
-    ) {
+    pub fn record(&mut self, bundle_fingerprint: impl Into<String>, entry: BundleLedgerEntry) {
         self.bundles.insert(bundle_fingerprint.into(), entry);
     }
 }

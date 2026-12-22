@@ -7,10 +7,6 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use tempfile::TempDir;
 
-// These tests execute the exact selection algorithm used by production.
-#[path = "../src/followup_coordinates/window.rs"]
-mod window;
-
 const RECORD_BYTES: usize = 8 * 1024 * 1024;
 const WINDOW_RECORDS: usize = 4096;
 

@@ -1,9 +1,9 @@
 use super::checks::validate_payload_path;
 use super::types::{CheckResult, ShareProfileEvidence};
-use cass_storage::franken_sync::compat::RowExt;
 use crate::pages::bundle::UnencryptedConfig;
 use crate::pages::profiles::ShareProfile;
 use crate::pages::redact::RedactionEngine;
+use cass_storage::franken_sync::compat::RowExt;
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::BufReader;

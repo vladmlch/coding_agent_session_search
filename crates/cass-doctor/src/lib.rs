@@ -38,12 +38,13 @@ pub mod test_support {
         doctor_franken_deep_integrity_skip_reason_for_bytes, doctor_probe_timeout_for_bundle,
     };
     pub use crate::lib_doctor::doctor_storage_pressure::{
-        DoctorConfigExclusionRiskReport, DoctorFullRebuildReadinessReport, DoctorStoragePressureReport,
-        build_doctor_full_rebuild_readiness, build_doctor_storage_pressure_report,
+        DoctorConfigExclusionRiskReport, DoctorFullRebuildReadinessReport,
+        DoctorStoragePressureReport, build_doctor_full_rebuild_readiness,
+        build_doctor_storage_pressure_report,
     };
     pub use crate::lib_doctor::doctor_taxonomy::{
-        DoctorAnomaly, DoctorCheckReport, DoctorDataLossRisk, DoctorHealth, doctor_anomaly_for_check,
-        doctor_check_report,
+        DoctorAnomaly, DoctorCheckReport, DoctorDataLossRisk, DoctorHealth,
+        doctor_anomaly_for_check, doctor_check_report,
     };
     pub use crate::lib_doctor::readiness::{
         lexical_readiness_from_state, semantic_readiness_from_state,

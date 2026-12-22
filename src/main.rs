@@ -2,12 +2,8 @@
 // `#[allow(unsafe_code)]` + a SAFETY comment (startup env writes, unavoidable FFI per AGENTS.md).
 #![cfg_attr(not(test), deny(unsafe_code))]
 
-mod codex_layout_cli;
-mod lexical_quarantine_cli;
-mod search_service;
-pub mod semantic_reclaim_cli;
-
 use cass_archive::logical_archive;
+use cass_cli::{codex_layout_cli, lexical_quarantine_cli, search_service, semantic_reclaim_cli};
 
 fn env_requests_robot_output() -> bool {
     let cass_output_format = dotenvy::var("CASS_OUTPUT_FORMAT")

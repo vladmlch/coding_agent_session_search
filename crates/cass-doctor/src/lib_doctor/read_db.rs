@@ -1,22 +1,22 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
+#[allow(unused_imports)]
+use cass_model::model::cli_error::{CliError, CliResult};
 #[allow(unused_imports)]
 use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use cass_model::model::cli_error::{CliError, CliResult};
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use cass_storage::storage;
-#[allow(unused_imports)]
-use anyhow::Result;
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -75,7 +75,9 @@ pub fn open_franken_cli_read_db(
                         path.display()
                     );
                     if let Some(fts_err) =
-                        cass_storage::storage::sqlite::fts_messages_integrity_error_from_message(&message)
+                        cass_storage::storage::sqlite::fts_messages_integrity_error_from_message(
+                            &message,
+                        )
                     {
                         return Err(fts_messages_integrity_cli_error(reason, fts_err.into()));
                     }
@@ -322,7 +324,9 @@ pub fn fts_messages_integrity_cli_error(surface: &str, err: anyhow::Error) -> Cl
         code: 5,
         kind: CliErrorKind::Storage.kind_str(),
         message: format!("{surface} cannot continue: {err:#}"),
-        hint: Some(cass_storage::storage::sqlite::FTS_MESSAGES_CORRUPTION_RECOVERY_HINT.to_string()),
+        hint: Some(
+            cass_storage::storage::sqlite::FTS_MESSAGES_CORRUPTION_RECOVERY_HINT.to_string(),
+        ),
         retryable: false,
     }
 }

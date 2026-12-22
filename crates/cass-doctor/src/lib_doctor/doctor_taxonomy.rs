@@ -1,8 +1,9 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::doctor_recover;
+#[allow(unused_imports)]
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
 #[allow(unused_imports)]
@@ -10,11 +11,10 @@ use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use crate::doctor_recover;
-#[allow(unused_imports)]
-use anyhow::Result;
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -650,14 +650,17 @@ pub trait DoctorArchiveReadConnection {
         map: F,
     ) -> Result<T, cass_storage::franken_sync::FrankenError>
     where
-        F: FnOnce(&cass_storage::franken_sync::Row) -> Result<T, cass_storage::franken_sync::FrankenError>;
+        F: FnOnce(
+            &cass_storage::franken_sync::Row,
+        ) -> Result<T, cass_storage::franken_sync::FrankenError>;
 }
 
 impl DoctorArchiveReadConnection for cass_storage::franken_sync::Connection {
     fn doctor_query(
         &self,
         sql: &str,
-    ) -> Result<Vec<cass_storage::franken_sync::Row>, cass_storage::franken_sync::FrankenError> {
+    ) -> Result<Vec<cass_storage::franken_sync::Row>, cass_storage::franken_sync::FrankenError>
+    {
         self.query(sql)
     }
 
@@ -668,7 +671,9 @@ impl DoctorArchiveReadConnection for cass_storage::franken_sync::Connection {
         map: F,
     ) -> Result<T, cass_storage::franken_sync::FrankenError>
     where
-        F: FnOnce(&cass_storage::franken_sync::Row) -> Result<T, cass_storage::franken_sync::FrankenError>,
+        F: FnOnce(
+            &cass_storage::franken_sync::Row,
+        ) -> Result<T, cass_storage::franken_sync::FrankenError>,
     {
         self.query_row_map(sql, params, map)
     }
@@ -678,7 +683,8 @@ impl DoctorArchiveReadConnection for cass_storage::storage::sqlite::FrankenOwner
     fn doctor_query(
         &self,
         sql: &str,
-    ) -> Result<Vec<cass_storage::franken_sync::Row>, cass_storage::franken_sync::FrankenError> {
+    ) -> Result<Vec<cass_storage::franken_sync::Row>, cass_storage::franken_sync::FrankenError>
+    {
         self.query(sql)
     }
 
@@ -689,7 +695,9 @@ impl DoctorArchiveReadConnection for cass_storage::storage::sqlite::FrankenOwner
         map: F,
     ) -> Result<T, cass_storage::franken_sync::FrankenError>
     where
-        F: FnOnce(&cass_storage::franken_sync::Row) -> Result<T, cass_storage::franken_sync::FrankenError>,
+        F: FnOnce(
+            &cass_storage::franken_sync::Row,
+        ) -> Result<T, cass_storage::franken_sync::FrankenError>,
     {
         self.query_row_map(sql, params, map)
     }

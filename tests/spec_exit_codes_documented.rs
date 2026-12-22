@@ -93,10 +93,10 @@ const EXTRA_SOURCE_PATHS: &[&str] = &[
     // the request deadline, `terminate(125)` for watchdog/monitor failure,
     // `terminate(126)` for the sampled resident-memory limit, plus the
     // CliError/`process::exit(125)` teardown paths in the session driver.
-    "src/search_service.rs",
-    "src/search_service/deadline.rs",
-    "src/search_service/memory.rs",
-    "src/search_service/once.rs",
+    "crates/cass-cli/src/search_service.rs",
+    "crates/cass-cli/src/search_service/deadline.rs",
+    "crates/cass-cli/src/search_service/memory.rs",
+    "crates/cass-cli/src/search_service/once.rs",
 ];
 
 fn is_src_test_only(rel: &str) -> bool {

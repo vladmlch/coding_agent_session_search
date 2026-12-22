@@ -1,24 +1,24 @@
 #[allow(unused_imports)]
+use crate::doctor;
+#[allow(unused_imports)]
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
+#[allow(unused_imports)]
+use cass_indexer::indexer::IndexOptions;
+#[allow(unused_imports)]
+use cass_model::model::cli_error::{CliResult, RobotFormat, WrapConfig};
+#[allow(unused_imports)]
+use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
+#[allow(unused_imports)]
+use cass_model::model::paths::resolve_data_dir;
+#[allow(unused_imports)]
+use cass_model::robot_budget_envelope::BudgetSnapshot;
+#[allow(unused_imports)]
 use cass_storage::franken_sync::compat::{
     ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
     open_with_flags as open_franken_with_flags,
 };
-#[allow(unused_imports)]
-use cass_indexer::indexer::IndexOptions;
-#[allow(unused_imports)]
-use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
-#[allow(unused_imports)]
-use cass_model::robot_budget_envelope::BudgetSnapshot;
-#[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use cass_model::model::cli_error::{CliResult, RobotFormat, WrapConfig};
-#[allow(unused_imports)]
-use cass_model::model::paths::resolve_data_dir;
-#[allow(unused_imports)]
-use crate::doctor;
-#[allow(unused_imports)]
-use anyhow::Result;
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -103,7 +103,8 @@ pub(crate) struct DoctorRunState {
     pub(crate) storage_lexical_index_drifted: bool,
     pub(crate) storage_attestation_check_depth: Option<&'static str>,
     pub(crate) storage_attestation_detail: Option<String>,
-    pub(crate) dedicated_storage_probe: cass_search::search::storage_integrity::DedicatedStorageProbe,
+    pub(crate) dedicated_storage_probe:
+        cass_search::search::storage_integrity::DedicatedStorageProbe,
     pub(crate) matching_cached_integrity_attestation:
         Option<cass_search::search::storage_integrity::IntegrityAttestation>,
     pub(crate) auto_fix_actions: Vec<String>,
@@ -128,7 +129,8 @@ pub(crate) struct DoctorLexicalWorkspaceReport {
     pub(crate) storage_busy_or_locked: bool,
     pub(crate) archive_wide_collectors_deferred_reason: Option<String>,
     pub(crate) archive_wide_collectors_complete: bool,
-    pub(crate) storage_integrity_report: cass_search::search::storage_integrity::StorageIntegrityReport,
+    pub(crate) storage_integrity_report:
+        cass_search::search::storage_integrity::StorageIntegrityReport,
     pub(crate) config_exclusion_risks: Vec<DoctorConfigExclusionRiskReport>,
     pub(crate) source_inventory: DoctorSourceInventoryReport,
 }
@@ -311,12 +313,15 @@ pub fn run_doctor_impl(
     let storage_lexical_index_drifted = false;
     let storage_attestation_check_depth: Option<&'static str> = None;
     let storage_attestation_detail: Option<String> = None;
-    let dedicated_storage_probe = cass_search::search::storage_integrity::probe_dedicated_storage_state(
-        &db_path,
-        cass_search::search::storage_integrity::dedicated_storage_probe_timeout(),
-    );
+    let dedicated_storage_probe =
+        cass_search::search::storage_integrity::probe_dedicated_storage_state(
+            &db_path,
+            cass_search::search::storage_integrity::dedicated_storage_probe_timeout(),
+        );
     let matching_cached_integrity_attestation =
-        cass_search::search::storage_integrity::load_matching_integrity_attestation(&data_dir, &db_path);
+        cass_search::search::storage_integrity::load_matching_integrity_attestation(
+            &data_dir, &db_path,
+        );
     let mut auto_fix_actions: Vec<String> = Vec::new();
     let mut auto_fix_applied = false;
     let mut fs_mutation_receipts: Vec<DoctorFsMutationReceipt> = Vec::new();

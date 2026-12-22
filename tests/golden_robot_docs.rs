@@ -163,7 +163,7 @@ fn robot_docs_sources_matches_golden() {
 #[test]
 fn robot_docs_recipes_matches_golden() {
     // Bead .11.3: canonical recovery + workflow recipes topic. Body lives in
-    // src/recipes_robot_docs.rs; the safety/completeness invariants are pinned
+    // crates/cass-cli/src/recipes_robot_docs.rs; the safety/completeness invariants are pinned
     // in tests/spec_robot_docs_topics.rs.
     assert_golden("robot_docs/recipes.txt.golden", &capture_docs("recipes"));
 }

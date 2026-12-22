@@ -23,7 +23,10 @@ impl search_regions::RegionDocSink for RecordingSink {
 
 #[test]
 fn canonical_lower_types_are_shared() {
-    fn accept_sink(sink: &mut impl search_regions::RegionDocSink, docs: &[CassDocument]) -> Result<()> {
+    fn accept_sink(
+        sink: &mut impl search_regions::RegionDocSink,
+        docs: &[CassDocument],
+    ) -> Result<()> {
         sink.upsert_cass_documents(docs)
     }
     fn roundtrip_conversation(conv: Conversation) -> Conversation {

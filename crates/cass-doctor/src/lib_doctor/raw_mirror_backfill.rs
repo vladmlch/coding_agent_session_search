@@ -1,20 +1,20 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
+#[allow(unused_imports)]
+use cass_model::model::cli_error::CliError;
 #[allow(unused_imports)]
 use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use cass_model::model::cli_error::CliError;
-#[allow(unused_imports)]
-use anyhow::Result;
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -36,7 +36,10 @@ use tracing::{info, warn};
 
 pub(crate) fn query_doctor_raw_mirror_backfill_candidates(
     conn: &cass_storage::franken_sync::Connection,
-) -> std::result::Result<Vec<DoctorRawMirrorBackfillCandidate>, cass_storage::franken_sync::FrankenError> {
+) -> std::result::Result<
+    Vec<DoctorRawMirrorBackfillCandidate>,
+    cass_storage::franken_sync::FrankenError,
+> {
     use cass_storage::franken_sync::compat::ConnectionExt as _;
 
     let conversation_columns = doctor_table_columns(conn, "conversations");
@@ -109,19 +112,20 @@ pub(crate) fn query_doctor_raw_mirror_backfill_candidates(
          ORDER BY c.id"
     );
 
-    let mut candidates = conn.query_map_collect(&sql, &[], |row: &cass_storage::franken_sync::Row| {
-        let message_count: i64 = row.get_typed(7)?;
-        Ok(DoctorRawMirrorBackfillCandidate {
-            conversation_id: row.get_typed(0)?,
-            provider: row.get_typed(1)?,
-            source_path: row.get_typed(2)?,
-            source_id: row.get_typed(3)?,
-            origin_host: row.get_typed(4)?,
-            origin_kind: row.get_typed(5)?,
-            started_at_ms: row.get_typed(6)?,
-            message_count: message_count.max(0) as usize,
-        })
-    })?;
+    let mut candidates =
+        conn.query_map_collect(&sql, &[], |row: &cass_storage::franken_sync::Row| {
+            let message_count: i64 = row.get_typed(7)?;
+            Ok(DoctorRawMirrorBackfillCandidate {
+                conversation_id: row.get_typed(0)?,
+                provider: row.get_typed(1)?,
+                source_path: row.get_typed(2)?,
+                source_id: row.get_typed(3)?,
+                origin_host: row.get_typed(4)?,
+                origin_kind: row.get_typed(5)?,
+                started_at_ms: row.get_typed(6)?,
+                message_count: message_count.max(0) as usize,
+            })
+        })?;
 
     if can_count_messages && !candidates.is_empty() {
         let candidate_positions: HashMap<i64, usize> = candidates
@@ -649,15 +653,17 @@ pub(crate) fn doctor_raw_mirror_backfill_candidate_receipt(
     }
 
     let link = doctor_raw_mirror_backfill_db_link(candidate, Some(&source_path));
-    match cass_storage::raw_mirror::capture_source_file(cass_storage::raw_mirror::RawMirrorCaptureInput {
-        data_dir,
-        provider: &provider,
-        source_id: &source_id,
-        origin_kind: &origin_kind,
-        origin_host: origin_host.as_deref(),
-        source_path: path,
-        db_links: &[link],
-    }) {
+    match cass_storage::raw_mirror::capture_source_file(
+        cass_storage::raw_mirror::RawMirrorCaptureInput {
+            data_dir,
+            provider: &provider,
+            source_id: &source_id,
+            origin_kind: &origin_kind,
+            origin_host: origin_host.as_deref(),
+            source_path: path,
+            db_links: &[link],
+        },
+    ) {
         Ok(record) => {
             receipt.action = if record.already_present {
                 "captured_live_source_already_present".to_string()

@@ -235,38 +235,43 @@ fn leaked_pages_text_rows(
 /// the canonical archive and record the counts the repair must preserve.
 fn inspect_leaked_pages(db_path: &Path) -> CliResult<LeakedPagesInspection> {
     let started = std::time::Instant::now();
-    let mut conn = match cass_storage::storage::sqlite::open_franken_raw_readonly_connection_with_timeout(
-        db_path,
-        LEAKED_PAGES_OPEN_TIMEOUT,
-    ) {
-        Ok(conn) => conn,
-        // Damage can fail the open itself (a freelist entry naming a live
-        // page, say). That is other damage, not a busy archive to retry.
-        Err(err)
-            if crate::lib_doctor::doctor_open_error_message_is_affirmative_corruption(&format!("{err:#}")) =>
-        {
-            return Ok(LeakedPagesInspection::other_damage(
-                format!("read-only open failed: {err:#}"),
-                started,
-            ));
-        }
-        Err(err) => {
-            return Err(io_error(
-                format!(
-                    "opening canonical archive {} read-only for the leaked-page inspection: {err:#}",
-                    db_path.display()
-                ),
-                Some("Retry once no cass index or watch process holds the archive."),
-            ));
-        }
-    };
+    let mut conn =
+        match cass_storage::storage::sqlite::open_franken_raw_readonly_connection_with_timeout(
+            db_path,
+            LEAKED_PAGES_OPEN_TIMEOUT,
+        ) {
+            Ok(conn) => conn,
+            // Damage can fail the open itself (a freelist entry naming a live
+            // page, say). That is other damage, not a busy archive to retry.
+            Err(err)
+                if crate::lib_doctor::doctor_open_error_message_is_affirmative_corruption(
+                    &format!("{err:#}"),
+                ) =>
+            {
+                return Ok(LeakedPagesInspection::other_damage(
+                    format!("read-only open failed: {err:#}"),
+                    started,
+                ));
+            }
+            Err(err) => {
+                return Err(io_error(
+                    format!(
+                        "opening canonical archive {} read-only for the leaked-page inspection: {err:#}",
+                        db_path.display()
+                    ),
+                    Some("Retry once no cass index or watch process holds the archive."),
+                ));
+            }
+        };
     let result = (|| -> Result<LeakedPagesInspection, String> {
         let checks = leaked_pages_text_rows(&conn, "PRAGMA quick_check(1);").and_then(|quick| {
             leaked_pages_text_rows(&conn, "PRAGMA integrity_check(8);").map(|full| (quick, full))
         });
         let (quick, full) = match checks {
             Ok(rows) => rows,
-            Err(err) if crate::lib_doctor::doctor_open_error_message_is_affirmative_corruption(&err) => {
+            Err(err)
+                if crate::lib_doctor::doctor_open_error_message_is_affirmative_corruption(&err) =>
+            {
                 return Ok(LeakedPagesInspection::other_damage(err, started));
             }
             Err(err) => return Err(err),
@@ -383,7 +388,10 @@ fn backup_bundle_before_leaked_pages_repair(
         ));
     }
 
-    let backup_id = crate::lib_doctor::doctor_candidate_id("leaked-pages-repair", crate::lib_doctor::doctor_now_ms());
+    let backup_id = crate::lib_doctor::doctor_candidate_id(
+        "leaked-pages-repair",
+        crate::lib_doctor::doctor_now_ms(),
+    );
     let backup_dir = backup_root.join(&backup_id).join("backup");
     let file_name = db_path
         .file_name()

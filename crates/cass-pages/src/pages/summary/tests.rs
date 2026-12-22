@@ -1,6 +1,6 @@
 use super::*;
-use cass_storage::franken_sync::Connection;
 use crate::pages::secret_scan::SecretScanSummary;
+use cass_storage::franken_sync::Connection;
 use chrono::DateTime;
 use tempfile::TempDir;
 

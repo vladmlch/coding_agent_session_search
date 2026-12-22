@@ -458,9 +458,7 @@ pub fn bump(connection: &Connection, counter: Counter, now_ms: i64) -> Result<i6
             "UPDATE viewer_revisions SET {column} = {column} + 1, updated_at_ms = ?1 WHERE id = 1",
             column = counter.column()
         ),
-        &[cass_storage::franken_sync::SqliteValue::Integer(
-            now_ms,
-        )],
+        &[cass_storage::franken_sync::SqliteValue::Integer(now_ms)],
     )?;
     let value: i64 = connection
         .query_row(&format!(

@@ -33,7 +33,8 @@ fn accepted_structured_events_include_context_and_redact_paths_and_full_hashes()
     const TRACE_CAPTURE_TIMEOUT: Duration = Duration::from_secs(30);
 
     if std::env::var_os(TRACE_CAPTURE_CHILD_ENV).is_none() {
-        let mut command = Command::new(std::env::current_exe().expect("current library test binary")); // ubs:ignore — fixed current test binary.
+        let mut command =
+            Command::new(std::env::current_exe().expect("current library test binary")); // ubs:ignore — fixed current test binary.
         cass_connectors::test_support::sanitize_cass_env(&mut command);
         let mut child = command
             .arg("--exact")

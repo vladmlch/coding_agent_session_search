@@ -59,7 +59,7 @@ fn collect_non_test_rs_files(
 }
 
 /// Extract `(alias, target)` pairs from the `SUBCOMMAND_ALIASES` table in
-/// `src/lib.rs` and `src/cli_root/**/*.rs` across workspace source dirs. Scoped
+/// `src/lib.rs` and `crates/cass-cli/src/cli_root/**/*.rs` across workspace source dirs. Scoped
 /// to the const block so unrelated `("x", "y")` tuples elsewhere in the file are
 /// ignored.
 fn alias_targets_from_source() -> BTreeSet<String> {

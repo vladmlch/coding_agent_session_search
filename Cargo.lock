@@ -519,6 +519,58 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-cli"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "assert_cmd",
+ "asupersync",
+ "base64 0.22.1",
+ "blake3",
+ "cass-connectors",
+ "cass-daemon",
+ "cass-doctor",
+ "cass-export",
+ "cass-indexer",
+ "cass-model",
+ "cass-pages",
+ "cass-search",
+ "cass-storage",
+ "chrono",
+ "clap",
+ "clap_complete",
+ "clap_mangen",
+ "colored",
+ "console",
+ "crc32fast",
+ "dialoguer",
+ "dirs",
+ "dotenvy",
+ "dunce",
+ "frankensearch",
+ "fs2",
+ "glob",
+ "indicatif",
+ "libc",
+ "once_cell",
+ "same-file",
+ "serde",
+ "serde_json",
+ "serial_test",
+ "sigpipe",
+ "socket2",
+ "strsim",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "tru",
+ "urlencoding",
+ "walkdir",
+]
+
+[[package]]
 name = "cass-connectors"
 version = "0.11.0"
 dependencies = [
@@ -1092,6 +1144,7 @@ dependencies = [
  "bloomfilter",
  "bytemuck",
  "cass-archive",
+ "cass-cli",
  "cass-connectors",
  "cass-daemon",
  "cass-doctor",

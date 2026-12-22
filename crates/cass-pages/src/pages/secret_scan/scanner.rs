@@ -7,9 +7,9 @@ use super::types::{
     SecretFinding, SecretLocation, SecretScanConfig, SecretScanFilters, SecretScanReport,
     SecretScanSummary, SecretSeverity, StagedSecretScan,
 };
+use anyhow::{Context, Result, bail};
 use cass_storage::franken_sync::compat::{ConnectionExt, ParamValue, RowExt, params_from_iter};
 use cass_storage::franken_sync::params;
-use anyhow::{Context, Result, bail};
 use indicatif::ProgressBar;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -730,7 +730,10 @@ pub(super) fn table_exists(
         .with_context(|| format!("Failed to inspect {table_name} schema for secret scan"))
 }
 
-fn table_max_id(conn: &cass_storage::franken_sync::Connection, table_name: &str) -> Result<Option<i64>> {
+fn table_max_id(
+    conn: &cass_storage::franken_sync::Connection,
+    table_name: &str,
+) -> Result<Option<i64>> {
     if !table_name
         .chars()
         .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')

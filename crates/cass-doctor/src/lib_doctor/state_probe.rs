@@ -1,22 +1,22 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::doctor_recover;
+#[allow(unused_imports)]
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
+#[allow(unused_imports)]
+use cass_model::model::cli_error::CliError;
 #[allow(unused_imports)]
 use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use cass_model::model::cli_error::CliError;
-#[allow(unused_imports)]
-use crate::doctor_recover;
-#[allow(unused_imports)]
-use anyhow::Result;
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -104,7 +104,8 @@ pub(crate) fn owner_query_row_map_retry<T, F>(
     map: F,
 ) -> Result<T, cass_storage::franken_sync::FrankenError>
 where
-    F: Copy + Fn(&cass_storage::franken_sync::Row) -> Result<T, cass_storage::franken_sync::FrankenError>,
+    F: Copy
+        + Fn(&cass_storage::franken_sync::Row) -> Result<T, cass_storage::franken_sync::FrankenError>,
 {
     let deadline = std::time::Instant::now() + CLI_DB_QUERY_RETRY_TIMEOUT;
     let mut backoff = Duration::from_millis(4);
@@ -767,10 +768,7 @@ pub fn probe_index_run_lock(
 }
 
 #[doc(hidden)]
-pub fn active_index_run_details(
-    data_dir: &Path,
-    db_path: &Path,
-) -> Option<ActiveIndexRunDetails> {
+pub fn active_index_run_details(data_dir: &Path, db_path: &Path) -> Option<ActiveIndexRunDetails> {
     ActiveIndexRunDetails::from_snapshot(data_dir, db_path, read_index_run_lock_snapshot(data_dir))
 }
 

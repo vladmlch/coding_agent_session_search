@@ -1,30 +1,30 @@
+#[allow(unused_imports)]
+use crate::doctor;
+#[allow(unused_imports)]
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
+#[allow(unused_imports)]
+use cass_indexer::indexer;
+#[allow(unused_imports)]
+use cass_indexer::indexer::IndexOptions;
 #[cfg(not(test))]
 use cass_model::dependency_pin_correlation::build_metadata::current as current_build_metadata;
 #[cfg(test)]
 use cass_model::dependency_pin_correlation::build_metadata::current_for_unit_test as current_build_metadata;
+#[allow(unused_imports)]
+use cass_model::model::cli_error::CliError;
+#[allow(unused_imports)]
+use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
+#[allow(unused_imports)]
+use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
 use cass_storage::franken_sync::compat::{
     ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
     open_with_flags as open_franken_with_flags,
 };
 #[allow(unused_imports)]
-use cass_indexer::indexer::IndexOptions;
-#[allow(unused_imports)]
-use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
-#[allow(unused_imports)]
-use cass_model::robot_budget_envelope::BudgetSnapshot;
-#[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use cass_model::model::cli_error::CliError;
-#[allow(unused_imports)]
-use crate::doctor;
-#[allow(unused_imports)]
-use cass_indexer::indexer;
-#[allow(unused_imports)]
 use cass_storage::raw_mirror;
-#[allow(unused_imports)]
-use anyhow::Result;
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -229,7 +229,8 @@ pub(crate) fn execute_doctor_repairs_and_cleanup(
                         Ok((guard, observation)) => {
                             _doctor_lock_guard = Some(guard);
                             _doctor_db_open_bypass_guard = Some(
-                                cass_storage::storage::sqlite::enter_doctor_mutation_db_open_bypass(),
+                                cass_storage::storage::sqlite::enter_doctor_mutation_db_open_bypass(
+                                ),
                             );
                             operation_state = build_doctor_operation_state_report(
                                 &data_dir,

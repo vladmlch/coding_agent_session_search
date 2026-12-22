@@ -223,12 +223,7 @@ impl RetentionPolicy {
     /// `now_ms`. Non-pass records and the most-recent N are always kept;
     /// otherwise age decides.
     #[doc(hidden)]
-    pub fn retains(
-        &self,
-        record: &ProofLogRecord,
-        rank_from_newest: usize,
-        now_ms: i64,
-    ) -> bool {
+    pub fn retains(&self, record: &ProofLogRecord, rank_from_newest: usize, now_ms: i64) -> bool {
         if self.keep_all_non_pass && !record.is_pass() {
             return true;
         }

@@ -149,10 +149,7 @@ impl HnswAcceleratorState {
 
 /// Classify without writing, embedding, or rebuilding an in-memory graph.
 #[doc(hidden)]
-pub fn inspect_hnsw_accelerator(
-    ann_path: &Path,
-    index: &VectorIndex,
-) -> HnswAcceleratorState {
+pub fn inspect_hnsw_accelerator(ann_path: &Path, index: &VectorIndex) -> HnswAcceleratorState {
     load_hnsw_accelerator(ann_path, index).0
 }
 

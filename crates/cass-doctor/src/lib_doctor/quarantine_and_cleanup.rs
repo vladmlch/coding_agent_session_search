@@ -1,8 +1,7 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
 #[allow(unused_imports)]
@@ -10,9 +9,10 @@ use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use anyhow::Result;
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -142,7 +142,8 @@ pub(crate) struct DiagCleanupApplyResult {
     pub(crate) approval_fingerprint: String,
     pub(crate) apply_allowed: bool,
     pub(crate) blocked_reasons: Vec<String>,
-    pub(crate) blocker_codes: Vec<cass_indexer::indexer::lexical_generation::LexicalCleanupApplyBlocker>,
+    pub(crate) blocker_codes:
+        Vec<cass_indexer::indexer::lexical_generation::LexicalCleanupApplyBlocker>,
     pub(crate) before_generation_count: usize,
     pub(crate) before_reclaim_candidate_count: usize,
     pub(crate) before_reclaimable_bytes: u64,
@@ -187,7 +188,8 @@ pub(crate) struct DiagCleanupApplyAction {
     pub(crate) path: String,
     pub(crate) generation_id: Option<String>,
     pub(crate) shard_id: Option<String>,
-    pub(crate) disposition: Option<cass_indexer::indexer::lexical_generation::LexicalCleanupDisposition>,
+    pub(crate) disposition:
+        Option<cass_indexer::indexer::lexical_generation::LexicalCleanupDisposition>,
     pub(crate) reason: String,
     pub(crate) planned_reclaimable_bytes: u64,
     pub(crate) reclaimed_bytes: u64,
@@ -376,10 +378,7 @@ fn new_cleanup_apply_action(spec: CleanupApplyActionSpec<'_>) -> DiagCleanupAppl
 }
 
 #[doc(hidden)]
-pub fn collect_diag_quarantine_report(
-    data_dir: &Path,
-    index_path: &Path,
-) -> DiagQuarantineReport {
+pub fn collect_diag_quarantine_report(data_dir: &Path, index_path: &Path) -> DiagQuarantineReport {
     collect_diag_quarantine_report_inner(data_dir, index_path, true)
 }
 

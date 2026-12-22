@@ -1,8 +1,7 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
 #[allow(unused_imports)]
@@ -10,9 +9,10 @@ use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use anyhow::Result;
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -437,13 +437,14 @@ pub(crate) fn doctor_candidate_probe_sqlite(
     candidate_db_path: &Path,
     candidate_id: &str,
 ) -> Result<(Option<usize>, Option<usize>), String> {
-    let conn = cass_storage::franken_sync::Connection::open(candidate_db_path.to_string_lossy().as_ref())
-        .map_err(|err| {
-            format!(
-                "failed to open candidate archive DB with SQLite at {}: {err}",
-                candidate_db_path.display()
-            )
-        })?;
+    let conn =
+        cass_storage::franken_sync::Connection::open(candidate_db_path.to_string_lossy().as_ref())
+            .map_err(|err| {
+                format!(
+                    "failed to open candidate archive DB with SQLite at {}: {err}",
+                    candidate_db_path.display()
+                )
+            })?;
     conn.execute("PRAGMA journal_mode = WAL;").map_err(|err| {
         format!(
             "failed to set WAL mode on candidate archive DB {}: {err}",
@@ -530,16 +531,17 @@ pub(crate) fn doctor_candidate_live_archive_copy_probe(
             db_path.display()
         ));
     }
-    let mut conn = cass_storage::storage::sqlite::open_franken_raw_readonly_connection_with_timeout(
-        db_path,
-        Duration::from_secs(1),
-    )
-    .map_err(|err| {
-        format!(
-            "live archive DB is not a safe candidate copy source at {}: {err}",
-            db_path.display()
+    let mut conn =
+        cass_storage::storage::sqlite::open_franken_raw_readonly_connection_with_timeout(
+            db_path,
+            Duration::from_secs(1),
         )
-    })?;
+        .map_err(|err| {
+            format!(
+                "live archive DB is not a safe candidate copy source at {}: {err}",
+                db_path.display()
+            )
+        })?;
     let result: std::result::Result<
         (Option<usize>, Option<usize>),
         cass_storage::franken_sync::FrankenError,
@@ -854,8 +856,10 @@ pub(crate) struct DoctorConnectorReparse {
 }
 
 /// A provider's connector and the roots it detects on this machine.
-pub(crate) type DoctorReparseConnector =
-    (Box<dyn cass_connectors::connectors::Connector + Send>, Vec<PathBuf>);
+pub(crate) type DoctorReparseConnector = (
+    Box<dyn cass_connectors::connectors::Connector + Send>,
+    Vec<PathBuf>,
+);
 
 impl DoctorConnectorReparse {
     pub(crate) fn new(candidate_dir: &Path) -> std::io::Result<Self> {
@@ -935,7 +939,9 @@ impl DoctorConnectorReparse {
             .map_err(|err| format!("staging a copy for its connector failed: {err}"))?;
         let ctx = cass_connectors::connectors::ScanContext::with_roots(
             staged_dir.join("data"),
-            vec![cass_connectors::connectors::ScanRoot::local(staged_root.clone())],
+            vec![cass_connectors::connectors::ScanRoot::local(
+                staged_root.clone(),
+            )],
             None,
         );
         let mut conversations = connector
@@ -969,7 +975,10 @@ impl DoctorConnectorReparse {
                     )
                 })?;
             conversation.source_path = original_root.join(relative); // ubs:ignore[rust.security.path-traversal] — relative validated to contain only Normal components after strip_prefix
-            cass_indexer::indexer::inject_provenance(conversation, &cass_connectors::connectors::Origin::local());
+            cass_indexer::indexer::inject_provenance(
+                conversation,
+                &cass_connectors::connectors::Origin::local(),
+            );
         }
         Ok(conversations)
     }

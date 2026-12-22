@@ -991,7 +991,13 @@ fn recovery_listing_tolerates_type_mismatched_rows() {
                 ParamValue::from(damaged),
                 ParamValue::from("/orig/bad.jsonl"),
             ] as &[ParamValue],
-            |row| Ok(cass_storage::storage::sqlite::recovery_conversation_row_from_lenient_columns(row)),
+            |row| {
+                Ok(
+                    cass_storage::storage::sqlite::recovery_conversation_row_from_lenient_columns(
+                        row,
+                    ),
+                )
+            },
         )
         .expect("query");
     assert_eq!(rows.len(), 1);
@@ -1022,7 +1028,13 @@ fn recovery_listing_tolerates_type_mismatched_rows() {
             "SELECT 'garbage', 'claude', NULL, NULL, NULL, '/p', NULL, NULL, NULL,
                     NULL, 'local', NULL, NULL",
             &[] as &[ParamValue],
-            |row| Ok(cass_storage::storage::sqlite::recovery_conversation_row_from_lenient_columns(row)),
+            |row| {
+                Ok(
+                    cass_storage::storage::sqlite::recovery_conversation_row_from_lenient_columns(
+                        row,
+                    ),
+                )
+            },
         )
         .expect("query");
     match &rows[0] {

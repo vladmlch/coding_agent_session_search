@@ -1,6 +1,6 @@
+use anyhow::{Context, Result, bail};
 use cass_storage::franken_sync::Connection;
 use cass_storage::franken_sync::compat::OpenFlags;
-use anyhow::{Context, Result, bail};
 use std::fs::Metadata;
 #[cfg(not(windows))]
 use std::fs::OpenOptions;

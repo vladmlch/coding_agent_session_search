@@ -64,7 +64,11 @@ fn collect_non_test_rs_files(
 fn lib_split_production_files() -> Vec<PathBuf> {
     let workspace_root = ws_paths_1c::workspace_root();
     let mut files = vec![ws_paths_1c::resolve_workspace_source("src/lib.rs")];
-    for subdir in ["src/cli_root", "src/lib_doctor", "src/cli_app"] {
+    for subdir in [
+        "crates/cass-cli/src/cli_root",
+        "src/lib_doctor",
+        "crates/cass-cli/src/cli_app",
+    ] {
         let dir = ws_paths_1c::resolve_workspace_source(subdir);
         collect_non_test_rs_files(&workspace_root, &dir, &mut files);
     }

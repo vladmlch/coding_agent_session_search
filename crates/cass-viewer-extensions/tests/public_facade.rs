@@ -37,7 +37,10 @@ impl SharedWriter {
 
 impl io::Write for SharedWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().expect("trace buffer lock").extend_from_slice(buf);
+        self.0
+            .lock()
+            .expect("trace buffer lock")
+            .extend_from_slice(buf);
         Ok(buf.len())
     }
 
@@ -48,14 +51,7 @@ impl io::Write for SharedWriter {
 
 #[test]
 fn canonical_storage_model_types_are_shared() {
-    fn publish_sig(
-        _: fn(
-            &Connection,
-            &Conversation,
-            i64,
-        ) -> Result<facts::FactPublishOutcome>,
-    ) {
-    }
+    fn publish_sig(_: fn(&Connection, &Conversation, i64) -> Result<facts::FactPublishOutcome>) {}
     fn receipts_sig(_: fn(&Connection) -> Result<Vec<facts::IngestReceipt>>) {}
     fn roundtrip_conversation(conv: Conversation) -> Conversation {
         conv
@@ -126,7 +122,8 @@ fn legacy_trace_target_is_preserved() {
 
     let buffer = SharedWriter::default();
     let writer_clone = buffer.clone();
-    let filter = tracing_subscriber::EnvFilter::new("coding_agent_search::viewer_extensions::facts=warn");
+    let filter =
+        tracing_subscriber::EnvFilter::new("coding_agent_search::viewer_extensions::facts=warn");
     let subscriber = tracing_subscriber::fmt()
         .json()
         .with_ansi(false)
@@ -145,7 +142,11 @@ fn legacy_trace_target_is_preserved() {
         .filter(|line| !line.trim().is_empty())
         .map(|line| serde_json::from_str::<Value>(line).expect("valid JSON trace event"))
         .collect();
-    assert_eq!(events.len(), 1, "expected exactly one WARN event, got: {output}");
+    assert_eq!(
+        events.len(),
+        1,
+        "expected exactly one WARN event, got: {output}"
+    );
     let event = &events[0];
     assert_eq!(event["level"], "WARN");
     assert_eq!(

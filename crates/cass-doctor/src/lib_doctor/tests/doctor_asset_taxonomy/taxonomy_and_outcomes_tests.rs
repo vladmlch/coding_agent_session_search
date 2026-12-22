@@ -1,10 +1,9 @@
 #[allow(unused_imports)]
 use super::*;
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
 #[allow(unused_imports)]
@@ -12,9 +11,10 @@ use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use anyhow::Result;
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -874,7 +874,8 @@ fn doctor_archive_post_repair_probe_rolls_back_scratch_namespace() {
     let temp = tempfile::tempdir().expect("tempdir");
     let data_dir = temp.path().join("cass-data");
     let db_path = data_dir.join("agent_search.db");
-    let storage = cass_storage::storage::sqlite::FrankenStorage::open(&db_path).expect("create test db");
+    let storage =
+        cass_storage::storage::sqlite::FrankenStorage::open(&db_path).expect("create test db");
     storage.close().expect("close seeded db");
 
     let probe = run_doctor_archive_db_post_repair_probe(&data_dir, &db_path);

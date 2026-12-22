@@ -1,9 +1,4 @@
 //! Exercise the real binary module and its Quill-backed session regressions.
-// The run entrypoint is exercised through the real binary below.
-#[allow(dead_code)]
-#[path = "../src/search_service.rs"]
-mod search_service;
-
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::Duration;

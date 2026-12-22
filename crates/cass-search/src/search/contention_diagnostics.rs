@@ -204,9 +204,7 @@ impl ContentionClass {
 /// so this stays robust to field-shape changes, with a catch-all for any
 /// future non-contention variant.
 #[doc(hidden)]
-pub fn classify_franken_error(
-    err: &crate::franken_sync::FrankenError,
-) -> Option<ContentionClass> {
+pub fn classify_franken_error(err: &crate::franken_sync::FrankenError) -> Option<ContentionClass> {
     use crate::franken_sync::FrankenError as E;
     match err {
         E::Busy | E::DatabaseLocked { .. } | E::LockFailed { .. } => {

@@ -56,8 +56,8 @@ use std::process::ExitCode;
 use std::rc::Rc;
 
 use anyhow::{Context, Result};
-use clap::Parser;
 use cass_storage::franken_sync::compat::RowExt;
+use clap::Parser;
 use serde_json::{Value, json};
 
 use protocol::{Frame, Request, refuse};
@@ -127,8 +127,7 @@ struct Args {
 /// Installs the `viewer_*` profile AND the canonical observer triggers so
 /// even a purely read-only serving lane reports honest logical revisions.
 fn init_extensions(db: &Path) -> Result<()> {
-    let connection =
-        cass_storage::franken_sync::Connection::open(db.to_string_lossy().as_ref())?;
+    let connection = cass_storage::franken_sync::Connection::open(db.to_string_lossy().as_ref())?;
     cass_viewer_extensions::viewer_extensions::schema::ensure_schema(&connection)?;
     revisions::ensure_observers(&connection)?;
     // Schema v5: the sort-row mirrors are trigger-maintained, but the
@@ -177,8 +176,7 @@ fn init_extensions(db: &Path) -> Result<()> {
 /// archive.
 fn backfill_viewer_extensions(db: &Path, limit: Option<u64>) -> Result<()> {
     use cass_viewer_extensions::viewer_extensions::backfill;
-    let connection =
-        cass_storage::franken_sync::Connection::open(db.to_string_lossy().as_ref())?;
+    let connection = cass_storage::franken_sync::Connection::open(db.to_string_lossy().as_ref())?;
     cass_viewer_extensions::viewer_extensions::schema::ensure_schema(&connection)?;
     revisions::ensure_observers(&connection)?;
     let options = backfill::BackfillOptions {
@@ -547,8 +545,7 @@ impl Session {
             return;
         }
         if !self.ensure_converge_worker() {
-            let index_dir =
-                cass_search::search::tantivy::expected_index_dir(&self.data_dir);
+            let index_dir = cass_search::search::tantivy::expected_index_dir(&self.data_dir);
             match self
                 .writer()
                 .and_then(|writer| writer.converge_search_region_docs(&index_dir))
@@ -1337,12 +1334,7 @@ fn is_sql_interrupted(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause
             .downcast_ref::<cass_storage::franken_sync::FrankenError>()
-            .is_some_and(|e| {
-                matches!(
-                    e,
-                    cass_storage::franken_sync::FrankenError::Interrupted
-                )
-            })
+            .is_some_and(|e| matches!(e, cass_storage::franken_sync::FrankenError::Interrupted))
             || cause.downcast_ref::<rusqlite::Error>().is_some_and(|e| {
                 matches!(
                     e,

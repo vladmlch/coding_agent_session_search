@@ -113,8 +113,8 @@ Removed in place (no further whole-file deletions):
 - `crates/cass-search/src/search/semantic_manifest.rs` — `is_external_identity` moved here; legacy external identities detected for provenance
 - `crates/cass-search/src/search/asset_state.rs` + status/doctor/health/state/triage serializers — tiers now emit `legacy_external_embedding_space`, and the shared introspect schema declares it
 - `crates/cass-indexer/src/indexer/semantic/engine.rs` + callers — `crate::search::external_embedder::CancelCheck` replaced by a local semantic `CancelCheck`; `check_external_cancelled` → `check_cancelled`, `external_cancelled` → general field
-- `src/search_service.rs`, `src/search_service/semantic.rs` — `--semantic-embedder external` still parses (help marks it REMOVED) and refuses startup with a removed-command envelope; the `external` status branch deleted
-- `src/search_service/mcp.rs` — `EXTERNAL_INSTRUCTIONS` deleted; instructions state `cass_semantic_search` sends no queries to external services; tool metadata is `readOnlyHint: true`, `openWorldHint: false`
+- `crates/cass-cli/src/search_service.rs`, `crates/cass-cli/src/search_service/semantic.rs` — `--semantic-embedder external` still parses (help marks it REMOVED) and refuses startup with a removed-command envelope; the `external` status branch deleted
+- `crates/cass-cli/src/search_service/mcp.rs` — `EXTERNAL_INSTRUCTIONS` deleted; instructions state `cass_semantic_search` sends no queries to external services; tool metadata is `readOnlyHint: true`, `openWorldHint: false`
 - `src/lib.rs` — value-aware `REMOVED_FLAGS` entry rejects `--embedder external` with local alternatives; ten `CASS_EXTERNAL_EMBEDDING*` env vars reported `deprecated-ignored`; `CASS_SEMANTIC_EMBEDDER=external` ignored in favour of canonical local selection; external backfill validation and model-revision branches deleted
 - `src/schedule.rs` — legacy `external` quality policy treated as unknown → local MiniLM probe; fast scheduled backfill uses `hash`
 - `crates/cass-indexer/src/indexer/mod.rs`, `crates/cass-indexer/src/indexer/semantic.rs`, `crates/cass-indexer/src/indexer/semantic/delegate*.rs`, `crates/cass-indexer/src/indexer/semantic/engine/replay_cache.rs`, `crates/cass-indexer/src/indexer/semantic/unchanged*` — external admission/cancellation plumbing removed or renamed; cancellation tests rewritten against the local `hash` embedder (no HTTP fixture)
@@ -338,7 +338,7 @@ name.
 
 ### Robot-docs topic modules
 
-- `src/recipes_robot_docs.rs` — recipes naming removed commands/flags.
+- `crates/cass-cli/src/recipes_robot_docs.rs` — recipes naming removed commands/flags.
 - `crates/cass-doctor/src/doctor_robot_docs.rs` — doctor topic text for removed surfaces.
 
 ### TUI
@@ -861,7 +861,7 @@ emission now spells a per-arm literal — `terminate(124)` request deadline,
 `*_EXIT_CODE` constants keep their status-JSON/test uses;
 `deadline::WATCHDOG_FAILURE_EXIT_CODE` lost its last non-test use and was
 removed (its sole test now pins the documented literal 125).
-The spec scan covers `src/search_service.rs` plus `deadline`/`memory`/`once`
+The spec scan covers `crates/cass-cli/src/search_service.rs` plus `deadline`/`memory`/`once`
 and gained a `terminate(<digits>)` extractor. 124/125/126 are documented in
 `cass capabilities --json` exit_codes, the robot-docs exit-codes line, and
 the README/AGENTS tables (previously only `docs/SEARCH_SERVICE_ONE_SHOT.md`).

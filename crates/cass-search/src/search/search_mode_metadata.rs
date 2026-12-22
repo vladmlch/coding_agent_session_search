@@ -116,10 +116,7 @@ pub fn classify_fallback_reason(reason: &str) -> SemanticFallbackReason {
 /// [`SearchRefinementLevel::FastTierRefined`] case is for progressive (TUI)
 /// searches where only the fast tier has landed so far.
 #[doc(hidden)]
-pub fn refinement_level(
-    realized: SearchMode,
-    quality_tier_refined: bool,
-) -> SearchRefinementLevel {
+pub fn refinement_level(realized: SearchMode, quality_tier_refined: bool) -> SearchRefinementLevel {
     match realized {
         SearchMode::Lexical => SearchRefinementLevel::LexicalOnly,
         SearchMode::Semantic | SearchMode::Hybrid => {

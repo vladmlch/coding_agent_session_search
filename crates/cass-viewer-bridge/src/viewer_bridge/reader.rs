@@ -17,16 +17,13 @@ const EDGE_HASH_BYTES: usize = 65_536;
 /// Canonical schema profile this strict reader is qualified against. Kept
 /// pinned on purpose: a newer canonical schema must fail qualification
 /// instead of being read under stale assumptions.
-pub(crate) const STRICT_SCHEMA_VERSION: i64 =
-    cass_storage::storage::sqlite::CURRENT_SCHEMA_VERSION;
+pub(crate) const STRICT_SCHEMA_VERSION: i64 = cass_storage::storage::sqlite::CURRENT_SCHEMA_VERSION;
 
 /// Type-erased cooperative-deadline interrupt guard factory passed in by the
 /// bridge server so `reader.rs` stays decoupled from `deadline.rs` when
 /// mounted standalone in integration tests.
-pub(super) type ArmInterruptFn = fn(
-    cass_storage::franken_sync::InterruptHandle,
-    std::time::Instant,
-) -> Box<dyn std::any::Any>;
+pub(super) type ArmInterruptFn =
+    fn(cass_storage::franken_sync::InterruptHandle, std::time::Instant) -> Box<dyn std::any::Any>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArchiveStamp {

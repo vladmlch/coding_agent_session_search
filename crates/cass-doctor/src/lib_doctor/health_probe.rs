@@ -1,22 +1,22 @@
 #[allow(unused_imports)]
-use cass_storage::franken_sync::compat::{
-    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
-    open_with_flags as open_franken_with_flags,
-};
+use crate::lib_doctor::*;
+#[allow(unused_imports)]
+use anyhow::Result;
+#[allow(unused_imports)]
+use cass_indexer::indexer;
 #[allow(unused_imports)]
 use cass_indexer::indexer::IndexOptions;
+#[allow(unused_imports)]
+use cass_model::model::cli_error::{CliError, CliResult};
 #[allow(unused_imports)]
 use cass_model::model::cli_error_kind::ErrorKind as CliErrorKind;
 #[allow(unused_imports)]
 use cass_model::robot_budget_envelope::BudgetSnapshot;
 #[allow(unused_imports)]
-use crate::lib_doctor::*;
-#[allow(unused_imports)]
-use cass_model::model::cli_error::{CliError, CliResult};
-#[allow(unused_imports)]
-use cass_indexer::indexer;
-#[allow(unused_imports)]
-use anyhow::Result;
+use cass_storage::franken_sync::compat::{
+    ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
+    open_with_flags as open_franken_with_flags,
+};
 #[allow(unused_imports)]
 use chrono::Utc;
 #[allow(unused_imports)]
@@ -297,9 +297,7 @@ pub enum DoctorFtsTableState {
 }
 
 #[doc(hidden)]
-pub fn probe_doctor_fts_table<C: DoctorArchiveReadConnection>(
-    conn: &C,
-) -> DoctorFtsTableState {
+pub fn probe_doctor_fts_table<C: DoctorArchiveReadConnection>(conn: &C) -> DoctorFtsTableState {
     if let Err(sqlite_error) = conn.doctor_query("SELECT rowid FROM fts_messages LIMIT 1;") {
         // GH #413 follow-up (iify0): an absent shadow may be a deliberate drop
         // (the corpus is too large for the engine to materialize); say so.

@@ -144,6 +144,8 @@ def source_identity(path):
         return "daemon", "canonical"
     if normalized.endswith("crates/cass-doctor/src/lib.rs"):
         return "doctor", "canonical"
+    if normalized.endswith("crates/cass-cli/src/lib.rs"):
+        return "cli", "canonical"
     if normalized == "src/lib.rs":
         return None, "ambiguous"
     if re.search(r"(?:^|/)crates/[^/]+/src/lib\.rs$", normalized):
@@ -182,6 +184,8 @@ def exe_identity(exe):
         return "daemon"
     if base.startswith("cass_doctor-"):
         return "doctor"
+    if base.startswith("cass_cli-"):
+        return "cli"
     return None
 
 try:
@@ -239,7 +243,7 @@ for line in lines:
 if current is not None:
     blocks.append(current)
 
-required = ["root", "model", "connectors", "storage", "support", "viewer_extensions", "search", "pages", "export", "viewer_bridge", "indexer", "archive", "daemon", "doctor"]
+required = ["root", "model", "connectors", "storage", "support", "viewer_extensions", "search", "pages", "export", "viewer_bridge", "indexer", "archive", "daemon", "doctor", "cli"]
 seen = {name: [] for name in required}
 for block in blocks:
     if block["identity"] in seen:
@@ -260,7 +264,7 @@ if errors:
     for error in errors:
         print(f"gate: {error}", file=sys.stderr)
     sys.exit(1)
-print("WORKSPACE_LIBS=root,model,connectors,storage,support,viewer_extensions,search,pages,export,viewer_bridge,indexer,archive,daemon,doctor")
+print("WORKSPACE_LIBS=root,model,connectors,storage,support,viewer_extensions,search,pages,export,viewer_bridge,indexer,archive,daemon,doctor,cli")
 PY
 }
 
@@ -671,8 +675,8 @@ collect_ubs_default_filesets() {
         ["crates/cass-indexer/src/indexer/semantic/shard_publication_tests.rs"]=1
         ["crates/cass-storage/src/raw_mirror/policy_tests.rs"]=1
         ["crates/cass-storage/src/raw_mirror/retention_tests.rs"]=1
-        ["src/cli_root/gh494_repair_tests.rs"]=1
-        ["src/search_service/mcp_refinement_evidence_tests.rs"]=1
+        ["crates/cass-cli/src/cli_root/gh494_repair_tests.rs"]=1
+        ["crates/cass-cli/src/search_service/mcp_refinement_evidence_tests.rs"]=1
     )
     prod_ref=()
     info_ref=()
@@ -955,15 +959,11 @@ read -r -a lib_filter_words <<< "$LIB_FILTER"
 for fw in "${lib_filter_words[@]}"; do
     lib_filter_checks+=(--filter "$fw")
 done
-# The cass bin is `test = false`. After WS-L6A, logical_archive's 191
-# unit tests execute under lib:cass-archive; bin:cass retains 11 direct
-# non-skipped CLI binary tests plus 9 nested lexical-quarantine tests
-# already present in the frozen base. search_service's share runs as
-# --test search_service. Every other skip names the bead whose fix
-# removes it.
-BIN_SKIPS=(
-    search_service::
-)
+# After WS-L7, search_service's 169 unit tests execute exactly once under
+# lib:cass-cli. bin:cass retains only its 3 command_runtime_tests, so the
+# former search_service skip is dead and the skip array is intentionally
+# empty (the bash >= 4.4 contract above covers empty-array expansion).
+BIN_SKIPS=()
 bin_skip_args=()
 for skip in "${BIN_SKIPS[@]}"; do
     bin_skip_args+=(--skip "$skip")

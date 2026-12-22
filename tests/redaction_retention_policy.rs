@@ -1,18 +1,11 @@
-//! Exercise the exact cache, redactor, and resident policy together. Keeping
-//! these source modules in this integration target gives the regression its
-//! own production retention pool without mutating another test's process.
+//! Exercise the exact cache, redactor, and resident policy together through
+//! their owning libraries. This single-test target keeps the process-global
+//! retention-pool mutation isolated from other integration tests.
 
-#[path = "../crates/cass-model/src/resource_plan/memoization.rs"]
-pub(crate) mod memoization;
-// This target uses part of the redactor; the library target lints the rest.
-#[allow(dead_code)]
-#[path = "../crates/cass-model/src/resource_plan/redact_secrets.rs"]
-mod redact_secrets;
-#[path = "../crates/cass-connectors/src/connectors/host_responsiveness/resident/policy.rs"]
-mod resident_policy;
-
-use redact_secrets::{MemoizingRedactor, update_redaction_retention_limit};
-use resident_policy::{Decision, Policy, Sample};
+use cass_connectors::connectors::host_responsiveness::{Decision, Policy, Sample};
+use cass_model::resource_plan::redact_secrets::{
+    self, MemoizingRedactor, update_redaction_retention_limit,
+};
 
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
