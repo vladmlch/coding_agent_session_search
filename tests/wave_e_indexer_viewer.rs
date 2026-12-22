@@ -107,11 +107,11 @@ fn generation_and_search_regions_come_from_reconciled_canonical_rows() -> Result
     ]);
     let outcomes = storage
         .insert_conversations_batched(&[(agent, None, &conv_a), (agent, None, &conv_b)])?;
-    ensure!(outcomes.len() == 2, "{outcomes:?}");
+    ensure!(outcomes.len() == 2, "expected two insert outcomes");
     let conversation_id = outcomes[1].conversation_id;
     ensure!(
         outcomes[0].conversation_id == conversation_id,
-        "merge fixture must reconcile both packets: {outcomes:?}"
+        "merge fixture must reconcile both packets into one canonical conversation"
     );
     ensure!(conv_b.messages.len() == 3, "test premise");
 

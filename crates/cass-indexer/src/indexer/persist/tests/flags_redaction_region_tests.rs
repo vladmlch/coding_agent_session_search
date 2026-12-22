@@ -1239,11 +1239,22 @@ fn changed_session_republishes_and_restages_region_docs() {
     );
     let first = published_receipt(&storage);
 
-    incremental_lane_pass(
-        &storage,
-        &mut index,
-        &region_reingest_session(dir.path(), "second answer"),
-    );
+    // Canonical reconciliation is first-wins for a conflicting occupied idx.
+    // CASS-047 makes the viewer receipt canonical rather than packet-shaped,
+    // so this fixture changes the archive the durable way: append a new idx.
+    let mut changed = region_reingest_session(dir.path(), "first answer");
+    changed.ended_at = Some(1_700_000_000_100);
+    changed.messages.push(NormalizedMessage {
+        idx: 2,
+        role: "assistant".into(),
+        author: None,
+        created_at: Some(1_700_000_000_100),
+        content: "second answer".into(),
+        extra: serde_json::json!({"uuid": "a-2"}),
+        snippets: Vec::new(),
+        invocations: Vec::new(),
+    });
+    incremental_lane_pass(&storage, &mut index, &changed);
     let after = published_receipt(&storage);
     assert_eq!(after.state, "complete", "{after:?}");
     assert_ne!(after.source_revision, first.source_revision);
