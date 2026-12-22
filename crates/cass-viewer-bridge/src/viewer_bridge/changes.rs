@@ -18,9 +18,9 @@ use cass_viewer_extensions::viewer_extensions::changes as journal;
 pub use cass_viewer_extensions::viewer_extensions::changes::{
     CHANGES_PAGE_LIMIT, ChangeEvent, ChangePage, JOURNAL_RETENTION, JournalRevisions,
     PUBLICATION_RECEIPT_VERSION, PublicationReceipt, append_change_event,
-    certify_lexical_publication, current_journal_revisions, kind, latest_lexical_publication,
-    notify_committed_change, notify_committed_change_best_effort,
-    notify_committed_change_with_retention,
+    certify_lexical_publication, changes_since_with_epoch, current_journal_revisions,
+    journal_epoch, kind, latest_lexical_publication, notify_committed_change,
+    notify_committed_change_best_effort, notify_committed_change_with_retention,
 };
 
 /// `changes_since(after_seq, limit)` — bounded replay of the committed

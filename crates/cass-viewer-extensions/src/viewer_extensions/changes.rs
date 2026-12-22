@@ -91,6 +91,7 @@ pub const CHANGES_PAGE_LIMIT: usize = 1_024;
 /// `viewer_meta` keys owned by this module.
 const META_COMPACTED_THROUGH: &str = "viewer_change_log_compacted_through";
 const META_FLOOR: &str = "viewer_change_log_floor";
+const META_JOURNAL_EPOCH: &str = "viewer_change_log_epoch";
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -142,6 +143,12 @@ pub struct ChangePage {
     /// list then starts with a `reset_required` signal.
     pub truncated: bool,
     pub current_revisions: Option<JournalRevisions>,
+    /// Durable identity of the journal generation this page was served from.
+    /// Consumers resuming with a nonzero cursor should return it as
+    /// `journal_epoch`; a later mismatch means the archive/journal generation
+    /// changed and the numeric seq space cannot be compared safely.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub journal_epoch: Option<String>,
 }
 
 fn journal_installed(connection: &Connection) -> Result<bool> {
@@ -167,6 +174,27 @@ fn meta_int(connection: &Connection, key: &str) -> Result<Option<i64>> {
             .with_context(|| format!("viewer_meta.{key} is not an integer")),
         None => Ok(None),
     }
+}
+
+fn meta_text(connection: &Connection, key: &str) -> Result<Option<String>> {
+    let rows = connection.query_with_params(
+        "SELECT value FROM viewer_meta WHERE key = ?1 LIMIT 1",
+        &[SqliteValue::Text(key.to_owned())],
+    )?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    Ok(row.get_typed(0)?)
+}
+
+/// The durable journal identity token minted by extension schema v10.
+pub fn journal_epoch(connection: &Connection) -> Result<Option<String>> {
+    let rows = connection
+        .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='viewer_meta' LIMIT 1")?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    meta_text(connection, META_JOURNAL_EPOCH)
 }
 
 fn set_meta(connection: &Connection, key: &str, value: i64) -> Result<()> {
@@ -252,34 +280,61 @@ fn canonical_watermark(connection: &Connection) -> Result<i64> {
 ///   time; a canonical revision the journal cannot explain yields a
 ///   trailing coarse `session_updated` (`conversation_id = NULL`).
 pub fn changes_since(connection: &Connection, after_seq: i64, limit: usize) -> Result<ChangePage> {
+    changes_since_with_epoch(connection, after_seq, limit, None)
+}
+
+fn reset_page(mut page: ChangePage, high_water: i64) -> ChangePage {
+    page.truncated = true;
+    page.next_seq = high_water;
+    page.events.push(ChangeEvent {
+        seq: Some(high_water),
+        kind: kind::RESET_REQUIRED.to_owned(),
+        conversation_id: None,
+        revision: page
+            .current_revisions
+            .map(|g| g.canonical_revision)
+            .unwrap_or(0),
+        payload_json: None,
+    });
+    page
+}
+
+/// Bounded replay with an optional caller-observed journal epoch. Existing
+/// callers without a token remain compatible; callers resuming a nonzero
+/// cursor can pass the epoch from their previous page and receive an explicit
+/// reset instead of comparing meaningless overlapping seq numbers.
+pub fn changes_since_with_epoch(
+    connection: &Connection,
+    after_seq: i64,
+    limit: usize,
+    expected_epoch: Option<&str>,
+) -> Result<ChangePage> {
     let after = after_seq.max(0);
     let mut page = ChangePage {
         next_seq: after,
         ..ChangePage::default()
     };
     if !journal_installed(connection)? {
+        if after > 0 {
+            page = reset_page(page, 0);
+        }
         return Ok(page);
     }
     page.current_revisions = lane_revisions(connection)?;
+    page.journal_epoch = journal_epoch(connection)?;
+    if after > 0
+        && let Some(expected) = expected_epoch
+        && Some(expected) != page.journal_epoch.as_deref()
+    {
+        return Ok(reset_page(page, max_seq(connection)?));
+    }
     let floor = meta_int(connection, META_FLOOR)?.unwrap_or(0);
     let high_water = max_seq(connection)?;
 
     if after > high_water || after < floor {
         // Expired cursor (retention floor passed it) or seq regression
         // (archive replaced: the journal restarted at a lower watermark).
-        page.truncated = true;
-        page.next_seq = high_water;
-        page.events.push(ChangeEvent {
-            seq: Some(high_water),
-            kind: kind::RESET_REQUIRED.to_owned(),
-            conversation_id: None,
-            revision: page
-                .current_revisions
-                .map(|g| g.canonical_revision)
-                .unwrap_or(0),
-            payload_json: None,
-        });
-        return Ok(page);
+        return Ok(reset_page(page, high_water));
     }
 
     let fetch = limit.clamp(1, CHANGES_PAGE_LIMIT) as i64;
@@ -1197,6 +1252,52 @@ mod tests {
             "read-side coalescing keeps only the newest index_ready: {:?}",
             page.events
         );
+        Ok(())
+    }
+
+    #[test]
+    fn journal_epoch_is_durable_and_epoch_mismatch_requires_reset() -> Result<()> {
+        let (_temp, _db, storage) = fixture();
+        let epoch = journal_epoch(storage.raw())?.expect("schema v10 mints a journal epoch");
+        assert_eq!(epoch.len(), 32);
+        crate::viewer_extensions::schema::ensure_schema(storage.raw())?;
+        assert_eq!(
+            journal_epoch(storage.raw())?.as_deref(),
+            Some(epoch.as_str())
+        );
+        let high_water = append_change_event(storage.raw(), kind::SESSION_UPDATED, None, 1, None)?;
+        assert!(high_water > 0);
+
+        let page = changes_since_with_epoch(storage.raw(), high_water, 64, Some("wrong-epoch"))?;
+        assert!(page.truncated);
+        assert_eq!(page.events[0].kind, kind::RESET_REQUIRED);
+        assert_eq!(page.journal_epoch.as_deref(), Some(epoch.as_str()));
+
+        let compatible = changes_since_with_epoch(storage.raw(), high_water, 64, Some(&epoch))?;
+        assert!(!compatible.truncated);
+        assert_eq!(compatible.journal_epoch.as_deref(), Some(epoch.as_str()));
+
+        let legacy_initial = changes_since_with_epoch(storage.raw(), 0, 64, Some("wrong-epoch"))?;
+        assert!(
+            !legacy_initial.truncated,
+            "initial replay without a cursor remains backward-compatible"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn nonzero_cursor_on_a_journalless_database_requires_reset() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let db = temp.path().join("plain.db");
+        let storage = FrankenStorage::open(&db)?;
+        let initial = changes_since(storage.raw(), 0, 64)?;
+        assert!(!initial.truncated);
+        assert!(initial.events.is_empty());
+
+        let page = changes_since(storage.raw(), 7, 64)?;
+        assert!(page.truncated);
+        assert_eq!(page.events[0].kind, kind::RESET_REQUIRED);
+        assert_eq!(page.next_seq, 0);
         Ok(())
     }
 }

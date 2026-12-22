@@ -525,6 +525,8 @@ pub enum Request {
         #[serde(default)]
         after_seq: Option<i64>,
         #[serde(default)]
+        journal_epoch: Option<String>,
+        #[serde(default)]
         limit: Option<usize>,
     },
     Shutdown {

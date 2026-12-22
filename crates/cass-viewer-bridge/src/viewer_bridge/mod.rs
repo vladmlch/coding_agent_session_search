@@ -940,7 +940,12 @@ impl Session {
     /// pages — `{events, next_seq, truncated, current_revisions}` plus the
     /// physical `catalog_revision` binding. The refetch fallback the push
     /// channel overflows to; an ordinary read op needing no opt-in flag.
-    fn changes_since(&mut self, after_seq: Option<i64>, limit: Option<usize>) -> Result<Value> {
+    fn changes_since(
+        &mut self,
+        after_seq: Option<i64>,
+        journal_epoch: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<Value> {
         let after = after_seq.unwrap_or(0);
         if after < 0 {
             return Err(refuse("invalid_request", "after_seq must be nonnegative"));
@@ -954,8 +959,11 @@ impl Session {
         }
         let archive = self.archive()?;
         let (mut page, revision) = archive.snapshot(|connection| {
-            Ok(serde_json::to_value(changes::changes_since(
-                connection, after, limit,
+            Ok(serde_json::to_value(changes::changes_since_with_epoch(
+                connection,
+                after,
+                limit,
+                journal_epoch,
             )?)?)
         })?;
         page["catalog_revision"] = revision.into();
@@ -1278,8 +1286,11 @@ impl Session {
                 page
             }
             Request::ChangesSince {
-                after_seq, limit, ..
-            } => self.changes_since(after_seq, limit)?,
+                after_seq,
+                journal_epoch,
+                limit,
+                ..
+            } => self.changes_since(after_seq, journal_epoch.as_deref(), limit)?,
             Request::Reload { .. } => {
                 self.cursors.clear();
                 self.readers = None;

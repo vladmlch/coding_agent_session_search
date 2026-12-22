@@ -62,7 +62,11 @@ use crate::franken_sync::compat::RowExt;
 /// instead of an archive-wide `LIKE` scan per published conversation.
 /// Replaces the v3 `idx_viewer_session_facts_parent_ext` index, which no
 /// query could ever seek (all its readers match suffix `LIKE` patterns).
-pub const EXTENSION_SCHEMA_VERSION: i64 = 9;
+/// v10: `viewer_meta.viewer_change_log_epoch` — the durable journal identity
+/// token change-stream consumers bind to their resume cursor so replacing the
+/// archive with another database carrying overlapping seq numbers is a reset,
+/// never silent replay.
+pub const EXTENSION_SCHEMA_VERSION: i64 = 10;
 
 /// Additive viewer schema. Every statement is idempotent so re-running the
 /// profile on an initialized archive is a no-op.
@@ -816,6 +820,18 @@ INSERT OR REPLACE INTO viewer_meta (key, value)
 VALUES ('extension_schema_version', '9');
 ";
 
+/// Schema v10 — durable change-journal identity. The token is random per
+/// archive initialization and stable across ordinary journal appends and
+/// compaction; `INSERT OR IGNORE` makes upgrades idempotent without reminting
+/// the identity existing subscribers already bound to.
+const VIEWER_SCHEMA_V10: &str = r"
+INSERT OR IGNORE INTO viewer_meta (key, value)
+VALUES ('viewer_change_log_epoch', lower(hex(randomblob(16))));
+
+INSERT OR REPLACE INTO viewer_meta (key, value)
+VALUES ('extension_schema_version', '10');
+";
+
 /// Guarded v3 column migration: `parent_external_id` cannot ride the
 /// `CREATE TABLE` statement (existing v2 archives keep their table), so it
 /// lands as an `ALTER TABLE` only when the column is absent — inside the
@@ -982,6 +998,7 @@ pub fn ensure_schema(connection: &Connection) -> Result<()> {
         connection.execute_batch(VIEWER_SCHEMA_V8)?;
         migrate_facts_parent_lookup_key(connection)?;
         connection.execute_batch(VIEWER_SCHEMA_V9)?;
+        connection.execute_batch(VIEWER_SCHEMA_V10)?;
         Ok(())
     })();
     match applied {

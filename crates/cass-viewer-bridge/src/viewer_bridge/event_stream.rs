@@ -298,7 +298,10 @@ impl Handshake {
 }
 
 enum ClientOp {
-    Subscribe { after_seq: i64 },
+    Subscribe {
+        after_seq: i64,
+        journal_epoch: Option<String>,
+    },
     Notify,
 }
 
@@ -326,7 +329,23 @@ fn classify(line: &str) -> Result<ClientOp> {
                     "after_seq must be nonnegative",
                 ));
             }
-            Ok(ClientOp::Subscribe { after_seq })
+            let journal_epoch = match value.get("journal_epoch") {
+                None | Some(Value::Null) => None,
+                Some(raw) => Some(
+                    raw.as_str()
+                        .ok_or_else(|| {
+                            super::protocol::refuse(
+                                "invalid_request",
+                                "journal_epoch must be a string",
+                            )
+                        })?
+                        .to_owned(),
+                ),
+            };
+            Ok(ClientOp::Subscribe {
+                after_seq,
+                journal_epoch,
+            })
         }
         OP_NOTIFY => Ok(ClientOp::Notify),
         _ => Err(super::protocol::refuse(
@@ -351,6 +370,7 @@ struct OutFrame {
 struct Subscriber {
     stream: TcpStream,
     watermark: i64,
+    journal_epoch: Option<String>,
     pending: VecDeque<OutFrame>,
     pending_bytes: usize,
     close_after_flush: bool,
@@ -365,10 +385,11 @@ struct Subscriber {
 }
 
 impl Subscriber {
-    fn new(stream: TcpStream, watermark: i64) -> Self {
+    fn new(stream: TcpStream, watermark: i64, journal_epoch: Option<String>) -> Self {
         Self {
             stream,
             watermark,
+            journal_epoch,
             pending: VecDeque::new(),
             pending_bytes: 0,
             close_after_flush: false,
@@ -400,7 +421,23 @@ impl Subscriber {
     /// `changes_since`, never an unbounded buffer or a silently truncated
     /// stream. Pinned frames (the subscribed ack) survive the reset.
     fn overflow(&mut self, high_water: Option<i64>, revisions: Option<&journal::JournalRevisions>) {
-        self.pending.retain(|frame| frame.pinned);
+        // A partially written head frame owns the wire prefix already.
+        // Dropping it would append the reset JSON to those bytes and corrupt
+        // NDJSON; keep it ahead of the reset so its suffix + newline flush
+        // first. If that suffix itself exceeds the byte safety bound the
+        // only honest outcome is disconnect: the prefix is already on the
+        // wire and no well-formed reset can be concatenated onto it.
+        if let Some(front) = self.pending.front()
+            && front.sent > 0
+            && front.bytes.len().saturating_sub(front.sent) > MAX_PENDING_BYTES
+        {
+            self.pending.clear();
+            self.pending_bytes = 0;
+            self.close_after_flush = true;
+            self.dead = true;
+            return;
+        }
+        self.pending.retain(|frame| frame.pinned || frame.sent > 0);
         self.pending_bytes = self
             .pending
             .iter()
@@ -447,6 +484,10 @@ impl Subscriber {
             }
         }
         written
+    }
+
+    fn epoch_is_unbound_at_head(&self) -> bool {
+        self.journal_epoch.is_none() && self.watermark == 0
     }
 
     fn over_bound(&self) -> bool {
@@ -529,7 +570,7 @@ fn event_frame(
 }
 
 fn subscribed_frame(after_seq: i64, connection: Option<&Connection>) -> Vec<u8> {
-    let (high_water, truncated, revisions) = match connection {
+    let (high_water, truncated, revisions, epoch) = match connection {
         Some(connection) => {
             let high_water = journal::journal_high_water(connection).ok();
             let probe = journal::changes_since(connection, after_seq, 1).ok();
@@ -537,9 +578,10 @@ fn subscribed_frame(after_seq: i64, connection: Option<&Connection>) -> Vec<u8> 
                 high_water,
                 probe.as_ref().map(|page| page.truncated),
                 probe.and_then(|page| page.current_revisions),
+                journal::journal_epoch(connection).ok().flatten(),
             )
         }
-        None => (None, None, None),
+        None => (None, None, None, None),
     };
     encode(&json!({
         "type": "subscribed",
@@ -547,6 +589,7 @@ fn subscribed_frame(after_seq: i64, connection: Option<&Connection>) -> Vec<u8> 
         "high_water": high_water,
         "truncated": truncated,
         "current_revisions": revisions,
+        "journal_epoch": epoch,
         // Task 8: this channel's index_ready frames are bound to durable
         // PublicationReceipt certifications — `lexical_ready:true` means
         // the named Quill generation is committed, covered and replayable.
@@ -636,6 +679,14 @@ fn is_snapshot_connection(connection: Option<&Connection>) -> bool {
     connection.is_some_and(|conn| conn.file_identity().ok().flatten().is_none())
 }
 
+fn epoch_reset_frame(high_water: Option<i64>) -> Vec<u8> {
+    encode(&json!({
+        "type": "reset_required",
+        "reason": "journal_epoch_changed",
+        "sequence": high_water,
+    }))
+}
+
 /// One pump pass over every subscriber: bounded journal replay per
 /// subscriber plus the periodic heartbeat (`heartbeat_due` is wall-clock —
 /// a slow journal pass must not delay liveness). Journal read failures
@@ -644,11 +695,23 @@ fn is_snapshot_connection(connection: Option<&Connection>) -> bool {
 /// transient busy window delays rather than drops events.
 fn pump_pass(connection: Option<&Connection>, subscribers: &mut [Subscriber], heartbeat_due: bool) {
     let high_water = connection.and_then(|conn| journal::journal_high_water(conn).ok());
+    let current_epoch = connection.and_then(|conn| journal::journal_epoch(conn).ok().flatten());
     let mut revisions = None;
     for subscriber in subscribers.iter_mut() {
         let mut delivered_events = false;
-        if let Some(conn) = connection {
-            match journal::changes_since(conn, subscriber.watermark, journal::CHANGES_PAGE_LIMIT) {
+        if subscriber.epoch_is_unbound_at_head() {
+            subscriber.journal_epoch = current_epoch.clone();
+        }
+        if connection.is_some() && subscriber.journal_epoch != current_epoch {
+            subscriber.enqueue(epoch_reset_frame(high_water));
+            subscriber.close_after_flush = true;
+        } else if let Some(conn) = connection {
+            match journal::changes_since_with_epoch(
+                conn,
+                subscriber.watermark,
+                journal::CHANGES_PAGE_LIMIT,
+                subscriber.journal_epoch.as_deref(),
+            ) {
                 Ok(page) => {
                     revisions = page.current_revisions.or(revisions);
                     delivered_events = !page.events.is_empty();
@@ -727,7 +790,10 @@ fn pump_loop(db: &Path, inbox: Receiver<TcpStream>, shutdown: Arc<AtomicBool>, p
                     }
                     dirty = true;
                 }
-                Ok(ClientOp::Subscribe { after_seq }) => {
+                Ok(ClientOp::Subscribe {
+                    after_seq,
+                    journal_epoch,
+                }) => {
                     if subscribers.len() >= MAX_SUBSCRIBERS {
                         send_and_close(
                             &mut stream,
@@ -747,7 +813,11 @@ fn pump_loop(db: &Path, inbox: Receiver<TcpStream>, shutdown: Arc<AtomicBool>, p
                                 None
                             };
                         }
-                        let mut subscriber = Subscriber::new(stream, after_seq);
+                        let current_epoch = connection
+                            .as_ref()
+                            .and_then(|conn| journal::journal_epoch(conn).ok().flatten());
+                        let bound_epoch = journal_epoch.or(current_epoch);
+                        let mut subscriber = Subscriber::new(stream, after_seq, bound_epoch);
                         subscriber.enqueue_pinned(subscribed_frame(after_seq, connection.as_ref()));
                         subscribers.push(subscriber);
                         dirty = true;
@@ -825,4 +895,217 @@ fn pump_loop(db: &Path, inbox: Receiver<TcpStream>, shutdown: Arc<AtomicBool>, p
     // created on this thread so its driver lives here too.
     drop(connection);
     let _ = cass_search::search::quill_bridge::shutdown_thread_local_bridge_runtimes();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tcp_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let client = TcpStream::connect(listener.local_addr().expect("addr")).expect("connect");
+        let (server, _) = listener.accept().expect("accept");
+        (client, server)
+    }
+
+    #[test]
+    fn overflow_preserves_a_partially_sent_head_frame_as_valid_ndjson() {
+        let (client, mut server) = tcp_pair();
+        let mut wire_prefix = client.try_clone().expect("clone subscriber socket");
+        let mut subscriber = Subscriber::new(client, 0, None);
+        let first = encode(&json!({"type":"first","value":"complete"}));
+        subscriber.enqueue(first.clone());
+        let already_on_wire = 10;
+        subscriber.pending.front_mut().expect("head frame").sent = already_on_wire;
+        subscriber.pending_bytes -= already_on_wire;
+        wire_prefix
+            .write_all(&first[..already_on_wire])
+            .expect("write simulated prefix");
+        drop(wire_prefix);
+        for index in 0..300 {
+            subscriber.enqueue(encode(&json!({"type":"event","index":index})));
+        }
+        assert!(subscriber.over_bound());
+        subscriber.overflow(Some(9), None);
+        assert_eq!(
+            subscriber.pending.front().map(|frame| frame.sent),
+            Some(already_on_wire)
+        );
+
+        while !subscriber.pending.is_empty() {
+            subscriber.flush();
+        }
+        drop(subscriber);
+        let mut wire = Vec::new();
+        server.read_to_end(&mut wire).expect("read wire bytes");
+        let text = String::from_utf8(wire).expect("wire must be utf8 json");
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines.len() >= 2);
+        for line in &lines {
+            serde_json::from_str::<Value>(line).expect("every wire line must be complete JSON");
+        }
+        assert_eq!(
+            serde_json::from_str::<Value>(lines[0]).expect("first frame")["type"],
+            "first"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(lines[lines.len() - 1]).expect("last frame")["type"],
+            "reset_required"
+        );
+    }
+
+    fn write_event_database(path: &Path, with_journal: bool) {
+        {
+            let storage = cass_storage::storage::sqlite::SqliteStorage::open(path)
+                .expect("create event database");
+            if with_journal {
+                cass_viewer_extensions::viewer_extensions::schema::ensure_schema(storage.raw())
+                    .expect("install viewer schema");
+                journal::append_change_event(
+                    storage.raw(),
+                    journal::kind::SESSION_UPDATED,
+                    Some(1),
+                    1,
+                    None,
+                )
+                .expect("append overlapping journal row");
+            }
+            storage
+                .raw()
+                .execute("PRAGMA journal_mode=DELETE")
+                .expect("checkpoint fixture into the main database file");
+        }
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = path.with_file_name(format!(
+                "{}{suffix}",
+                path.file_name()
+                    .expect("database file name")
+                    .to_string_lossy()
+            ));
+            if sidecar.exists() {
+                std::fs::remove_file(sidecar).expect("remove fixture sidecar");
+            }
+        }
+    }
+
+    fn replace_file_contents(destination: &Path, replacement: &Path) {
+        if std::fs::rename(replacement, destination).is_err() {
+            std::fs::remove_file(destination).expect("remove replaced fixture database");
+            std::fs::rename(replacement, destination).expect("rename replacement fixture database");
+        }
+    }
+
+    fn read_json_line(stream: &mut TcpStream) -> Value {
+        stream
+            .set_read_timeout(Some(Duration::from_millis(25)))
+            .expect("set read timeout");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut bytes = Vec::new();
+        let mut byte = [0_u8; 1];
+        while Instant::now() < deadline {
+            match stream.read(&mut byte) {
+                Ok(0) => panic!("event stream closed before a complete JSON line"),
+                Ok(_) => {
+                    if byte[0] == b'\n' {
+                        return serde_json::from_slice(&bytes).expect("frame must be valid JSON");
+                    }
+                    bytes.push(byte[0]);
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Err(error) => panic!("failed to read event stream frame: {error}"),
+            }
+        }
+        panic!("timed out waiting for event stream frame");
+    }
+
+    fn assert_replacement_requires_reset(replacement_has_journal: bool) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let live_db = temp.path().join("live.db");
+        let replacement_db = temp.path().join("replacement.db");
+        write_event_database(&live_db, true);
+        write_event_database(&replacement_db, replacement_has_journal);
+        let handle = EventStreamHandle::start(&live_db, Duration::from_millis(5))
+            .expect("start event stream");
+        let mut client = TcpStream::connect(handle.endpoint()).expect("connect subscriber");
+        client
+            .write_all(b"{\"op\":\"subscribe\",\"after_seq\":1}\n")
+            .expect("write subscribe handshake");
+        let subscribed = read_json_line(&mut client);
+        assert_eq!(subscribed["type"], "subscribed");
+        assert_eq!(subscribed["after_seq"], 1);
+        let original_epoch = subscribed["journal_epoch"]
+            .as_str()
+            .expect("original epoch")
+            .to_owned();
+        let replacement_epoch = {
+            let connection = Connection::open(replacement_db.to_string_lossy())
+                .expect("open replacement epoch probe");
+            journal::journal_epoch(&connection).expect("read replacement epoch")
+        };
+        if replacement_has_journal {
+            assert_ne!(
+                replacement_epoch.as_deref(),
+                Some(original_epoch.as_str()),
+                "two independently minted journal generations must have distinct epochs"
+            );
+        } else {
+            assert_eq!(replacement_epoch, None);
+        }
+
+        replace_file_contents(&live_db, &replacement_db);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let frame = read_json_line(&mut client);
+            if frame["type"] == "reset_required" {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "replacement did not produce reset_required; last frame {frame}"
+            );
+        }
+    }
+
+    #[test]
+    fn db_replacement_with_overlapping_seq_range_requires_reset_after_reopen() {
+        assert_replacement_requires_reset(true);
+    }
+
+    #[test]
+    fn db_replacement_with_a_journalless_db_requires_reset_after_reopen() {
+        assert_replacement_requires_reset(false);
+    }
+
+    #[test]
+    fn pump_pass_requires_reset_when_the_bound_journal_epoch_changes() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let first_db = temp.path().join("first.db");
+        let second_db = temp.path().join("second.db");
+        for path in [&first_db, &second_db] {
+            let storage = cass_storage::storage::sqlite::SqliteStorage::open(path)
+                .expect("canonical fixture");
+            cass_viewer_extensions::viewer_extensions::schema::ensure_schema(storage.raw())
+                .expect("viewer schema");
+        }
+        let first = Connection::open(first_db.to_string_lossy()).expect("first connection");
+        let second = Connection::open(second_db.to_string_lossy()).expect("second connection");
+        let first_epoch = journal::journal_epoch(&first).expect("read epoch");
+        let second_epoch = journal::journal_epoch(&second).expect("read epoch");
+        assert_ne!(first_epoch, second_epoch);
+
+        let (client, _server) = tcp_pair();
+        let subscriber = Subscriber::new(client, 0, first_epoch);
+        let mut subscribers = vec![subscriber];
+        pump_pass(Some(&first), &mut subscribers, false);
+        assert!(!subscribers[0].close_after_flush);
+        pump_pass(Some(&second), &mut subscribers, false);
+        assert!(subscribers[0].close_after_flush);
+        assert!(subscribers[0].pending.iter().any(|frame| {
+            String::from_utf8_lossy(&frame.bytes).contains("journal_epoch_changed")
+        }));
+    }
 }
