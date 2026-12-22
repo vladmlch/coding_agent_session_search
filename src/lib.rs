@@ -32,7 +32,7 @@ pub use cass_daemon::daemon;
 pub use cass_doctor::{doctor, doctor_recover};
 
 pub use cass_cli::{
-    AgentsAction, AggregateField, AggregationBucket, Aggregations, ArgumentSchema,
+    AgentFormat, AgentsAction, AggregateField, AggregationBucket, Aggregations, ArgumentSchema,
     CapabilitiesLimits, CapabilitiesResponse, Cli, ColorPref, CommandSchema, Commands,
     ConvExportFormat, DisplayFormat, EnvVarCapability, ExitCodeCapability, FieldAggregation,
     ImportCommand, IntrospectResponse, InvocationInterpretation, MappingsAction,
@@ -106,6 +106,7 @@ mod facade_smoke_tests {
     #[test]
     fn facade_type_reexports_compile() {
         let _format = RobotFormat::Json;
+        let _detect_format: fn(&[html_export::Message]) -> AgentFormat = detect_agent_format;
         let _parse: fn(Vec<String>) -> CliResult<ParsedCli> = parse_cli;
         let _default_db: fn() -> std::path::PathBuf = default_db_path;
     }
