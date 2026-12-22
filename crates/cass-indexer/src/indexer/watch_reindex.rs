@@ -240,7 +240,7 @@ pub(in crate::indexer) fn reindex_paths_with_semantic_delta(
                 tracing::info!(target: "coding_agent_search::indexer::watch_reindex",
                     ?kind,
                     scan_root = %root.path.display(),
-                    "skipping unchanged explicit watch-once root already covered by last_indexed_at"
+                    "skipping unchanged explicit watch-once root covered by a per-source publication receipt"
                 );
                 continue;
             }

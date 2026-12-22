@@ -63,13 +63,13 @@ fn codex_conversation(external_id: &str, ordinal: i64) -> Conversation {
 }
 
 fn codex_agent(storage: &FrankenStorage) -> Result<i64> {
-    Ok(storage.ensure_agent(&Agent {
+    storage.ensure_agent(&Agent {
         id: None,
         slug: "codex".into(),
         name: "codex".into(),
         version: None,
         kind: AgentKind::Cli,
-    })?)
+    })
 }
 
 fn complete_receipt(conversation_id: i64, source_revision: i64) -> facts::IngestReceipt {
