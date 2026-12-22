@@ -1496,6 +1496,40 @@ fn doctor_candidate_promotion_rolls_back_prior_live_on_post_replace_sync_failure
             .expect("read preserved candidate backup"),
         candidate_bytes
     );
+    let phase_journal = std::fs::read_to_string(
+        backup_dir
+            .parent()
+            .expect("promotion backup has a parent")
+            .join("phase-journal.jsonl"),
+    )
+    .expect("read durable promotion phase journal");
+    for phase in [
+        "\"phase\":\"prepared\"",
+        "\"event\":\"component_replaced\"",
+        "\"phase\":\"rollback_started\"",
+        "\"phase\":\"rollback_complete\"",
+    ] {
+        assert!(
+            phase_journal.contains(phase),
+            "phase journal missing {phase}: {phase_journal}"
+        );
+    }
+    let prepared = phase_journal
+        .find("\"phase\":\"prepared\"")
+        .expect("prepared phase position");
+    let replaced = phase_journal
+        .find("\"event\":\"component_replaced\"")
+        .expect("component replacement position");
+    let rollback_started = phase_journal
+        .find("\"phase\":\"rollback_started\"")
+        .expect("rollback start position");
+    let rollback_complete = phase_journal
+        .find("\"phase\":\"rollback_complete\"")
+        .expect("rollback completion position");
+    assert!(
+        prepared < replaced && replaced < rollback_started && rollback_started < rollback_complete,
+        "phase journal order must truthfully bound the mutation and rollback: {phase_journal}"
+    );
     assert!(
         report.fs_mutation_receipts.iter().any(|receipt| {
             receipt.status == DoctorActionStatus::Failed
@@ -1601,5 +1635,188 @@ fn doctor_candidate_promotion_rolls_back_permission_denied_rename_without_consum
                 })
         }),
         "receipt should preserve the rename failure root cause: {report:#?}"
+    );
+}
+
+fn rollback_test_bundle_item(
+    suffix: &'static str,
+    source_path: PathBuf,
+    target_path: PathBuf,
+    candidate_backup_path: PathBuf,
+    live_backup_path: PathBuf,
+    live_backup_blake3: Option<String>,
+) -> DoctorCandidatePromotionBundleItem {
+    DoctorCandidatePromotionBundleItem {
+        suffix,
+        candidate_backup_artifact_kind: "candidate_archive_db_backup",
+        live_backup_artifact_kind: "prior_live_archive_db_backup",
+        asset_class: if suffix.is_empty() {
+            DoctorAssetClass::CanonicalArchiveDb
+        } else {
+            DoctorAssetClass::ArchiveDbSidecar
+        },
+        source_path,
+        target_path,
+        candidate_backup_path,
+        live_backup_path,
+        manifest_relative_path: format!("database/candidate.db{suffix}"),
+        candidate_exists: true,
+        live_exists: true,
+        expected_candidate_blake3: None,
+        expected_live_blake3: None,
+        candidate_blake3: None,
+        candidate_bytes: 0,
+        live_backup_blake3,
+    }
+}
+
+#[test]
+fn candidate_promotion_rollback_attempts_every_component_and_aggregates_errors() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    let backup_dir = root.join("backup");
+    std::fs::create_dir_all(backup_dir.join("live")).expect("create live backup dir");
+
+    let first_target = root.join("agent_search.db");
+    let second_target = root.join("agent_search.db-wal");
+    std::fs::write(&first_target, b"candidate main").expect("write first target");
+    std::fs::write(&second_target, b"candidate wal").expect("write second target");
+    let valid_backup = backup_dir.join("live").join("agent_search.db-wal");
+    std::fs::write(&valid_backup, b"prior wal").expect("write valid rollback backup");
+    let valid_hash = blake3::hash(b"prior wal").to_hex().to_string();
+
+    let items = vec![
+        rollback_test_bundle_item(
+            "",
+            root.join("candidate.db"),
+            first_target.clone(),
+            backup_dir.join("candidate").join("candidate.db"),
+            backup_dir.join("live").join("missing-agent_search.db"),
+            Some("0".repeat(64)),
+        ),
+        rollback_test_bundle_item(
+            "-wal",
+            root.join("candidate.db-wal"),
+            second_target.clone(),
+            backup_dir.join("candidate").join("candidate.db-wal"),
+            valid_backup,
+            Some(valid_hash),
+        ),
+    ];
+
+    let error = doctor_candidate_promotion_restore_live_bundle_from_backups(
+        &items,
+        &backup_dir,
+        "rollback-test",
+    )
+    .expect_err("the first component backup is missing");
+    assert!(
+        error.contains("1 rollback component error"),
+        "exactly one component should fail: {error}"
+    );
+    assert_eq!(
+        std::fs::read(&first_target).expect("read first target"),
+        b"candidate main",
+        "the failed component must remain untouched"
+    );
+    assert_eq!(
+        std::fs::read(&second_target).expect("read second target"),
+        b"prior wal",
+        "a later component must still roll back after the first failure"
+    );
+}
+
+#[test]
+fn interrupted_candidate_promotion_journal_rolls_back_before_the_next_promotion() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let data_dir = temp.path().join("cass-data");
+    std::fs::create_dir_all(&data_dir).expect("create data dir");
+    let db_path = data_dir.join("agent_search.db");
+    let index_path = data_dir.join("index");
+    let prior_live = b"prior live before crash";
+    let interrupted_candidate = b"interrupted candidate complete bytes";
+    let half_promoted = b"half-written garbage";
+    std::fs::write(&db_path, prior_live).expect("write initial live db");
+
+    let candidate_dir = doctor_candidate_root(&data_dir).join("candidate-after-crash");
+    write_candidate_promotion_test_manifest(
+        &db_path,
+        &index_path,
+        &candidate_dir,
+        "candidate-after-crash",
+        b"next complete candidate",
+        true,
+    );
+
+    // Simulate a crash after the first live component was replaced but before
+    // rollback/applied terminal markers could be written. The next promotion
+    // must reconcile this journal before validating or mutating anything else.
+    std::fs::write(&db_path, half_promoted).expect("write interrupted target");
+    let interrupted_id = "interrupted-promotion";
+    let promotion_dir = doctor_candidate_promotion_root(&data_dir).join(interrupted_id);
+    let backup_dir = promotion_dir.join("backup");
+    std::fs::create_dir_all(backup_dir.join("live")).expect("create interrupted backup dir");
+    let live_backup = backup_dir.join("live").join("agent_search.db");
+    std::fs::write(&live_backup, prior_live).expect("write interrupted live backup");
+    let intent = serde_json::json!({
+        "schema_version": 1,
+        "event": "intent",
+        "phase": "prepared",
+        "promotion_id": interrupted_id,
+        "candidate_id": "crashed-candidate",
+        "backup_dir": backup_dir.display().to_string(),
+        "items": [{
+            "suffix": "",
+            "source_path": promotion_dir.join("missing-candidate.db").display().to_string(),
+            "target_path": db_path.display().to_string(),
+            "candidate_backup_path": backup_dir.join("candidate").join("candidate.db").display().to_string(),
+            "live_backup_path": live_backup.display().to_string(),
+            "candidate_exists": true,
+            "live_exists": true,
+            "expected_candidate_blake3": blake3::hash(interrupted_candidate).to_hex().to_string(),
+            "candidate_blake3": blake3::hash(interrupted_candidate).to_hex().to_string(),
+            "candidate_bytes": interrupted_candidate.len() as u64,
+            "expected_live_blake3": blake3::hash(prior_live).to_hex().to_string(),
+            "live_backup_blake3": blake3::hash(prior_live).to_hex().to_string(),
+        }],
+    });
+    std::fs::create_dir_all(&promotion_dir).expect("create interrupted promotion dir");
+    std::fs::write(
+        promotion_dir.join("phase-journal.jsonl"),
+        format!(
+            "{}\n",
+            serde_json::to_string(&intent).expect("encode intent")
+        ),
+    )
+    .expect("write interrupted phase journal");
+    let inert_dir = doctor_candidate_promotion_root(&data_dir).join("crash-before-intent");
+    std::fs::create_dir_all(&inert_dir).expect("create inert promotion dir");
+    std::fs::write(inert_dir.join("phase-journal.jsonl"), b"")
+        .expect("write inert partial journal");
+
+    let report = promote_doctor_reconstruct_candidate_bundle(
+        &data_dir,
+        &db_path,
+        &index_path,
+        &candidate_dir,
+    );
+
+    assert_eq!(report.status, "applied", "{report:#?}");
+    assert_eq!(
+        std::fs::read(&db_path).expect("read final live db"),
+        b"next complete candidate"
+    );
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|note| note.contains("interrupted promotion rolled back")),
+        "recovery evidence should be surfaced in the promotion report: {report:#?}"
+    );
+    let journal = std::fs::read_to_string(promotion_dir.join("phase-journal.jsonl"))
+        .expect("read interrupted phase journal");
+    assert!(
+        journal.contains("\"phase\":\"recovered\""),
+        "interrupted journal must gain a truthful terminal recovery marker: {journal}"
     );
 }

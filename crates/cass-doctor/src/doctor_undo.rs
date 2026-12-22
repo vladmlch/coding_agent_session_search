@@ -14,9 +14,17 @@
 //!    write-tmp-then-rename) and verify the post-undo Blake3 matches
 //!    `before_blake3`.
 //!
-//! The undo itself is a fresh doctor run with its own `run-id`; its actions
-//! are appended to that run's `actions.jsonl`. So `undo` of `undo` is a
-//! well-defined operation (re-applies the original mutation).
+//! The undo itself is a fresh doctor run with its own `run-id`, but undo
+//! restores files directly and does not journal inverse `Mutation` records;
+//! invoking undo again on the undo run therefore does not re-apply the
+//! original mutation as a recorded operation.
+//!
+//! Lock admission is non-blocking (`try_lock`/try-acquire): contention is a
+//! clean `UndoError::LockContention` refusal before validation or mutation,
+//! never a wait behind a live writer. If a step fails after earlier steps were
+//! applied, the undo journal records `exit_code: 5` with
+//! `partial-failure`; `exit_code: 0` is reserved for a completely verified
+//! rollback.
 //!
 //! Pass-2 wires `undo_run()` into `cass doctor --undo <run-id>` in
 //! `src/lib.rs::run_doctor_undo`. The error variants in `UndoError` are
@@ -24,6 +32,7 @@
 
 #![allow(dead_code)]
 
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::io::Write as _;
@@ -75,6 +84,17 @@ pub(crate) enum UndoError {
     OpRenameNotReversible { path: PathBuf },
     #[error("undo quarantine destination {0:?} already exists; refusing to overwrite it")]
     QuarantineDestinationExists(PathBuf),
+    #[error("undo refused because required mutation locks are unavailable: {0}")]
+    LockContention(String),
+    #[error(
+        "undo stopped after {completed} completed step(s); {remaining} mutation(s) were not reversed: {source}"
+    )]
+    PartialFailure {
+        completed: usize,
+        remaining: usize,
+        #[source]
+        source: Box<UndoError>,
+    },
 }
 
 /// Per-action outcome of an undo step. Returned in undo order (i.e., reverse
@@ -101,6 +121,45 @@ pub(crate) struct UndoReceipt {
     pub steps: Vec<UndoStepReceipt>,
 }
 
+/// Map a journaled SQLite bundle member to the canonical `.db` path whose
+/// writer lease admits mutations to the whole bundle.
+fn undo_sqlite_archive_base_path(path: &Path) -> Option<PathBuf> {
+    let text = path.as_os_str().to_string_lossy();
+    if text.ends_with(".db") {
+        return Some(path.to_path_buf());
+    }
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let bundle_suffix = format!(".db{suffix}");
+        if text.ends_with(&bundle_suffix) {
+            let base_len = text.len().saturating_sub(suffix.len());
+            return Some(PathBuf::from(&text[..base_len]));
+        }
+    }
+    None
+}
+
+/// Every non-default archive targeted by the journaled mutations, sorted and
+/// deduplicated before lock admission. The canonical data-dir archive is
+/// already covered by the maintenance lock acquired at undo startup.
+fn undo_additional_archive_targets(data_dir: &Path, records: &[ActionRecord]) -> Vec<PathBuf> {
+    let canonical_db = data_dir.join("agent_search.db");
+    let mut targets = BTreeSet::new();
+    for record in records {
+        let ActionRecord::Mutation { path, .. } = record else {
+            continue;
+        };
+        let target = PathBuf::from(path);
+        let Some(base) = undo_sqlite_archive_base_path(&target) else {
+            continue;
+        };
+        let base = cass_model::model::paths::normalize_path_identity(&base);
+        if !cass_model::model::paths::path_identities_match(&base, &canonical_db) {
+            targets.insert(base);
+        }
+    }
+    targets.into_iter().collect()
+}
+
 /// Run undo for `original_run_id`. The new undo run's id is generated and
 /// returned. The function fails closed: at the first hash mismatch the undo
 /// refuses to proceed (rather than producing a half-undone state).
@@ -112,6 +171,30 @@ pub(crate) fn undo_run(
     original_run_id: &RunId,
     target_sha: &str,
 ) -> Result<UndoReceipt, UndoError> {
+    // Undo mutates the same archive/data-dir surfaces as repair. Take the
+    // doctor repair lock first and the canonical archive writer lease second
+    // (the cross-component lock order used by doctor maintenance), before
+    // even validating the action journal; fail closed while either admission
+    // is contested.
+    let db_path = data_dir.join("agent_search.db");
+    let (_doctor_lock, doctor_lock_observation) = crate::lib_doctor::doctor_acquire_mutation_lock(
+        data_dir, &db_path,
+    )
+    .map_err(|observation| {
+        UndoError::LockContention(doctor_lock_observation_diagnostic(&observation))
+    })?;
+    let _ = doctor_lock_observation;
+    let _archive_lock = cass_indexer::indexer::acquire_search_maintenance_mutation_lock(
+        data_dir,
+        &db_path,
+        cass_search::search::asset_state::SearchMaintenanceJobKind::LexicalRefresh,
+    )
+    .map_err(|error| {
+        UndoError::LockContention(format!(
+            "canonical archive writer lock at {db_path:?} is contested or unavailable: {error:#}"
+        ))
+    })?;
+
     let original_run_dir = run_dir_for(data_dir, original_run_id);
     if !original_run_dir.exists() {
         return Err(UndoError::RunNotFound(
@@ -130,7 +213,80 @@ pub(crate) fn undo_run(
         )));
     }
 
-    // Initialize the undo run dir
+    // A repair run can target an archive selected with `--db <other>` rather
+    // than the canonical data-dir database. Lease every distinct target bundle
+    // base before whole-run preflight or creation of the undo directory; the
+    // canonical archive remains covered by the maintenance lease above.
+    let additional_archive_targets = undo_additional_archive_targets(data_dir, &records);
+    let mut additional_archive_leases = Vec::with_capacity(additional_archive_targets.len());
+    for archive_path in &additional_archive_targets {
+        match cass_storage::storage::archive_lease::ArchiveWriteLease::try_acquire(archive_path) {
+            Ok(cass_storage::storage::archive_lease::ArchiveLeaseAttempt::Acquired(lease)) => {
+                additional_archive_leases.push(lease);
+            }
+            Ok(cass_storage::storage::archive_lease::ArchiveLeaseAttempt::Busy(lock_path)) => {
+                return Err(UndoError::LockContention(format!(
+                    "archive writer lease for targeted archive {} is contested at {}",
+                    archive_path.display(),
+                    lock_path.display()
+                )));
+            }
+            Err(error) => {
+                return Err(UndoError::LockContention(format!(
+                    "archive writer lease for targeted archive {} is unavailable: {error}",
+                    archive_path.display()
+                )));
+            }
+        }
+    }
+    let _additional_archive_leases = additional_archive_leases;
+
+    // Collect Mutation records in reverse order
+    let mut mutations_rev: Vec<&ActionRecord> = records
+        .iter()
+        .filter(|r| matches!(r, ActionRecord::Mutation { .. }))
+        .collect();
+    mutations_rev.reverse();
+
+    // Validate every reversible ingredient and every recorded post-mutation
+    // hash before touching the first target. A rename without its destination,
+    // a missing/tampered backup, or third-party post-mutation writes are
+    // therefore refused as a whole-run precondition rather than discovered
+    // after earlier files were already restored.
+    let mut simulated_states: HashMap<PathBuf, Option<String>> = HashMap::new();
+    for rec in &mutations_rev {
+        let ActionRecord::Mutation {
+            path,
+            op,
+            before_blake3,
+            after_blake3,
+            ..
+        } = rec
+        else {
+            continue;
+        };
+        let target = PathBuf::from(path);
+        let current = match simulated_states.get(&target) {
+            Some(state) => state.clone(),
+            None => blake3_of_file_if_exists(&target)?,
+        };
+        preflight_undo_step(
+            data_dir,
+            &original_run_dir,
+            &target,
+            op,
+            before_blake3.as_deref(),
+            after_blake3.as_deref(),
+            current.as_deref(),
+        )?;
+        simulated_states.insert(target, before_blake3.clone());
+    }
+
+    #[cfg(test)]
+    undo_test_remove_after_preflight();
+
+    // Initialize the undo run dir only after the whole mutation list has
+    // preflighted; a clean refusal must not mutate disk or invent a partial run.
     let undo_run_id = RunId::new(target_sha);
     let undo_dir = create_run_dir(data_dir, &undo_run_id)?;
 
@@ -145,13 +301,6 @@ pub(crate) fn undo_run(
             started_at_ms,
         },
     )?;
-
-    // Collect Mutation records in reverse order
-    let mut mutations_rev: Vec<&ActionRecord> = records
-        .iter()
-        .filter(|r| matches!(r, ActionRecord::Mutation { .. }))
-        .collect();
-    mutations_rev.reverse();
 
     let mut steps = Vec::with_capacity(mutations_rev.len());
     let mut succeeded = 0usize;
@@ -223,12 +372,20 @@ pub(crate) fn undo_run(
                         &undo_dir,
                         &ActionRecord::RunEnded {
                             run_id: undo_run_id.as_str().to_string(),
-                            exit_code: 3, // fix failed and rolled back
-                            exit_code_kind: "repair-failure".to_string(),
+                            exit_code: 5,
+                            exit_code_kind: "partial-failure".to_string(),
                             ended_at_ms,
                         },
                     )?;
-                    return Err(e);
+                    // The failed head mutation is itself unreversed; only
+                    // successful or deliberately skipped steps may be
+                    // subtracted from the outstanding count.
+                    let remaining = mutations_rev.len().saturating_sub(succeeded + skipped);
+                    return Err(UndoError::PartialFailure {
+                        completed: succeeded,
+                        remaining,
+                        source: Box::new(e),
+                    });
                 }
                 continue;
             }
@@ -257,6 +414,123 @@ pub(crate) fn undo_run(
         steps_failed: failed,
         steps,
     })
+}
+
+fn doctor_lock_observation_diagnostic(
+    observation: &crate::lib_doctor::DoctorMutationLockObservation,
+) -> String {
+    use crate::lib_doctor::DoctorMutationLockObservation as Observation;
+    match observation {
+        Observation::Active { path, metadata } => {
+            let owner = metadata
+                .get("pid")
+                .map(|pid| format!(" pid {pid}"))
+                .unwrap_or_default();
+            format!("doctor repair lock {} is active{owner}", path.display())
+        }
+        Observation::Unavailable { path, reason } => {
+            format!(
+                "doctor repair lock {} is unavailable: {reason}",
+                path.display()
+            )
+        }
+        other => format!(
+            "doctor repair lock {} was not acquired",
+            other.path().display()
+        ),
+    }
+}
+
+fn backup_path_for_target(data_dir: &Path, original_run_dir: &Path, target: &Path) -> PathBuf {
+    let rel = target
+        .strip_prefix(data_dir)
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|_| {
+            target
+                .file_name()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("orphan"))
+        });
+    original_run_dir.join("backups").join(rel)
+}
+
+fn verify_undo_backup(backup_path: &Path, expected_before: &str) -> Result<Vec<u8>, UndoError> {
+    if !backup_path.exists() {
+        return Err(UndoError::BackupMissing(backup_path.to_path_buf()));
+    }
+    let backup_bytes = fs::read(backup_path)?;
+    let backup_hash = {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&backup_bytes);
+        hasher.finalize().to_hex().to_string()
+    };
+    if backup_hash != expected_before {
+        return Err(UndoError::BackupHashMismatch {
+            path: backup_path.to_path_buf(),
+            expected: expected_before.to_string(),
+            actual: backup_hash,
+        });
+    }
+    Ok(backup_bytes)
+}
+
+fn preflight_undo_step(
+    data_dir: &Path,
+    original_run_dir: &Path,
+    target: &Path,
+    op_kind: &str,
+    before_blake3: Option<&str>,
+    after_blake3: Option<&str>,
+    current: Option<&str>,
+) -> Result<(), UndoError> {
+    if op_kind == "rename" {
+        return Err(UndoError::OpRenameNotReversible {
+            path: target.to_path_buf(),
+        });
+    }
+    let mut already_restored = false;
+    match (current, after_blake3) {
+        (Some(actual), Some(expected)) if actual == expected => {}
+        (Some(actual), Some(expected)) => {
+            if let Some(before) = before_blake3
+                && actual == before
+            {
+                already_restored = true;
+            } else {
+                return Err(UndoError::AfterHashMismatch {
+                    path: target.to_path_buf(),
+                    expected: expected.to_string(),
+                    actual: actual.to_string(),
+                });
+            }
+        }
+        (None, Some(_)) | (None, None) => {
+            // A missing target is still reversible when before_blake3 names a
+            // verified backup (restore it), and is already the inverse state
+            // for a create mutation whose before_blake3 is None. The backup
+            // validation below decides which precondition applies.
+        }
+        (Some(actual), None) => {
+            if let Some(before) = before_blake3
+                && actual == before
+            {
+                already_restored = true;
+            } else {
+                return Err(UndoError::AfterHashMismatch {
+                    path: target.to_path_buf(),
+                    expected: "<absent>".to_string(),
+                    actual: actual.to_string(),
+                });
+            }
+        }
+    }
+    if let Some(before) = before_blake3
+        && !already_restored
+    {
+        let backup_path = backup_path_for_target(data_dir, original_run_dir, target);
+        verify_undo_backup(&backup_path, before)?;
+    }
+    Ok(())
 }
 
 fn undo_one(
@@ -292,13 +566,23 @@ fn undo_one(
     // None — e.g. Op::CreateDir on an existing dir) are handled by the
     // step-2 branch returning early.
     let current = blake3_of_file_if_exists(target)?;
+    if let (Some(actual), Some(before)) = (current.as_deref(), before_blake3)
+        && actual == before
+    {
+        return Ok("noop-already-idempotent-restored");
+    }
     match (current.as_deref(), after_blake3) {
         (Some(actual), Some(expected)) if actual == expected => {
             // OK — post-mutation state intact; proceed to restore.
         }
-        (None, Some(_)) => {
-            // The mutation produced a file but it's gone now — skip.
-            return Err(UndoError::TargetMissing(target.to_path_buf()));
+        (None, _) => {
+            // No live bytes can be tampered with. If before_blake3 names a
+            // backup, restore it deterministically; if the mutation was a
+            // create, the absent target is already the inverse end state.
+            // Both-absent is also the Op::Quarantine / Op::Rename case
+            // (req.path was emptied) OR a true noop (Op::CreateDir on a
+            // dir that's still missing). Step 2 below distinguishes via
+            // before_blake3 and either restores or no-ops.
         }
         (Some(actual), Some(expected)) => {
             return Err(UndoError::AfterHashMismatch {
@@ -306,12 +590,6 @@ fn undo_one(
                 expected: expected.to_string(),
                 actual: actual.to_string(),
             });
-        }
-        (None, None) => {
-            // Both absent: this is the Op::Quarantine / Op::Rename case
-            // (req.path was emptied) OR a true noop (Op::CreateDir on a
-            // dir that's still missing). Step 2 below distinguishes via
-            // before_blake3 and either restores or no-ops.
         }
         (Some(actual), None) => {
             // The mutation moved/removed the file from req.path, but a
@@ -363,37 +641,9 @@ fn undo_one(
     }
 
     // Step 3: locate and verify backup, then atomically restore.
-    let rel = target
-        .strip_prefix(data_dir)
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|_| {
-            target
-                .file_name()
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("orphan"))
-        });
-    let backup_path = original_run_dir.join("backups").join(&rel);
-    if !backup_path.exists() {
-        return Err(UndoError::BackupMissing(backup_path));
-    }
-    // Read the backup ONCE into memory and verify its hash, then write those
-    // exact bytes to the target. Reading twice (once to hash, once to copy)
-    // exposes a TOCTOU window where a third party could swap the backup
-    // between the hash check and the read (per Gemini fresh-eyes round-1 P1).
-    let backup_bytes = fs::read(&backup_path)?;
-    let backup_hash = {
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(&backup_bytes);
-        hasher.finalize().to_hex().to_string()
-    };
+    let backup_path = backup_path_for_target(data_dir, original_run_dir, target);
     let expected_before = before_blake3.expect("checked above");
-    if backup_hash != expected_before {
-        return Err(UndoError::BackupHashMismatch {
-            path: backup_path,
-            expected: expected_before.to_string(),
-            actual: backup_hash,
-        });
-    }
+    let backup_bytes = verify_undo_backup(&backup_path, expected_before)?;
 
     // Atomic restore: write-tmp-then-rename
     let parent = target.parent().ok_or_else(|| {
@@ -515,6 +765,21 @@ fn tmp_nonce_undo() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     COUNTER.fetch_add(1, Ordering::Relaxed)
+}
+
+#[cfg(test)]
+thread_local! {
+    static UNDO_TEST_REMOVE_AFTER_PREFLIGHT: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn undo_test_remove_after_preflight() {
+    UNDO_TEST_REMOVE_AFTER_PREFLIGHT.with(|slot| {
+        if let Some(path) = slot.borrow_mut().take() {
+            let _ = fs::remove_file(path);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -772,7 +1037,7 @@ mod tests {
     }
 
     #[test]
-    fn undo_skips_target_missing_with_warning() {
+    fn undo_restores_a_missing_target_from_its_verified_backup() {
         let tmp = tempfile::tempdir().unwrap();
         let data_dir = tmp.path().to_path_buf();
         let run_id = RunId::from_parts("sha", 1_700_000_000_000);
@@ -794,8 +1059,311 @@ mod tests {
         // Out-of-band delete
         fs::remove_file(&target).unwrap();
 
-        let receipt = undo_run(&data_dir, &run_id, "sha2").expect("undo continues");
-        assert_eq!(receipt.steps_skipped, 1);
+        let receipt = undo_run(&data_dir, &run_id, "sha2").expect("undo restores backup");
+        assert_eq!(receipt.steps_skipped, 0);
         assert_eq!(receipt.steps_failed, 0);
+        assert_eq!(receipt.steps_succeeded, 1);
+        assert_eq!(fs::read(&target).unwrap(), b"x");
+    }
+
+    fn mutate_write(data_dir: &Path, run_id: &RunId, target: &Path, bytes: &'static [u8]) {
+        mutate(MutationRequest {
+            run_id: run_id.clone(),
+            data_dir: data_dir.to_path_buf(),
+            fm_id: "fm-test".into(),
+            path: target.to_path_buf(),
+            op: Op::Write {
+                content: bytes.to_vec(),
+            },
+        })
+        .expect("write mutation");
+    }
+
+    #[test]
+    fn undo_refuses_while_doctor_repair_lock_is_held() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_path_buf();
+        let run_id = RunId::from_parts("sha", 1_700_000_000_000);
+        create_run_dir(&data_dir, &run_id).unwrap();
+        let target = data_dir.join("locked.txt");
+        fs::write(&target, b"before").unwrap();
+        mutate_write(&data_dir, &run_id, &target, b"after");
+
+        let db_path = data_dir.join("agent_search.db");
+        let (_held, _) = crate::lib_doctor::doctor_acquire_mutation_lock(&data_dir, &db_path)
+            .expect("test holds doctor lock");
+        let error = undo_run(&data_dir, &run_id, "sha2").expect_err("lock must refuse undo");
+        assert!(matches!(error, UndoError::LockContention(_)));
+    }
+
+    #[test]
+    fn undo_refuses_while_archive_writer_lock_is_held() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_path_buf();
+        let run_id = RunId::from_parts("sha", 1_700_000_000_000);
+        create_run_dir(&data_dir, &run_id).unwrap();
+        let target = data_dir.join("locked-db.txt");
+        fs::write(&target, b"before").unwrap();
+        mutate_write(&data_dir, &run_id, &target, b"after");
+
+        let db_path = data_dir.join("agent_search.db");
+        let _held = cass_indexer::indexer::acquire_search_maintenance_mutation_lock(
+            &data_dir,
+            &db_path,
+            cass_search::search::asset_state::SearchMaintenanceJobKind::LexicalRefresh,
+        )
+        .expect("test holds archive writer lock");
+        let error = undo_run(&data_dir, &run_id, "sha2").expect_err("lock must refuse undo");
+        assert!(matches!(error, UndoError::LockContention(_)));
+    }
+
+    #[test]
+    fn op_write_undo_is_idempotent_when_target_already_matches_before_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_path_buf();
+        let run_id = RunId::from_parts("sha", 1_700_000_000_000);
+        create_run_dir(&data_dir, &run_id).unwrap();
+        let target = data_dir.join("write.txt");
+        fs::write(&target, b"before").unwrap();
+        mutate_write(&data_dir, &run_id, &target, b"after");
+
+        let first = undo_run(&data_dir, &run_id, "sha2").expect("first undo");
+        assert_eq!(first.steps_succeeded, 1);
+        assert_eq!(fs::read(&target).unwrap(), b"before");
+        let second = undo_run(&data_dir, &run_id, "sha3").expect("idempotent re-undo");
+        assert_eq!(second.steps_failed, 0);
+        assert!(
+            second
+                .steps
+                .iter()
+                .any(|step| step.action_taken == "noop-already-idempotent-restored")
+        );
+    }
+
+    #[test]
+    fn preflight_replays_create_then_write_to_one_path_in_reverse_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_path_buf();
+        let run_id = RunId::from_parts("sha", 1_700_000_000_000);
+        create_run_dir(&data_dir, &run_id).unwrap();
+        let target = data_dir.join("repeated-create.txt");
+        mutate_write(&data_dir, &run_id, &target, b"intermediate");
+        mutate_write(&data_dir, &run_id, &target, b"after");
+
+        let receipt = undo_run(&data_dir, &run_id, "sha2").expect("create then write must undo");
+        assert_eq!(receipt.steps_total, 2);
+        assert_eq!(receipt.steps_succeeded, 2);
+        assert_eq!(receipt.steps_failed, 0);
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn preflight_refuses_overwritten_same_path_backup_before_any_restore() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_path_buf();
+        let run_id = RunId::from_parts("sha", 1_700_000_000_000);
+        create_run_dir(&data_dir, &run_id).unwrap();
+        let target = data_dir.join("repeated-overwrite.txt");
+        fs::write(&target, b"before").unwrap();
+        mutate_write(&data_dir, &run_id, &target, b"intermediate");
+        mutate_write(&data_dir, &run_id, &target, b"after");
+
+        let error = undo_run(&data_dir, &run_id, "sha2")
+            .expect_err("the overwritten backup chain is not reversible");
+        assert!(matches!(error, UndoError::BackupHashMismatch { .. }));
+        assert_eq!(fs::read(&target).unwrap(), b"after");
+    }
+
+    #[test]
+    fn preflight_missing_backup_refuses_before_any_target_is_restored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_path_buf();
+        let run_id = RunId::from_parts("sha", 1_700_000_000_000);
+        let run_dir = create_run_dir(&data_dir, &run_id).unwrap();
+        let first = data_dir.join("first.txt");
+        let second = data_dir.join("second.txt");
+        fs::write(&first, b"first-before").unwrap();
+        fs::write(&second, b"second-before").unwrap();
+        mutate_write(&data_dir, &run_id, &first, b"first-after");
+        mutate_write(&data_dir, &run_id, &second, b"second-after");
+        fs::remove_file(run_dir.join("backups").join("first.txt")).unwrap();
+        let runs_dir = run_dir.parent().expect("run dir parent").to_path_buf();
+        let run_entries_before = fs::read_dir(&runs_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect::<std::collections::BTreeSet<_>>();
+
+        let error = undo_run(&data_dir, &run_id, "sha2").expect_err("preflight must refuse");
+        assert!(matches!(error, UndoError::BackupMissing(_)));
+        assert_eq!(fs::read(&first).unwrap(), b"first-after");
+        assert_eq!(fs::read(&second).unwrap(), b"second-after");
+        let run_entries_after = fs::read_dir(&runs_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            run_entries_after, run_entries_before,
+            "a whole-run preflight refusal must not invent an undo run"
+        );
+    }
+
+    #[test]
+    fn mid_run_failure_is_recorded_as_partial_failure_not_rollback() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_path_buf();
+        let run_id = RunId::from_parts("sha", 1_700_000_000_000);
+        let run_dir = create_run_dir(&data_dir, &run_id).unwrap();
+        let first = data_dir.join("partial-first.txt");
+        let second = data_dir.join("partial-second.txt");
+        fs::write(&first, b"first-before").unwrap();
+        fs::write(&second, b"second-before").unwrap();
+        mutate_write(&data_dir, &run_id, &first, b"first-after");
+        mutate_write(&data_dir, &run_id, &second, b"second-after");
+        UNDO_TEST_REMOVE_AFTER_PREFLIGHT.with(|slot| {
+            *slot.borrow_mut() = Some(run_dir.join("backups").join("partial-first.txt"));
+        });
+
+        let error = undo_run(&data_dir, &run_id, "sha2").expect_err("mid-run loss must fail");
+        match error {
+            UndoError::PartialFailure {
+                completed,
+                remaining,
+                source,
+            } => {
+                assert_eq!(completed, 1);
+                assert_eq!(remaining, 1);
+                assert!(matches!(*source, UndoError::BackupMissing(_)));
+            }
+            other => panic!("expected partial failure, got {other:?}"),
+        }
+        assert_eq!(fs::read(&second).unwrap(), b"second-before");
+        assert_eq!(fs::read(&first).unwrap(), b"first-after");
+        let saw_partial_status = fs::read_dir(data_dir.join("doctor").join("runs"))
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .any(|entry| {
+                let actions = entry.path().join("actions.jsonl");
+                fs::read_to_string(actions).is_ok_and(|text| {
+                    text.contains("\"exit_code\":5") && text.contains("partial-failure")
+                })
+            });
+        assert!(
+            saw_partial_status,
+            "undo journal must record partial-failure"
+        );
+    }
+
+    #[test]
+    fn sqlite_archive_base_mapping_covers_every_bundle_sidecar() {
+        let base = Path::new("archives").join("custom.db");
+        assert_eq!(undo_sqlite_archive_base_path(&base), Some(base.clone()));
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let mut sidecar = base.as_os_str().to_os_string();
+            sidecar.push(suffix);
+            assert_eq!(
+                undo_sqlite_archive_base_path(&PathBuf::from(sidecar)),
+                Some(base.clone()),
+                "sidecar suffix {suffix}"
+            );
+        }
+        assert_eq!(
+            undo_sqlite_archive_base_path(Path::new("archives/custom.sqlite")),
+            None
+        );
+    }
+
+    #[test]
+    fn undo_additional_archive_targets_dedupes_bundle_sidecars_and_sorts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().join("cass-data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let z_db = tmp.path().join("z-custom.db");
+        let a_db = tmp.path().join("a-custom.db");
+        let record = |path: &Path| ActionRecord::Mutation {
+            run_id: "run".to_string(),
+            fm_id: "fm".to_string(),
+            path: path.display().to_string(),
+            op: "write".to_string(),
+            before_blake3: None,
+            after_blake3: None,
+            started_at_ms: 1,
+            ended_at_ms: 2,
+        };
+        let z_wal = PathBuf::from(format!("{}-wal", z_db.display()));
+        let records = vec![
+            record(&z_db),
+            record(&z_wal),
+            record(&data_dir.join("agent_search.db")),
+            record(&data_dir.join("notes.txt")),
+            record(&a_db),
+        ];
+
+        let targets = undo_additional_archive_targets(&data_dir, &records);
+
+        assert_eq!(
+            targets,
+            vec![
+                cass_model::model::paths::normalize_path_identity(&a_db),
+                cass_model::model::paths::normalize_path_identity(&z_db),
+            ]
+        );
+    }
+
+    #[test]
+    fn undo_refuses_when_non_default_target_archive_lease_is_held() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().join("cass-data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let external = tempfile::tempdir().unwrap();
+        let custom_db = external.path().join("custom.db");
+        let run_id = RunId::from_parts("sha", 1_700_000_000_000);
+        let run_dir = create_run_dir(&data_dir, &run_id).unwrap();
+        fs::write(&custom_db, b"before").unwrap();
+        fs::create_dir_all(run_dir.join("backups")).unwrap();
+        fs::write(run_dir.join("backups").join("custom.db"), b"before").unwrap();
+        fs::write(&custom_db, b"after").unwrap();
+        append_action(
+            &run_dir,
+            &ActionRecord::Mutation {
+                run_id: run_id.as_str().to_string(),
+                fm_id: "fm-test-external-db".to_string(),
+                path: custom_db.display().to_string(),
+                op: "write".to_string(),
+                before_blake3: Some(blake3::hash(b"before").to_hex().to_string()),
+                after_blake3: Some(blake3::hash(b"after").to_hex().to_string()),
+                started_at_ms: 1,
+                ended_at_ms: 2,
+            },
+        )
+        .unwrap();
+
+        let _held =
+            match cass_storage::storage::archive_lease::ArchiveWriteLease::try_acquire(&custom_db)
+                .expect("open external archive lease")
+            {
+                cass_storage::storage::archive_lease::ArchiveLeaseAttempt::Acquired(lease) => lease,
+                cass_storage::storage::archive_lease::ArchiveLeaseAttempt::Busy(path) => {
+                    panic!(
+                        "test could not hold external archive lease at {}",
+                        path.display()
+                    )
+                }
+            };
+        let error = undo_run(&data_dir, &run_id, "sha2")
+            .expect_err("a held non-default archive lease must refuse undo");
+        match error {
+            UndoError::LockContention(detail) => {
+                assert!(
+                    detail.contains("custom.db"),
+                    "contention diagnostic must name the external archive: {detail}"
+                );
+            }
+            other => panic!("expected lock contention, got {other:?}"),
+        }
+        assert_eq!(
+            fs::read(&custom_db).unwrap(),
+            b"after",
+            "lock refusal must happen before any undo mutation"
+        );
     }
 }

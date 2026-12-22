@@ -588,6 +588,180 @@ fn input_and_destination_symlinks_are_refused() {
     assert_eq!(fs::read(&original).unwrap(), b"keep this");
 }
 
+fn seed_archive_source_with_messages(
+    path: &Path,
+    message_contents: &[&str],
+    extra_meta: &[(&str, &str)],
+) {
+    use cass_model::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
+    let storage = SqliteStorage::open(path).unwrap();
+    let agent_id = storage
+        .ensure_agent(&Agent {
+            id: None,
+            slug: "claude_code".to_owned(),
+            name: "Claude Code".to_owned(),
+            version: None,
+            kind: AgentKind::Cli,
+        })
+        .unwrap();
+    let messages = message_contents
+        .iter()
+        .enumerate()
+        .map(|(idx, content)| Message {
+            id: None,
+            idx: idx as i64,
+            role: MessageRole::User,
+            author: Some("operator".to_owned()),
+            created_at: Some(1_733_000_000_000 + idx as i64),
+            content: (*content).to_owned(),
+            extra_json: serde_json::json!({}),
+            snippets: Vec::new(),
+        })
+        .collect();
+    let conversation = Conversation {
+        id: None,
+        agent_slug: "claude_code".to_owned(),
+        workspace: None,
+        external_id: Some("fts-viability-session".to_owned()),
+        title: Some("FTS viability session".to_owned()),
+        source_path: PathBuf::from("/vanished/remote/session.jsonl"),
+        started_at: Some(1_733_000_000_000),
+        ended_at: None,
+        approx_tokens: None,
+        metadata_json: serde_json::json!({}),
+        messages,
+        source_id: "remote-host".to_owned(),
+        origin_host: Some("remote-host".to_owned()),
+    };
+    storage
+        .insert_conversation_tree(agent_id, None, &conversation)
+        .unwrap();
+    for (key, value) in extra_meta {
+        storage
+            .raw()
+            .execute_with_params(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+                &[
+                    SqliteValue::Text((*key).to_owned()),
+                    SqliteValue::Text((*value).to_owned()),
+                ],
+            )
+            .unwrap();
+    }
+    drop(storage);
+}
+
+#[test]
+fn logical_import_respects_fts_shadow_not_viable_meta_and_preserves_digest() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.db");
+    seed_archive_source_with_messages(
+        &source,
+        &["retired shadow message"],
+        &[("fts_shadow_not_viable", "true")],
+    );
+    let archive = root.path().join("history.jsonl");
+    let before = export::export_file(&source, &archive, "restore-test".to_owned()).unwrap();
+    let target = root.path().join("restored.db");
+    let after = import_file(&archive, &target, "restore-test").unwrap();
+    assert_eq!(before, after);
+
+    let reader = export::open_source(&target).unwrap();
+    let derived_tables = reader
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN (
+                'fts_messages', 'fts_messages_config', 'fts_messages_content',
+                'fts_messages_data', 'fts_messages_docsize', 'fts_messages_idx'
+            )",
+        )
+        .unwrap()
+        .get_typed::<i64>(0)
+        .unwrap();
+    assert_eq!(
+        derived_tables, 0,
+        "a retired FTS shadow must not be materialized by logical import"
+    );
+    let marker = reader
+        .query_row("SELECT value FROM meta WHERE key = 'fts_shadow_not_viable'")
+        .unwrap()
+        .get_typed::<String>(0)
+        .unwrap();
+    assert_eq!(marker, "true", "canonical meta must remain verbatim");
+    reader.execute("ROLLBACK").unwrap();
+    reader.close_without_checkpoint().unwrap();
+
+    let reexported = root.path().join("reexported.jsonl");
+    let reexported_receipt =
+        export::export_file(&target, &reexported, "restore-test".to_owned()).unwrap();
+    assert_eq!(
+        before.1.content_sha256.as_str(),
+        reexported_receipt.1.content_sha256.as_str(),
+        "retiring the derived FTS shadow must not alter the canonical digest"
+    );
+}
+
+#[test]
+fn restored_fts_shadow_meta_marker_detection_covers_boolean_and_detail_values() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.db");
+    let storage = SqliteStorage::open(&source).unwrap();
+    assert!(!restored_fts_shadow_is_retired_by_meta(storage.raw()).unwrap());
+    for marker in [
+        "1",
+        "true",
+        "fallback FTS shadow not viable on this engine: corpus exceeds the configured bound",
+    ] {
+        storage
+            .raw()
+            .execute_with_params(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('fts_shadow_not_viable', ?1)",
+                &[SqliteValue::Text(marker.to_owned())],
+            )
+            .unwrap();
+        assert!(
+            restored_fts_shadow_is_retired_by_meta(storage.raw()).unwrap(),
+            "marker {marker:?} must retire the derived shadow"
+        );
+    }
+}
+
+#[test]
+fn rebuild_derived_fts_messages_honors_positive_message_bound() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.db");
+    seed_archive_source_with_messages(
+        &source,
+        &["first bounded message", "second bounded message"],
+        &[],
+    );
+    let storage = SqliteStorage::open(&source).unwrap();
+
+    rebuild_derived_fts_messages_with_bound(storage.raw(), Some(1)).unwrap();
+
+    let derived_tables = storage
+        .raw()
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN (
+                'fts_messages', 'fts_messages_config', 'fts_messages_content',
+                'fts_messages_data', 'fts_messages_docsize', 'fts_messages_idx'
+            )",
+        )
+        .unwrap()
+        .get_typed::<i64>(0)
+        .unwrap();
+    assert_eq!(derived_tables, 0);
+    let marker_rows = storage
+        .raw()
+        .query_row("SELECT COUNT(*) FROM meta WHERE key = 'fts_shadow_not_viable'")
+        .unwrap()
+        .get_typed::<i64>(0)
+        .unwrap();
+    assert_eq!(
+        marker_rows, 0,
+        "the env-sized skip must not invent canonical meta"
+    );
+}
+
 #[test]
 fn populated_canonical_archive_preserves_provider_messages_and_provenance() {
     use cass_model::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
@@ -630,6 +804,27 @@ fn populated_canonical_archive_preserves_provider_messages_and_provenance() {
     storage
         .insert_conversation_tree(agent_id, None, &conversation)
         .unwrap();
+    // Logical export intentionally carries health-marker meta rows verbatim:
+    // they are canonical input to the archive digest even though the derived
+    // FTS shadow they describe is omitted from the archive.
+    for (key, value) in [
+        ("fts_frankensqlite_rebuild_generation", "1"),
+        (
+            "fts_frankensqlite_archive_fingerprint",
+            "archive-fingerprint-for-import-test",
+        ),
+    ] {
+        storage
+            .raw()
+            .execute_with_params(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+                &[
+                    SqliteValue::Text(key.to_owned()),
+                    SqliteValue::Text(value.to_owned()),
+                ],
+            )
+            .unwrap();
+    }
     drop(storage);
     let archive = root.path().join("history.jsonl");
     let before = export::export_file(&source, &archive, "restore-test".to_owned()).unwrap();
@@ -654,8 +849,58 @@ fn populated_canonical_archive_preserves_provider_messages_and_provenance() {
         row.get_typed::<String>(3).unwrap(),
         "private δ message\nline two"
     );
+    let indexed_rows = reader
+        .query_row("SELECT COUNT(*) FROM fts_messages_docsize")
+        .unwrap()
+        .get_typed::<i64>(0)
+        .unwrap();
+    assert_eq!(
+        indexed_rows, 1,
+        "import must materialize the derived FTS rows"
+    );
+    let matching_rows = reader
+        .query_row("SELECT COUNT(*) FROM fts_messages WHERE fts_messages MATCH 'private'")
+        .unwrap()
+        .get_typed::<i64>(0)
+        .unwrap();
+    assert_eq!(matching_rows, 1, "restored FTS rows must be searchable");
     reader.execute("ROLLBACK").unwrap();
     reader.close_without_checkpoint().unwrap();
+
+    let imported_storage = SqliteStorage::open(&target).unwrap();
+    let parity = imported_storage
+        .inspect_search_fallback_fts_parity()
+        .unwrap();
+    assert_eq!(
+        parity.status,
+        cass_storage::storage::sqlite::FtsShadowParityStatus::Healthy,
+        "imported archive must pass full FTS parity inspection: {parity:?}"
+    );
+    assert!(
+        imported_storage
+            .fallback_fts_is_known_healthy_for_archive_fingerprint(
+                "archive-fingerprint-for-import-test"
+            )
+            .unwrap(),
+        "cardinality-aware health validation must trust the populated shadow"
+    );
+    drop(imported_storage);
+
+    let reexported = root.path().join("reexported.jsonl");
+    let reexported_receipt =
+        export::export_file(&target, &reexported, "restore-test".to_owned()).unwrap();
+    assert_eq!(
+        before.1.content_sha256.as_str(),
+        reexported_receipt.1.content_sha256.as_str(),
+        "derived FTS population must not alter the canonical archive digest"
+    );
+    let (_, completion, created) =
+        import_file_with_policy(&archive, &target, "restore-test", true).unwrap();
+    assert!(
+        !created,
+        "an identical populated restore must reuse the destination"
+    );
+    assert_eq!(completion, before.1);
 }
 
 #[test]

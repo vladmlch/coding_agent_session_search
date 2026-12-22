@@ -270,6 +270,32 @@ pub fn run_doctor_undo(
                 ),
                 retryable: false,
             },
+            crate::doctor_undo::UndoError::LockContention(detail) => CliError {
+                code: 7,
+                kind: "index-busy",
+                message: format!("undo refused: {detail}"),
+                hint: Some(
+                    "Stop active cass index/watch/doctor repair processes, then retry the undo."
+                        .to_string(),
+                ),
+                retryable: true,
+            },
+            crate::doctor_undo::UndoError::PartialFailure {
+                completed,
+                remaining,
+                source,
+            } => CliError {
+                code: 5,
+                kind: "partial-failure",
+                message: format!(
+                    "undo stopped after {completed} completed step(s); {remaining} mutation(s) were not reversed: {source}"
+                ),
+                hint: Some(
+                    "Inspect the undo run receipt and live files before retrying; prior steps were not falsely reported as rolled back."
+                        .to_string(),
+                ),
+                retryable: false,
+            },
         },
     )?;
 
@@ -1177,6 +1203,7 @@ pub fn run_doctor_emit_capabilities(structured_format: Option<RobotFormat>) -> C
             {"code": 4, "kind": "output-not-writable", "retryable_via_kind_branch": false},
             {"code": 5, "kind": "doctor", "retryable_via_kind_branch": true},
             {"code": 5, "kind": "data-corruption", "retryable_via_kind_branch": false},
+            {"code": 5, "kind": "partial-failure", "retryable_via_kind_branch": false},
             {"code": 7, "kind": "index-busy", "retryable_via_kind_branch": true},
             {"code": 9, "kind": "internal", "retryable_via_kind_branch": false},
             {"code": 10, "kind": "config", "retryable_via_kind_branch": false},

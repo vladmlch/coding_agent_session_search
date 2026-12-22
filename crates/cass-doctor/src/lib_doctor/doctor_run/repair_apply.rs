@@ -114,6 +114,7 @@ pub(crate) fn execute_doctor_repairs_and_cleanup(
         mut auto_fix_applied,
         mut fs_mutation_receipts,
         mut candidate_promotion_report,
+        candidate_promotion_startup_repair_blocked,
         storage_pressure,
     } = state;
 
@@ -358,6 +359,21 @@ pub(crate) fn execute_doctor_repairs_and_cleanup(
                     fix_applied: false,
                 });
             }
+        }
+    }
+
+    if candidate_promotion_startup_repair_blocked {
+        fix_can_mutate = false;
+        if let Some(plan) = repair_plan.as_mut() {
+            plan.apply_authorized = false;
+            plan.will_mutate = false;
+            plan.approval_status = "blocked".to_string();
+            doctor_repair_push_blocker(
+                &mut plan.blocked_reasons,
+                &mut plan.branchable_blocker_codes,
+                "interrupted-promotion-recovery-failed",
+                "startup reconciliation of an interrupted candidate promotion failed before archive inspection".to_string(),
+            );
         }
     }
 
@@ -1118,6 +1134,7 @@ pub(crate) fn execute_doctor_repairs_and_cleanup(
         auto_fix_applied,
         fs_mutation_receipts,
         candidate_promotion_report,
+        candidate_promotion_startup_repair_blocked,
         storage_pressure,
     };
     let evidence = DoctorRecoveryEvidence {

@@ -25,6 +25,8 @@ use chrono::{DateTime, Utc};
 use clap::ValueEnum;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -156,8 +158,14 @@ impl ExportEngine {
                     }
                 }
                 Value::Object(map) => {
-                    for item in map.values_mut() {
-                        walk(engine, item, counts);
+                    let entries: Vec<(String, Value)> = std::mem::take(map).into_iter().collect();
+                    let mut next_suffixes = HashMap::new();
+                    for (key, mut item) in entries {
+                        walk(engine, &mut item, counts);
+                        let key = engine
+                            .share_redact(key.as_str(), false, counts)
+                            .into_owned();
+                        insert_redacted_json_entry(map, &mut next_suffixes, key, item);
                     }
                 }
                 _ => {}
@@ -556,7 +564,11 @@ impl ExportEngine {
                     ) in &msg_rows
                     {
                         let resolved_model = normalize_optional_text(model.clone())
-                            .or_else(|| derive_message_model(extra_json.as_deref()));
+                            .or_else(|| derive_message_model(extra_json.as_deref()))
+                            .map(|value| {
+                                self.share_redact(&value, false, &mut redactions)
+                                    .into_owned()
+                            });
                         let resolved_attachment_refs =
                             normalize_optional_text(attachment_refs.clone())
                                 .or_else(|| derive_attachment_refs(extra_json.as_deref()))
@@ -621,6 +633,10 @@ impl ExportEngine {
                                     .into_owned()
                             });
                             let stext = self.share_redact(&stext, false, &mut redactions);
+                            let lang = lang.as_deref().map(|value| {
+                                self.share_redact(value, false, &mut redactions)
+                                    .into_owned()
+                            });
                             tx.execute_compat(
                                 "INSERT INTO snippets (message_id, file_path, start_line, end_line, language, snippet_text)
                                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -821,6 +837,32 @@ impl ExportEngine {
     }
 }
 
+fn insert_redacted_json_entry(
+    object: &mut serde_json::Map<String, Value>,
+    next_suffixes: &mut HashMap<String, usize>,
+    redacted_key: String,
+    value: Value,
+) {
+    if !object.contains_key(&redacted_key) {
+        object.insert(redacted_key, value);
+        return;
+    }
+
+    let next_suffix = next_suffixes.entry(redacted_key.clone()).or_insert(2);
+    let mut candidate = String::with_capacity(redacted_key.len() + 21);
+    loop {
+        candidate.clear();
+        candidate.push_str(&redacted_key);
+        candidate.push('#');
+        let _ = write!(&mut candidate, "{next_suffix}");
+        *next_suffix = next_suffix.saturating_add(1);
+        if !object.contains_key(&candidate) {
+            object.insert(candidate, value);
+            return;
+        }
+    }
+}
+
 /// Stable 16-hex-char SHA-256 prefix used by `PathMode::Hash` for every
 /// exported path-bearing field (source, workspace, snippet).
 fn hash_path16(path: &str) -> String {
@@ -907,4 +949,147 @@ pub(super) fn resolve_export_output_path(
     }
 
     Ok(resolved_output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    fn full_filter() -> ExportFilter {
+        ExportFilter {
+            agents: None,
+            workspaces: None,
+            since: None,
+            until: None,
+            path_mode: PathMode::Full,
+        }
+    }
+
+    #[test]
+    fn share_json_redacts_keys_and_preserves_colliding_siblings() {
+        let engine = ExportEngine::new(
+            Path::new("/tmp/source.db"),
+            Path::new("/tmp/output.db"),
+            full_filter(),
+        )
+        .with_share_profile(ShareProfile::Public);
+        let mut counts = RedactionCounts::new();
+        let redacted = engine.share_redact_json(
+            r#"{"/home/foreign":1,"/Users/foreign":2,"C:\\Users\\foreign":3}"#,
+            &mut counts,
+        );
+        let document: Value = serde_json::from_str(&redacted).expect("redacted JSON must parse");
+        let object = document.as_object().expect("top-level object");
+        assert_eq!(object.len(), 3, "collision handling dropped a sibling");
+        assert!(object.contains_key("~"));
+        assert!(object.contains_key("~#2"));
+        assert!(object.contains_key("~#3"));
+        assert!(!redacted.contains("foreign"));
+        assert!(counts.values().sum::<u64>() >= 3);
+    }
+
+    #[test]
+    fn public_export_redacts_model_language_and_foreign_home_paths() {
+        let temp = TempDir::new().expect("create temp dir");
+        let source = temp.path().join("source.db");
+        let output = temp.path().join("output.db");
+        let conn =
+            Connection::open(source.to_string_lossy().as_ref()).expect("create source database");
+        conn.execute_batch(
+            r#"
+            PRAGMA journal_mode = 'delete';
+            CREATE TABLE agents (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE);
+            CREATE TABLE workspaces (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
+            CREATE TABLE conversations (
+                id INTEGER PRIMARY KEY,
+                agent_id INTEGER NOT NULL,
+                workspace_id INTEGER,
+                title TEXT,
+                source_path TEXT NOT NULL,
+                started_at INTEGER,
+                ended_at INTEGER,
+                metadata_json TEXT
+            );
+            CREATE TABLE messages (
+                id INTEGER PRIMARY KEY,
+                conversation_id INTEGER NOT NULL,
+                idx INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at INTEGER,
+                updated_at INTEGER,
+                model TEXT,
+                attachment_refs TEXT,
+                extra_json TEXT
+            );
+            CREATE TABLE snippets (
+                id INTEGER PRIMARY KEY,
+                message_id INTEGER NOT NULL,
+                file_path TEXT,
+                start_line INTEGER,
+                end_line INTEGER,
+                language TEXT,
+                snippet_text TEXT
+            );
+            INSERT INTO agents (id, slug) VALUES (1, 'codex');
+            INSERT INTO workspaces (id, path) VALUES (1, '/home/foreign/project');
+            INSERT INTO conversations (
+                id, agent_id, workspace_id, title, source_path, started_at, metadata_json
+            ) VALUES (
+                1, 1, 1, 'title', '/home/foreign/project/session.jsonl', 1700000000000, '{}'
+            );
+            INSERT INTO messages (
+                id, conversation_id, idx, role, content, created_at, model
+            ) VALUES (
+                7, 1, 0, 'user', 'safe content', 1700000000000, '/Users/foreign/model'
+            );
+            INSERT INTO snippets (
+                id, message_id, file_path, start_line, end_line, language, snippet_text
+            ) VALUES (
+                9, 7, '/home/foreign/project/src/main.rs', 1, 2, '/home/foreign/language', 'safe snippet'
+            );
+            "#,
+        )
+        .expect("seed source database");
+        conn.close().expect("close seeded source database");
+
+        let engine = ExportEngine::new(&source, &output, full_filter())
+            .with_share_profile(ShareProfile::Public);
+        let stats = engine.execute(|_, _| {}, None).expect("run export");
+        assert_eq!(stats.conversations_processed, 1);
+
+        let exported = crate::pages::open_existing_sqlite_db(&output).expect("open export");
+        let conversation = exported
+            .query_row("SELECT workspace, source_path FROM conversations WHERE id = 1")
+            .expect("read exported conversation");
+        let workspace = conversation
+            .get_typed::<Option<String>>(0)
+            .expect("workspace column");
+        let source_path = conversation
+            .get_typed::<String>(1)
+            .expect("source path column");
+        assert_eq!(workspace.as_deref(), Some("~/project-1"));
+        assert_eq!(source_path, "~/project/session.jsonl");
+
+        let message = exported
+            .query_row("SELECT model FROM messages WHERE id = 7")
+            .expect("read exported message");
+        let model = message
+            .get_typed::<Option<String>>(0)
+            .expect("model column");
+        assert_eq!(model.as_deref(), Some("~/model"));
+
+        let snippet = exported
+            .query_row("SELECT file_path, language FROM snippets WHERE message_id = 7")
+            .expect("read exported snippet");
+        let file_path = snippet
+            .get_typed::<Option<String>>(0)
+            .expect("snippet path column");
+        let language = snippet
+            .get_typed::<Option<String>>(1)
+            .expect("snippet language column");
+        assert_eq!(file_path.as_deref(), Some("~/project/src/main.rs"));
+        assert_eq!(language.as_deref(), Some("~/language"));
+    }
 }

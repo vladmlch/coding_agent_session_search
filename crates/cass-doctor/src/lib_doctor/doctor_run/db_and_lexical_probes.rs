@@ -95,6 +95,7 @@ pub(crate) fn probe_doctor_database_and_wal(
         mut auto_fix_applied,
         fs_mutation_receipts,
         candidate_promotion_report,
+        candidate_promotion_startup_repair_blocked,
         storage_pressure,
     } = state;
 
@@ -651,6 +652,7 @@ pub(crate) fn probe_doctor_database_and_wal(
         auto_fix_applied,
         fs_mutation_receipts,
         candidate_promotion_report,
+        candidate_promotion_startup_repair_blocked,
         storage_pressure,
     };
     let db_wal = DoctorDbWalProbeResult {
@@ -724,6 +726,7 @@ pub(crate) fn probe_doctor_lexical_and_workspace(
         auto_fix_applied,
         fs_mutation_receipts,
         candidate_promotion_report,
+        candidate_promotion_startup_repair_blocked,
         storage_pressure,
     } = state;
 
@@ -1234,6 +1237,7 @@ pub(crate) fn probe_doctor_lexical_and_workspace(
         auto_fix_applied,
         fs_mutation_receipts,
         candidate_promotion_report,
+        candidate_promotion_startup_repair_blocked,
         storage_pressure,
     };
     let lexical_ws = DoctorLexicalWorkspaceReport {
