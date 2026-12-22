@@ -8,8 +8,8 @@ use crate::daemon::models::ModelManager;
 use crate::daemon::{
     DAEMON_ATTESTATION_PROTOCOL_REVISION, initialize_daemon_attestation_authority,
 };
-use crate::search::embedder::{EmbedderError, EmbedderResult};
-use crate::search::reranker::{RerankDocument, RerankScore, Reranker, RerankerResult};
+use cass_search::search::embedder::{EmbedderError, EmbedderResult};
+use cass_search::search::reranker::{RerankDocument, RerankScore, Reranker, RerankerResult};
 use frankensearch::core::{EmbeddingIdentityBundleV1, IdentityBoundEmbedding};
 use frankensearch::{
     DAEMON_CONNECTION_IDENTITY_SCHEMA_V1, DaemonConnectionIdentityV1, HashAlgorithm, HashEmbedder,

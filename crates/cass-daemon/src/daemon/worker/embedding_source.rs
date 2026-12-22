@@ -9,11 +9,11 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-use crate::franken_sync::{
+use cass_storage::franken_sync::{
     Connection, SqliteValue,
     compat::{OpenFlags, RowExt, open_with_flags},
 };
-use crate::storage::sqlite::MessageForEmbedding;
+use cass_storage::storage::sqlite::MessageForEmbedding;
 
 const MAX_PAGE_ROWS: usize = 128;
 const MAX_PAGE_BODY_BYTES: usize = 8 * 1024 * 1024;

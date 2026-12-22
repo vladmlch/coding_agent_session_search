@@ -28,7 +28,8 @@ pub(super) fn attested_batch(
         }
     };
     let embeddings = outcome.map_err(|source| {
-        tracing::warn!(error = %source, "Daemon bound embedding inference failed");
+        tracing::warn!(target: "coding_agent_search::daemon::core::inference::owned",
+            error = %source, "Daemon bound embedding inference failed");
         error(
             ErrorCode::Internal,
             "native embedding inference failed",

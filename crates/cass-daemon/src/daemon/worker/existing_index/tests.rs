@@ -1,7 +1,7 @@
 use super::*;
-use crate::indexer::semantic::EmbeddedMessage;
-use crate::search::vector_index::SemanticDocId;
-use crate::storage::sqlite::MessageForEmbedding;
+use cass_indexer::indexer::semantic::EmbeddedMessage;
+use cass_search::search::vector_index::SemanticDocId;
+use cass_storage::storage::sqlite::MessageForEmbedding;
 use frankensearch::index::{Quantization, next_generation};
 use std::cell::Cell;
 use std::collections::BTreeMap;

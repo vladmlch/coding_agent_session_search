@@ -18,16 +18,16 @@ use tracing::{debug, error, info, warn};
 use self::embedding_source::{EmbeddingMessageSource, SqliteEmbeddingSource};
 use self::existing_index::ExistingIndexState;
 use self::work_queue::{JobControl, Receiver, Sender};
-use crate::franken_sync::CancellationHandle;
-use crate::indexer::semantic::{
+use cass_indexer::indexer::semantic::{
     EmbeddingInput, SemanticIndexer, expected_vector_space_revision, message_id_from_db,
     saturating_u32_from_i64, semantic_doc_id_for_input,
 };
-use crate::search::canonicalize::embedding_passages;
-use crate::search::fastembed_embedder::FastEmbedder;
-use crate::search::semantic_manifest::TierKind;
-use crate::search::vector_index::{VectorIndex, role_code_from_str, vector_index_path};
-use crate::storage::sqlite::FrankenStorage;
+use cass_search::search::canonicalize::embedding_passages;
+use cass_search::search::fastembed_embedder::FastEmbedder;
+use cass_search::search::semantic_manifest::TierKind;
+use cass_search::search::vector_index::{VectorIndex, role_code_from_str, vector_index_path};
+use cass_storage::franken_sync::CancellationHandle;
+use cass_storage::storage::sqlite::FrankenStorage;
 
 const HASH_EMBEDDER_MODEL: &str = "hash";
 const DEFAULT_SEMANTIC_MODEL: &str = "minilm";
@@ -207,7 +207,7 @@ fn saturating_i64_from_usize(raw: usize) -> i64 {
 
 /// Prepare at most one message's bounded passages, never the whole archive.
 fn canonical_message_inputs(
-    message: &crate::storage::sqlite::MessageForEmbedding,
+    message: &cass_storage::storage::sqlite::MessageForEmbedding,
 ) -> anyhow::Result<Vec<(String, EmbeddingInput)>> {
     let Some(message_id) = message_id_from_db(message.message_id) else {
         return Ok(Vec::new());
@@ -266,7 +266,7 @@ impl EmbeddingWorker {
     fn try_acquire_archive_mutation(
         &self,
         db_path: &Path,
-    ) -> anyhow::Result<Option<crate::indexer::SearchMaintenanceMutationGuard>> {
+    ) -> anyhow::Result<Option<cass_indexer::indexer::SearchMaintenanceMutationGuard>> {
         match std::fs::metadata(db_path) {
             Ok(metadata) if !metadata.is_file() => {
                 anyhow::bail!("embedding archive target is not a regular file");
@@ -278,9 +278,11 @@ impl EmbeddingWorker {
         }
         // Match the CLI's explicit data-dir / custom --db resolution exactly,
         // including relative archive paths used by standalone worker callers.
-        let data_dir =
-            crate::resolve_data_dir(&self.maintenance_data_dir, Some(&db_path.to_path_buf()));
-        crate::indexer::try_acquire_semantic_backfill_lock(&data_dir, db_path)
+        let data_dir = cass_model::model::paths::resolve_data_dir(
+            &self.maintenance_data_dir,
+            Some(&db_path.to_path_buf()),
+        );
+        cass_indexer::indexer::try_acquire_semantic_backfill_lock(&data_dir, db_path)
     }
 
     fn is_stopping(&self) -> bool {
@@ -356,7 +358,8 @@ impl EmbeddingWorker {
 
     /// Run the worker loop (blocking). Call from a spawned thread.
     pub fn run(self) {
-        info!("Embedding worker started");
+        info!(target: "coding_agent_search::daemon::worker",
+            "Embedding worker started");
         while let Ok((msg, mut permit)) = self.receiver.recv() {
             if self.shutdown_requested.load(Ordering::SeqCst) {
                 break;
@@ -364,13 +367,15 @@ impl EmbeddingWorker {
             match msg {
                 WorkerMessage::Submit(config) => {
                     let Some(job_permit) = permit.as_ref() else {
-                        error!("embedding submission has no job ownership permit");
+                        error!(target: "coding_agent_search::daemon::worker",
+                            "embedding submission has no job ownership permit");
                         break;
                     };
                     match self.active_control.lock() {
                         Ok(mut control) => *control = Some(job_permit.control()),
                         Err(_) => {
-                            error!("embedding worker state lock poisoned");
+                            error!(target: "coding_agent_search::daemon::worker",
+                                "embedding worker state lock poisoned");
                             break;
                         }
                     }
@@ -383,9 +388,11 @@ impl EmbeddingWorker {
                     match result {
                         Ok(WorkerOperationOutcome::Completed) => {}
                         Ok(WorkerOperationOutcome::Deferred) => {
-                            debug!(db_path = %config.db_path, "Deferring embedding job behind active archive maintenance");
+                            debug!(target: "coding_agent_search::daemon::worker",
+                                db_path = %config.db_path, "Deferring embedding job behind active archive maintenance");
                             let Some(permit) = permit.take() else {
-                                error!("deferred embedding job has no ownership permit");
+                                error!(target: "coding_agent_search::daemon::worker",
+                                    "deferred embedding job has no ownership permit");
                                 break;
                             };
                             if let Err(error) = self.receiver.defer_job(
@@ -393,12 +400,14 @@ impl EmbeddingWorker {
                                 permit,
                                 MAINTENANCE_LOCK_RETRY_DELAY,
                             ) {
-                                error!(%error, "Failed to retain deferred embedding job");
+                                error!(target: "coding_agent_search::daemon::worker",
+                                    %error, "Failed to retain deferred embedding job");
                                 break;
                             }
                         }
                         Err(e) => {
-                            error!(db_path = %config.db_path, error = %e, "Embedding job failed");
+                            error!(target: "coding_agent_search::daemon::worker",
+                                db_path = %config.db_path, error = %e, "Embedding job failed");
                         }
                     }
                 }
@@ -408,28 +417,33 @@ impl EmbeddingWorker {
                     match self.cancel_in_db(&db_path, model_id.as_deref()) {
                         Ok(WorkerOperationOutcome::Completed) => {}
                         Ok(WorkerOperationOutcome::Deferred) => {
-                            debug!(%db_path, "Deferring embedding cancellation behind active archive maintenance");
+                            debug!(target: "coding_agent_search::daemon::worker",
+                                %db_path, "Deferring embedding cancellation behind active archive maintenance");
                             if let Err(error) = self.receiver.defer_cancel(
                                 db_path,
                                 model_id,
                                 MAINTENANCE_LOCK_RETRY_DELAY,
                             ) {
-                                error!(%error, "Failed to retain deferred embedding cancellation");
+                                error!(target: "coding_agent_search::daemon::worker",
+                                    %error, "Failed to retain deferred embedding cancellation");
                                 break;
                             }
                         }
                         Err(e) => {
-                            warn!(%db_path, error = %e, "Failed to cancel jobs in database");
+                            warn!(target: "coding_agent_search::daemon::worker",
+                                %db_path, error = %e, "Failed to cancel jobs in database");
                         }
                     }
                 }
                 WorkerMessage::Shutdown => {
-                    info!("Embedding worker shutting down");
+                    info!(target: "coding_agent_search::daemon::worker",
+                        "Embedding worker shutting down");
                     break;
                 }
             }
         }
-        info!("Embedding worker stopped");
+        info!(target: "coding_agent_search::daemon::worker",
+            "Embedding worker stopped");
     }
 
     /// Cancel persisted jobs without creating an archive for an absent target.
@@ -449,7 +463,8 @@ impl EmbeddingWorker {
         let Some(maintenance) = self.try_acquire_archive_mutation(Path::new(db_path))? else {
             return Ok(WorkerOperationOutcome::Deferred);
         };
-        info!(%db_path, ?model_id, "Processing embedding cancellation cleanup");
+        info!(target: "coding_agent_search::daemon::worker",
+            %db_path, ?model_id, "Processing embedding cancellation cleanup");
         let opened = {
             let _scope = self.shutdown_cancellation.enter();
             FrankenStorage::open(Path::new(db_path))
@@ -457,7 +472,8 @@ impl EmbeddingWorker {
         let storage = match opened {
             Ok(storage) => storage,
             Err(error) if self.is_stopping() => {
-                debug!(%error, "Embedding cleanup preparation stopped after storage drained");
+                debug!(target: "coding_agent_search::daemon::worker",
+                    %error, "Embedding cleanup preparation stopped after storage drained");
                 return Ok(WorkerOperationOutcome::Completed);
             }
             Err(error) => return Err(error),
@@ -496,7 +512,8 @@ impl EmbeddingWorker {
         let Some(maintenance) = self.try_acquire_archive_mutation(db_path)? else {
             return Ok(WorkerOperationOutcome::Deferred);
         };
-        info!(db_path = %config.db_path, two_tier = config.two_tier, "Processing embedding job");
+        info!(target: "coding_agent_search::daemon::worker",
+            db_path = %config.db_path, two_tier = config.two_tier, "Processing embedding job");
         let preparation_cancellation = self.preparation_cancellation()?;
         let prepared = {
             let _scope = preparation_cancellation.enter();
@@ -515,13 +532,15 @@ impl EmbeddingWorker {
             Ok(Some(prepared)) => prepared,
             Ok(None) => return Ok(WorkerOperationOutcome::Completed),
             Err(error) if self.is_stopping() || self.all_passes_cancelled() => {
-                debug!(%error, "Embedding preparation cancelled after storage drained");
+                debug!(target: "coding_agent_search::daemon::worker",
+                    %error, "Embedding preparation cancelled after storage drained");
                 return Ok(WorkerOperationOutcome::Completed);
             }
             Err(error) => return Err(error),
         };
         let total_docs = saturating_i64_from_usize(messages.total_docs());
         info!(
+            target: "coding_agent_search::daemon::worker",
             db_path = %config.db_path,
             total_docs,
             two_tier = config.two_tier,
@@ -534,7 +553,8 @@ impl EmbeddingWorker {
             }
             self.set_running_pass(&config.db_path, model_name)?;
             if self.pass_was_cancelled(model_name) {
-                info!(model = model_name, "Skipping cancelled embedding pass");
+                info!(target: "coding_agent_search::daemon::worker",
+                    model = model_name, "Skipping cancelled embedding pass");
                 continue;
             }
             let cancellation = self.model_cancellation(model_name)?;
@@ -550,7 +570,8 @@ impl EmbeddingWorker {
             let job_id = match started {
                 Ok(job_id) => job_id,
                 Err(error) if self.is_cancelled() => {
-                    debug!(model = model_name, %error, "Embedding pass start cancelled after storage drained");
+                    debug!(target: "coding_agent_search::daemon::worker",
+                        model = model_name, %error, "Embedding pass start cancelled after storage drained");
                     storage.cancel_embedding_jobs(&config.db_path, Some(model_name))?;
                     maintenance.mark_progress();
                     continue;
@@ -579,7 +600,8 @@ impl EmbeddingWorker {
             // statement has returned before any durable terminal-status update.
             let pass_result = match pass_result {
                 Err(error) if self.is_cancelled() => {
-                    debug!(model = model_name, %error, "Embedding pass cancelled after storage drained");
+                    debug!(target: "coding_agent_search::daemon::worker",
+                        model = model_name, %error, "Embedding pass cancelled after storage drained");
                     Ok(EmbeddingPassOutcome::Cancelled)
                 }
                 result => result,
@@ -587,18 +609,21 @@ impl EmbeddingWorker {
             match pass_result {
                 Ok(EmbeddingPassOutcome::Completed) => {
                     storage.complete_embedding_job(job_id)?;
-                    info!(model = model_name, "Embedding pass completed");
+                    info!(target: "coding_agent_search::daemon::worker",
+                        model = model_name, "Embedding pass completed");
                 }
                 Ok(EmbeddingPassOutcome::Cancelled) => {
                     storage.cancel_embedding_jobs(&config.db_path, Some(model_name))?;
-                    info!(model = model_name, "Embedding pass cancelled");
+                    info!(target: "coding_agent_search::daemon::worker",
+                        model = model_name, "Embedding pass cancelled");
                     // A different tier remains eligible unless the whole job
                     // was cancelled or shutdown was requested.
                 }
                 Err(e) => {
                     let err_msg = format!("{e:#}");
                     storage.fail_embedding_job(job_id, &err_msg)?;
-                    warn!(model = model_name, error = %e, "Embedding pass failed");
+                    warn!(target: "coding_agent_search::daemon::worker",
+                        model = model_name, error = %e, "Embedding pass failed");
                 }
             }
             maintenance.mark_progress();
@@ -663,7 +688,7 @@ impl EmbeddingWorker {
     fn generate_embeddings_and_save(
         &self,
         storage: &FrankenStorage,
-        messages: &[crate::storage::sqlite::MessageForEmbedding],
+        messages: &[cass_storage::storage::sqlite::MessageForEmbedding],
         model_name: &str,
         use_semantic: bool,
         job_id: i64,
@@ -720,6 +745,7 @@ impl EmbeddingWorker {
         let planned = messages.visit(&cancelled, &mut |message| {
             if message_id_from_db(message.message_id).is_none() {
                 warn!(
+                    target: "coding_agent_search::daemon::worker",
                     raw_message_id = message.message_id,
                     "Skipping message with out-of-range id during embedding"
                 );
@@ -752,6 +778,7 @@ impl EmbeddingWorker {
             storage
                 .update_job_progress(job_id, saturating_i64_from_usize(messages.total_docs()))?;
             info!(
+                target: "coding_agent_search::daemon::worker",
                 model = model_name,
                 skipped = current_doc_ids.len(),
                 "Semantic index already exactly matches the canonical database"
@@ -762,6 +789,7 @@ impl EmbeddingWorker {
         if input_count == 0 && !existing_state.path_exists {
             existing_state.ensure_current()?;
             info!(
+                target: "coding_agent_search::daemon::worker",
                 model = model_name,
                 skipped = skipped_count,
                 "No canonical documents and no semantic index to reconcile"
@@ -769,6 +797,7 @@ impl EmbeddingWorker {
             return Ok(EmbeddingPassOutcome::Completed);
         }
         info!(
+            target: "coding_agent_search::daemon::worker",
             model = model_name,
             input_count,
             skipped = skipped_count,
@@ -801,7 +830,8 @@ impl EmbeddingWorker {
                     }
                 }
                 storage.update_job_progress(job_id, completed)?;
-                debug!(job_id, completed, "Embedding progress");
+                debug!(target: "coding_agent_search::daemon::worker",
+                    job_id, completed, "Embedding progress");
                 on_progress(completed);
                 Ok(())
             };
@@ -846,7 +876,8 @@ impl EmbeddingWorker {
                 WorkerEmbedderKind::Hash => TierKind::Fast,
                 WorkerEmbedderKind::FastEmbed { .. } => TierKind::Quality,
             };
-            let db_fingerprint = crate::indexer::lexical_storage_fingerprint_for_db(db_path)?;
+            let db_fingerprint =
+                cass_indexer::indexer::lexical_storage_fingerprint_for_db(db_path)?;
             if cancelled() {
                 return Ok(EmbeddingPassOutcome::Cancelled);
             }
@@ -858,6 +889,7 @@ impl EmbeddingWorker {
                 &current_doc_ids,
             )?;
             info!(
+                target: "coding_agent_search::daemon::worker",
                 published = reconciled.record_count(),
                 "Reconciled semantic index with canonical documents"
             );
@@ -866,6 +898,7 @@ impl EmbeddingWorker {
         }
         storage.update_job_progress(job_id, saturating_i64_from_usize(messages.total_docs()))?;
         info!(
+            target: "coding_agent_search::daemon::worker",
             model = model_name,
             path = %save_path.display(),
             count = input_count,
@@ -1032,7 +1065,7 @@ mod tests {
             .unwrap();
         storage.start_embedding_job(job_id).unwrap();
 
-        let first = crate::storage::sqlite::MessageForEmbedding {
+        let first = cass_storage::storage::sqlite::MessageForEmbedding {
             message_id: 41,
             created_at: Some(1_700_000_000_000),
             agent_id: 7,
@@ -1062,7 +1095,7 @@ mod tests {
         let original_doc_id = initial.doc_id_at(0).unwrap().to_owned();
         drop(initial);
 
-        let edited = crate::storage::sqlite::MessageForEmbedding {
+        let edited = cass_storage::storage::sqlite::MessageForEmbedding {
             content: "the corrected semantic content".to_string(),
             ..first
         };
@@ -1111,10 +1144,10 @@ mod tests {
 
     #[test]
     fn gh470_daemon_passages_reconcile_tail_edits_shrink_and_unchanged() -> anyhow::Result<()> {
-        use crate::search::canonicalize::{canonicalize_for_embedding, content_hash};
-        use crate::search::embedder::Embedder;
-        use crate::search::hash_embedder::HashEmbedder;
-        use crate::search::vector_index::{SemanticDocId, parse_semantic_doc_id};
+        use cass_search::search::canonicalize::{canonicalize_for_embedding, content_hash};
+        use cass_search::search::embedder::Embedder;
+        use cass_search::search::hash_embedder::HashEmbedder;
+        use cass_search::search::vector_index::{SemanticDocId, parse_semantic_doc_id};
 
         let temp = tempfile::tempdir()?;
         let db_path = temp.path().join("archive.db");
@@ -1123,7 +1156,7 @@ mod tests {
         let (worker, _) = EmbeddingWorker::new();
         let job_id = storage.upsert_embedding_job(&db_path.to_string_lossy(), "hash", 1)?;
         storage.start_embedding_job(job_id)?;
-        let mut message = crate::storage::sqlite::MessageForEmbedding {
+        let mut message = cass_storage::storage::sqlite::MessageForEmbedding {
             message_id: 41,
             created_at: Some(1_700_000_000_000),
             agent_id: 7,
@@ -1136,7 +1169,7 @@ mod tests {
                     .repeat(100)
             ),
         };
-        let run = |message: &crate::storage::sqlite::MessageForEmbedding, path: &Path| {
+        let run = |message: &cass_storage::storage::sqlite::MessageForEmbedding, path: &Path| {
             worker.generate_embeddings_and_save(
                 &storage,
                 std::slice::from_ref(message),
@@ -1278,7 +1311,7 @@ mod tests {
         let index_path = temp.path().join("semantic");
         let (worker, _) = EmbeddingWorker::new();
         let make_message =
-            |message_id, content: String| crate::storage::sqlite::MessageForEmbedding {
+            |message_id, content: String| cass_storage::storage::sqlite::MessageForEmbedding {
                 message_id,
                 created_at: Some(1_700_000_000_000),
                 agent_id: 1,
@@ -1472,7 +1505,7 @@ mod tests {
 
     #[test]
     fn cancellation_after_embedding_last_batch_preserves_published_index() -> anyhow::Result<()> {
-        use crate::storage::sqlite::MessageForEmbedding;
+        use cass_storage::storage::sqlite::MessageForEmbedding;
         use std::cell::Cell;
 
         struct CancelAfterReplay {

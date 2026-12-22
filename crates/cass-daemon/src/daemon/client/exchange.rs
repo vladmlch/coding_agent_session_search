@@ -19,7 +19,7 @@ use crate::daemon::daemon_spawn_guard_lock_path;
 use crate::daemon::protocol::{
     ErrorCode, FramedMessage, PROTOCOL_VERSION, Request, Response, decode_message,
 };
-use crate::search::daemon_client::DaemonError;
+use cass_search::search::daemon_client::DaemonError;
 
 fn io_error(error: io::Error, phase: &str) -> DaemonError {
     let message = format!("daemon {phase}: {error}");
@@ -353,7 +353,7 @@ fn validate_inference_response(
             }
             client.validate_embedder_id(&output.model)?;
             let registered =
-                crate::search::fastembed_embedder::FastEmbedder::config_for(&output.model)
+                cass_search::search::fastembed_embedder::FastEmbedder::config_for(&output.model)
                     .map(|config| config.dimension);
             if dims
                 .zip(registered)

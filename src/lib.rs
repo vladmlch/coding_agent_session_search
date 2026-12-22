@@ -28,7 +28,7 @@ pub use cass_storage::{bookmarks, franken_sync, raw_mirror, storage};
 pub use cass_viewer_extensions::viewer_extensions;
 
 #[cfg(unix)]
-pub mod daemon;
+pub use cass_daemon::daemon;
 pub mod doctor;
 #[cfg(test)]
 mod doctor_candidate_wal_tests;

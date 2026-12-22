@@ -14,10 +14,10 @@ use super::{DaemonAttestationState, ModelDaemon};
 use crate::daemon::protocol::{
     EmbedResponse, ErrorCode, ErrorResponse, Request, RerankResponse, Response,
 };
-use crate::search::embedder::Embedder;
-use crate::search::fastembed_embedder::FastEmbedder;
-use crate::search::fastembed_reranker::FastEmbedReranker;
-use crate::search::reranker::rerank_texts;
+use cass_search::search::embedder::Embedder;
+use cass_search::search::fastembed_embedder::FastEmbedder;
+use cass_search::search::fastembed_reranker::FastEmbedReranker;
+use cass_search::search::reranker::rerank_texts;
 
 pub(super) use budget::InferenceGate;
 use budget::{Budget, collect_batches, error, plan};
@@ -268,7 +268,8 @@ fn embedding(
     // Retain one owner before observing metadata or running any chunk. Slot
     // eviction/reload may affect later requests, never the rest of this one.
     let owner = daemon.models.acquire_embedder().map_err(|source| {
-        tracing::warn!(error = %source, "Daemon embedder load failed");
+        tracing::warn!(target: "coding_agent_search::daemon::core::inference",
+            error = %source, "Daemon embedder load failed");
         error(
             ErrorCode::ModelLoadFailed,
             "native embedding model could not be loaded; check installed model assets",
@@ -304,7 +305,8 @@ fn embedding(
             )?
         } else {
             owner.embed_batch_sync(&inputs).map_err(|source| {
-                tracing::warn!(error = %source, "Daemon embedding inference failed");
+                tracing::warn!(target: "coding_agent_search::daemon::core::inference",
+                    error = %source, "Daemon embedding inference failed");
                 error(
                     ErrorCode::Internal,
                     "native embedding inference failed",
@@ -366,7 +368,8 @@ fn reranking(
     }
     budget.check()?;
     let owner = daemon.models.acquire_reranker().map_err(|source| {
-        tracing::warn!(error = %source, "Daemon reranker load failed");
+        tracing::warn!(target: "coding_agent_search::daemon::core::inference",
+            error = %source, "Daemon reranker load failed");
         error(
             ErrorCode::ModelLoadFailed,
             "native reranker could not be loaded; check installed model assets",
@@ -385,7 +388,8 @@ fn reranking(
     let scores = collect_batches(documents, &ranges, budget, |batch| {
         let documents = batch.iter().map(String::as_str).collect::<Vec<_>>();
         let scores = rerank_texts(owner.as_ref(), query, &documents).map_err(|source| {
-            tracing::warn!(error = %source, "Daemon rerank inference failed");
+            tracing::warn!(target: "coding_agent_search::daemon::core::inference",
+                error = %source, "Daemon rerank inference failed");
             error(
                 ErrorCode::Internal,
                 "native reranking inference failed",

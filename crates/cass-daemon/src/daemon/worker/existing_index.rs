@@ -44,9 +44,10 @@ impl ExistingIndexState {
             return Ok(None);
         }
         let (embedder_id, dimension) = match kind {
-            WorkerEmbedderKind::Hash => {
-                ("fnv1a-384", crate::search::hash_embedder::DEFAULT_DIMENSION)
-            }
+            WorkerEmbedderKind::Hash => (
+                "fnv1a-384",
+                cass_search::search::hash_embedder::DEFAULT_DIMENSION,
+            ),
             WorkerEmbedderKind::FastEmbed {
                 embedder_id,
                 dimension,

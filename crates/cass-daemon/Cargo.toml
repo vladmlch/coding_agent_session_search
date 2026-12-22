@@ -1,0 +1,43 @@
+[package]
+name = "cass-daemon"
+version = "0.11.0"
+edition = "2024"
+description = "CASS Wave 3.6 extracted semantic daemon crate"
+license-file = "../../LICENSE"
+publish = false
+
+[features]
+default = []
+test-support = []
+
+[dependencies]
+cass-model.workspace = true
+cass-storage.workspace = true
+cass-search.workspace = true
+cass-indexer.workspace = true
+anyhow.workspace = true
+crc32fast.workspace = true
+dotenvy.workspace = true
+frankensearch.workspace = true
+fs2.workspace = true
+hex.workspace = true
+libc.workspace = true
+parking_lot.workspace = true
+ring.workspace = true
+rmp-serde.workspace = true
+same-file.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+cass-model = { workspace = true, features = ["test-support"] }
+cass-storage = { workspace = true, features = ["test-support"] }
+cass-search = { workspace = true, features = ["test-support"] }
+cass-indexer = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

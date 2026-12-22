@@ -4,7 +4,7 @@
 use super::*;
 use crate::daemon::client::DaemonClientConfig;
 use crate::daemon::protocol::{EmbedResponse, ErrorResponse, HealthStatus, encode_message};
-use crate::search::daemon_client::DaemonClient as _;
+use cass_search::search::daemon_client::DaemonClient as _;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixListener;
 

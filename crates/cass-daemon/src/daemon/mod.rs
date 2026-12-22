@@ -357,7 +357,7 @@ pub(crate) fn initialize_daemon_attestation_authority(
 pub(crate) fn daemon_socket_endpoint_fingerprint(socket_path: &Path) -> String {
     use std::os::unix::ffi::OsStrExt as _;
 
-    let normalized = crate::normalize_path_identity(socket_path);
+    let normalized = cass_model::model::paths::normalize_path_identity(socket_path);
     let encoded = hex::encode(normalized.as_os_str().as_bytes());
     frankensearch::daemon_endpoint_fingerprint(&format!("uds-unix-hex:{encoded}"))
 }
@@ -366,11 +366,12 @@ pub(crate) fn daemon_socket_endpoint_fingerprint(socket_path: &Path) -> String {
 /// pinned authority to one socket prevents a warm daemon for another CASS
 /// archive from being mistaken for the requested channel.
 #[cfg(unix)]
-pub(crate) fn daemon_socket_path_for_data_dir(data_dir: &Path) -> PathBuf {
+#[doc(hidden)]
+pub fn daemon_socket_path_for_data_dir(data_dir: &Path) -> PathBuf {
     use sha2::{Digest as _, Sha256};
     use std::os::unix::ffi::OsStrExt as _;
 
-    let normalized = crate::normalize_path_identity(data_dir);
+    let normalized = cass_model::model::paths::normalize_path_identity(data_dir);
     let mut hasher = Sha256::new();
     hasher.update(b"cass.semantic-daemon.socket.v1");
     if let Ok(user) = dotenvy::var("USER") {
@@ -466,9 +467,10 @@ pub(crate) struct DaemonRunLockMetadata {
 /// Stable numeric identity for the currently published lexical artifact.
 /// Tantivy metadata is atomically replaced at publish; the first 64 hash bits
 /// are sufficient for runtime skew detection (this is not a security token).
-pub(crate) fn published_lexical_generation(data_dir: &Path) -> Option<u64> {
-    let index_path = crate::search::tantivy::expected_index_dir(data_dir);
-    let fingerprint = crate::search::tantivy::searchable_index_fingerprint(&index_path)
+#[doc(hidden)]
+pub fn published_lexical_generation(data_dir: &Path) -> Option<u64> {
+    let index_path = cass_search::search::tantivy::expected_index_dir(data_dir);
+    let fingerprint = cass_search::search::tantivy::searchable_index_fingerprint(&index_path)
         .ok()
         .flatten()?;
     u64::from_str_radix(fingerprint.get(..16)?, 16).ok()
@@ -612,7 +614,7 @@ mod tests {
     #[test]
     fn b7tb0_published_generation_observes_atomic_metadata_replacement() {
         let data_dir = tempfile::tempdir().expect("temp data dir");
-        let index_dir = crate::search::tantivy::expected_index_dir(data_dir.path());
+        let index_dir = cass_search::search::tantivy::expected_index_dir(data_dir.path());
         std::fs::create_dir_all(&index_dir).expect("create index fixture");
         let live_meta = index_dir.join("meta.json");
         std::fs::write(&live_meta, br#"{"segments":["old"]}"#).expect("write old metadata");

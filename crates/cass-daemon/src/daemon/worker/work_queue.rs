@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use super::{EmbeddingJobConfig, EmbeddingWorkerHandle, FastEmbedder, WorkerMessage};
-use crate::franken_sync::CancellationHandle;
+use cass_storage::franken_sync::CancellationHandle;
 
 const MAX_PENDING_JOBS: usize = 32;
 const MAX_PENDING_CANCELLATIONS: usize = 32;

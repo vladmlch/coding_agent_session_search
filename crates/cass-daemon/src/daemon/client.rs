@@ -33,7 +33,7 @@ use super::{
     daemon_socket_endpoint_fingerprint, daemon_socket_path_for_data_dir,
     load_daemon_attestation_key, published_lexical_generation,
 };
-use crate::search::daemon_client::{DaemonClient, DaemonError};
+use cass_search::search::daemon_client::{DaemonClient, DaemonError};
 
 /// Hard ceiling for the status/doctor daemon probe. The worker owns its socket
 /// and may finish after a timeout, but the diagnostic caller never waits past
@@ -370,6 +370,7 @@ impl DaemonClient for UdsDaemonClient {
 
     fn embed(&self, text: &str, request_id: &str) -> Result<Vec<f32>, DaemonError> {
         debug!(
+            target: "coding_agent_search::daemon::client",
             request_id = request_id,
             text_len = text.len(),
             "Daemon embed request"
@@ -388,6 +389,7 @@ impl DaemonClient for UdsDaemonClient {
                     return Err(DaemonError::Failed("no embeddings returned".to_string()));
                 }
                 debug!(
+                    target: "coding_agent_search::daemon::client",
                     request_id = request_id,
                     elapsed_ms = embed.elapsed_ms,
                     dimension = embed.embeddings[0].len(),
@@ -406,6 +408,7 @@ impl DaemonClient for UdsDaemonClient {
 
     fn embed_batch(&self, texts: &[&str], request_id: &str) -> Result<Vec<Vec<f32>>, DaemonError> {
         debug!(
+            target: "coding_agent_search::daemon::client",
             request_id = request_id,
             batch_size = texts.len(),
             "Daemon embed batch request"
@@ -428,6 +431,7 @@ impl DaemonClient for UdsDaemonClient {
                     )));
                 }
                 debug!(
+                    target: "coding_agent_search::daemon::client",
                     request_id = request_id,
                     elapsed_ms = embed.elapsed_ms,
                     batch_size = texts.len(),
@@ -446,6 +450,7 @@ impl DaemonClient for UdsDaemonClient {
         request_id: &str,
     ) -> Result<Vec<f32>, DaemonError> {
         debug!(
+            target: "coding_agent_search::daemon::client",
             request_id = request_id,
             query_len = query.len(),
             doc_count = documents.len(),
@@ -468,6 +473,7 @@ impl DaemonClient for UdsDaemonClient {
                     )));
                 }
                 debug!(
+                    target: "coding_agent_search::daemon::client",
                     request_id = request_id,
                     elapsed_ms = rerank.elapsed_ms,
                     doc_count = documents.len(),
@@ -487,7 +493,7 @@ impl DaemonClient for UdsDaemonClient {
 pub fn probe_daemon_runtime(
     data_dir: &Path,
     timeout: Duration,
-) -> crate::daemon_runtime_state::DaemonRuntimeDiagnostic {
+) -> cass_model::daemon_runtime_state::DaemonRuntimeDiagnostic {
     let mut config = DaemonClientConfig::from_env();
     if dotenvy::var("CASS_DAEMON_SOCKET").is_err() {
         config.socket_path = daemon_socket_path_for_data_dir(data_dir);
@@ -506,8 +512,8 @@ fn probe_daemon_runtime_with_config(
     data_dir: &Path,
     config: DaemonClientConfig,
     timeout: Duration,
-) -> crate::daemon_runtime_state::DaemonRuntimeDiagnostic {
-    use crate::daemon_runtime_state::{DaemonRuntimeDiagnostic, DaemonRuntimeObservation};
+) -> cass_model::daemon_runtime_state::DaemonRuntimeDiagnostic {
+    use cass_model::daemon_runtime_state::{DaemonRuntimeDiagnostic, DaemonRuntimeObservation};
 
     let socket_path = config.socket_path.clone();
     let run_lock_path = daemon_run_lock_path(&socket_path);
@@ -881,7 +887,7 @@ mod tests {
             candidate,
             verifier,
         )?;
-        let verified = crate::search::daemon_client::CassVerifiedDaemonEmbedder::new(
+        let verified = cass_search::search::daemon_client::CassVerifiedDaemonEmbedder::new(
             verified,
             "cass-index-id",
             "cass-model-name",
@@ -965,7 +971,7 @@ mod tests {
 
     #[test]
     fn b7tb0_runtime_probe_classifies_stale_socket_then_live_restart_without_archive_mutation() {
-        use crate::daemon_runtime_state::DaemonRuntimeState;
+        use cass_model::daemon_runtime_state::DaemonRuntimeState;
 
         let dir = tempfile::tempdir().expect("tempdir");
         let socket_path = dir.path().join("semantic.sock");
@@ -1013,7 +1019,7 @@ mod tests {
 
     #[test]
     fn b7tb0_runtime_probe_returns_partial_unresponsive_diagnostic_at_deadline() {
-        use crate::daemon_runtime_state::DaemonRuntimeState;
+        use cass_model::daemon_runtime_state::DaemonRuntimeState;
 
         let dir = tempfile::tempdir().expect("tempdir");
         let socket_path = dir.path().join("slow.sock");

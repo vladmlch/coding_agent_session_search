@@ -413,11 +413,12 @@ impl ModelDaemon {
 
     /// Spawn (or skip, with a reason) one detached incremental index pass.
     fn spawn_periodic_index(&self) {
-        use crate::indexer::{background_refresh, responsiveness};
+        use cass_indexer::indexer::{background_refresh, responsiveness};
 
         let pressure = responsiveness::machine_pressure_now();
         if pressure.severe {
             info!(
+                target: "coding_agent_search::daemon::core",
                 load_per_core = ?pressure.load_per_core,
                 psi = ?pressure.psi_cpu_some_avg10,
                 "daemon periodic index skipped: machine under severe load"
@@ -428,13 +429,14 @@ impl ModelDaemon {
             .config
             .data_dir
             .clone()
-            .unwrap_or_else(crate::default_data_dir);
+            .unwrap_or_else(cass_model::model::paths::default_data_dir);
         let db_path = data_dir.join("agent_search.db");
         // A foreground/scheduled/no-op scan may have completed since the
         // daemon's last tick without publishing a new lexical generation. The
         // canonical last_scan_ts is the authority for source-discovery age.
         if !background_refresh::source_scan_due_for_daemon(&db_path, self.config.index_interval) {
-            info!("daemon periodic index skipped: source scan is still fresh");
+            info!(target: "coding_agent_search::daemon::core",
+                "daemon periodic index skipped: source scan is still fresh");
             return;
         }
         let outcome = background_refresh::maybe_spawn_background_index_refresh(
@@ -443,7 +445,8 @@ impl ModelDaemon {
             "daemon-periodic",
             None,
         );
-        info!(?outcome, "daemon periodic index evaluated");
+        info!(target: "coding_agent_search::daemon::core",
+            ?outcome, "daemon periodic index evaluated");
     }
 
     /// Create daemon with default config and models from data directory.
@@ -532,10 +535,12 @@ impl ModelDaemon {
             Ok(thread) => {
                 *self.worker_thread.lock() = Some(thread);
                 *current = Some(handle);
-                info!("Embedding worker initialized");
+                info!(target: "coding_agent_search::daemon::core",
+                    "Embedding worker initialized");
             }
             Err(e) => {
                 error!(
+                    target: "coding_agent_search::daemon::core",
                     error = %e,
                     "Failed to spawn embedding worker - background jobs will be unavailable"
                 );
@@ -552,7 +557,8 @@ impl ModelDaemon {
         if let Some(handle) = worker_handle
             && let Err(e) = handle.shutdown()
         {
-            warn!(error = %e, "Embedding worker was already disconnected during shutdown");
+            warn!(target: "coding_agent_search::daemon::core",
+                error = %e, "Embedding worker was already disconnected during shutdown");
         }
         let thread = self.worker_thread.lock().take();
         if let Some(thread) = thread {
@@ -571,11 +577,13 @@ impl ModelDaemon {
 
     fn prewarm_models(&self) {
         use startup::WarmupStage;
-        info!("Pre-warming models while control requests remain available");
+        info!(target: "coding_agent_search::daemon::core",
+            "Pre-warming models while control requests remain available");
         startup::run_stages(&self.shutdown, |stage| match stage {
             WarmupStage::Embedder => {
                 if let Err(error) = self.models.warm_embedder() {
-                    warn!(error = %error, "Failed to pre-warm embedder");
+                    warn!(target: "coding_agent_search::daemon::core",
+                        error = %error, "Failed to pre-warm embedder");
                 }
             }
             WarmupStage::Attestation => {
@@ -583,17 +591,20 @@ impl ModelDaemon {
                 if self.models.is_ready()
                     && let Err(error) = self.initialize_attestation()
                 {
-                    warn!(error = %error, "Producer-attested daemon channel is unavailable");
+                    warn!(target: "coding_agent_search::daemon::core",
+                        error = %error, "Producer-attested daemon channel is unavailable");
                 }
             }
             WarmupStage::Reranker => {
                 if let Err(error) = self.models.warm_reranker() {
-                    warn!(error = %error, "Failed to pre-warm reranker");
+                    warn!(target: "coding_agent_search::daemon::core",
+                        error = %error, "Failed to pre-warm reranker");
                 }
             }
         });
         self.touch_activity();
         info!(
+            target: "coding_agent_search::daemon::core",
             cancelled = self.shutdown.load(Ordering::Acquire),
             "Model pre-warming finished"
         );
@@ -633,6 +644,7 @@ impl ModelDaemon {
         // Acquire exclusive lock (non-blocking to fail fast if another daemon is already running)
         if lock_file.try_lock_exclusive().is_err() {
             warn!(
+                target: "coding_agent_search::daemon::core",
                 socket = %self.config.socket_path.display(),
                 "Another daemon is already running for this socket path"
             );
@@ -653,12 +665,14 @@ impl ModelDaemon {
         // Apply resource limits
         if !self.resources.apply_nice(self.config.nice_value) {
             warn!(
+                target: "coding_agent_search::daemon::core",
                 nice = self.config.nice_value,
                 "Failed to apply configured daemon nice value"
             );
         }
         if !self.resources.apply_ionice(self.config.ionice_class) {
             warn!(
+                target: "coding_agent_search::daemon::core",
                 ionice_class = self.config.ionice_class,
                 "Failed to apply configured daemon ionice class"
             );
@@ -672,6 +686,7 @@ impl ModelDaemon {
         listener.set_nonblocking(true)?;
 
         info!(
+            target: "coding_agent_search::daemon::core",
             socket = %self.config.socket_path.display(),
             bound_socket = %bind_path.display(),
             max_connections = self.config.max_connections,
@@ -688,13 +703,15 @@ impl ModelDaemon {
             loop {
                 // Check for shutdown
                 if self.shutdown.load(Ordering::SeqCst) {
-                    info!("Shutdown requested, stopping daemon");
+                    info!(target: "coding_agent_search::daemon::core",
+                        "Shutdown requested, stopping daemon");
                     break;
                 }
 
                 // Check for idle shutdown
                 if startup.is_finished() && self.should_shutdown_idle() {
                     info!(
+                        target: "coding_agent_search::daemon::core",
                         idle_secs = self.config.idle_timeout.as_secs(),
                         "Idle timeout reached, shutting down"
                     );
@@ -705,6 +722,7 @@ impl ModelDaemon {
                 if self.memory_limit_exceeded() {
                     let memory_bytes = self.resources.memory_usage();
                     error!(
+                        target: "coding_agent_search::daemon::core",
                         memory_bytes = memory_bytes,
                         memory_limit = self.config.memory_limit,
                         "Daemon memory limit exceeded, shutting down"
@@ -720,7 +738,8 @@ impl ModelDaemon {
                         &mut lock_file,
                         self.config.served_generation,
                     ) {
-                        warn!(error = %error, "Failed to refresh daemon run-lock heartbeat");
+                        warn!(target: "coding_agent_search::daemon::core",
+                            error = %error, "Failed to refresh daemon run-lock heartbeat");
                     } else {
                         last_lock_heartbeat = Instant::now();
                     }
@@ -751,6 +770,7 @@ impl ModelDaemon {
                         if active >= self.config.max_connections as u64 {
                             self.active_connections.fetch_sub(1, Ordering::SeqCst);
                             warn!(
+                                target: "coding_agent_search::daemon::core",
                                 active = active,
                                 max = self.config.max_connections,
                                 "Max connections reached, rejecting"
@@ -761,7 +781,8 @@ impl ModelDaemon {
                         self.touch_activity();
                         s.spawn(move || {
                             if let Err(e) = self.handle_connection(stream) {
-                                debug!(error = %e, "Connection error");
+                                debug!(target: "coding_agent_search::daemon::core",
+                                    error = %e, "Connection error");
                             }
                             self.active_connections.fetch_sub(1, Ordering::SeqCst);
                         });
@@ -771,7 +792,8 @@ impl ModelDaemon {
                         std::thread::sleep(Duration::from_millis(10));
                     }
                     Err(e) => {
-                        error!(error = %e, "Accept error");
+                        error!(target: "coding_agent_search::daemon::core",
+                            error = %e, "Accept error");
                         std::thread::sleep(Duration::from_millis(100));
                     }
                 }
@@ -790,7 +812,7 @@ impl ModelDaemon {
         // Cleanup only after the owned worker has stopped writing.
         cleanup_bound_socket(&public_path, &bind_path);
 
-        info!("Daemon stopped");
+        info!(target: "coding_agent_search::daemon::core", "Daemon stopped");
         serving_result.and(worker_result)
     }
 
@@ -808,6 +830,7 @@ impl ModelDaemon {
             let len = u32::from_be_bytes(len_buf) as usize;
             if len == 0 || len > MAX_FRAME_BYTES {
                 warn!(
+                    target: "coding_agent_search::daemon::core",
                     len = len,
                     "Invalid request frame length (expected 1..=10 MiB), closing connection"
                 );
@@ -835,6 +858,7 @@ impl ModelDaemon {
                 Ok(msg) => {
                     if msg.version != PROTOCOL_VERSION {
                         warn!(
+                            target: "coding_agent_search::daemon::core",
                             request_version = msg.version,
                             expected_version = PROTOCOL_VERSION,
                             request_id = %msg.request_id,
@@ -861,7 +885,8 @@ impl ModelDaemon {
                     }
                 }
                 Err(e) => {
-                    warn!(error = %e, "Failed to decode request");
+                    warn!(target: "coding_agent_search::daemon::core",
+                        error = %e, "Failed to decode request");
                     FramedMessage::new(
                         "error",
                         Response::Error(ErrorResponse {
@@ -988,7 +1013,8 @@ impl ModelDaemon {
             }
 
             Request::Shutdown => {
-                info!(request_id = %request_id, "Shutdown requested");
+                info!(target: "coding_agent_search::daemon::core",
+                    request_id = %request_id, "Shutdown requested");
                 self.request_shutdown();
                 Response::Shutdown {
                     message: "daemon shutting down".to_string(),
@@ -1004,7 +1030,8 @@ impl ModelDaemon {
         if let Some(handle) = worker_handle
             && let Err(error) = handle.shutdown()
         {
-            warn!(error = %error, "Embedding worker shutdown notification failed");
+            warn!(target: "coding_agent_search::daemon::core",
+                error = %error, "Embedding worker shutdown notification failed");
         }
     }
 }
@@ -1138,7 +1165,8 @@ mod tests {
     }
 
     fn test_data_dir() -> PathBuf {
-        crate::subsystem_coverage_matrix::workspace_paths::workspace_root().join("tests/fixtures")
+        cass_model::subsystem_coverage_matrix::workspace_paths::workspace_root()
+            .join("tests/fixtures")
     }
 
     #[test]

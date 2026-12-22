@@ -15,12 +15,12 @@ use std::sync::Arc;
 use tracing::{info, warn};
 
 use super::protocol::ModelInfo;
-use crate::search::embedder::{Embedder, EmbedderError, EmbedderResult};
-use crate::search::fastembed_embedder::FastEmbedder;
-use crate::search::fastembed_reranker::FastEmbedReranker;
+use cass_search::search::embedder::{Embedder, EmbedderError, EmbedderResult};
+use cass_search::search::fastembed_embedder::FastEmbedder;
+use cass_search::search::fastembed_reranker::FastEmbedReranker;
 #[cfg(test)]
-use crate::search::reranker::RerankerError;
-use crate::search::reranker::{Reranker, RerankerResult, rerank_texts};
+use cass_search::search::reranker::RerankerError;
+use cass_search::search::reranker::{Reranker, RerankerResult, rerank_texts};
 use frankensearch::ModelCategory;
 use frankensearch::core::EmbeddingIdentityBundleV1;
 use slot::ModelSlot;
@@ -36,8 +36,8 @@ pub struct ModelManager {
 impl ModelManager {
     /// Create a new model manager with the given data directory.
     pub fn new(data_dir: &Path) -> Self {
-        let policy = crate::search::policy::SemanticPolicy::resolve(
-            &crate::search::policy::CliSemanticOverrides::default(),
+        let policy = cass_search::search::policy::SemanticPolicy::resolve(
+            &cass_search::search::policy::CliSemanticOverrides::default(),
         );
         Self::new_for_embedder(data_dir, &policy.quality_tier_embedder)
     }
@@ -165,16 +165,19 @@ impl ModelManager {
                     model: self.embedder_registry_name.clone(),
                     reason: "registered embedder has no model directory mapping".to_owned(),
                 })?;
-            info!(embedder = self.embedder_registry_name, model_dir = %model_dir.display(),
+            info!(target: "coding_agent_search::daemon::models",
+                embedder = self.embedder_registry_name, model_dir = %model_dir.display(),
                 "Loading embedder");
             let model = FastEmbedder::load_by_name(&self.data_dir, &self.embedder_registry_name)
                 .map_err(|error| {
-                    warn!(registry_name = self.embedder_registry_name, error = %error,
+                    warn!(target: "coding_agent_search::daemon::models",
+                        registry_name = self.embedder_registry_name, error = %error,
                         "Failed to load semantic embedder");
                     error
                 })?;
             let name = model.model_name().to_owned();
             info!(
+                target: "coding_agent_search::daemon::models",
                 registry_name = self.embedder_registry_name,
                 id = model.id(),
                 dimension = model.dimension(),
@@ -192,12 +195,15 @@ impl ModelManager {
     pub(super) fn acquire_reranker(&self) -> RerankerResult<Arc<dyn Reranker>> {
         self.reranker.acquire_with(|| {
             let model_dir = FastEmbedReranker::default_model_dir(&self.data_dir);
-            info!(model_dir = %model_dir.display(), "Loading reranker");
+            info!(target: "coding_agent_search::daemon::models",
+                model_dir = %model_dir.display(), "Loading reranker");
             let model = FastEmbedReranker::load_from_dir(&model_dir).map_err(|error| {
-                warn!(error = %error, "Failed to load reranker, reranking unavailable");
+                warn!(target: "coding_agent_search::daemon::models",
+                    error = %error, "Failed to load reranker, reranking unavailable");
                 error
             })?;
-            info!(id = model.id(), "Reranker loaded");
+            info!(target: "coding_agent_search::daemon::models",
+                id = model.id(), "Reranker loaded");
             Ok((
                 Arc::new(model) as Arc<dyn Reranker>,
                 "ms-marco-MiniLM-L-6-v2".to_owned(),
@@ -228,7 +234,8 @@ impl ModelManager {
     pub fn unload_all(&self) {
         self.embedder.unload();
         self.reranker.unload();
-        info!("All models unloaded");
+        info!(target: "coding_agent_search::daemon::models",
+            "All models unloaded");
     }
 }
 
@@ -237,12 +244,13 @@ mod tests {
     use super::*;
 
     fn test_data_dir() -> PathBuf {
-        crate::subsystem_coverage_matrix::workspace_paths::workspace_root().join("tests/fixtures")
+        cass_model::subsystem_coverage_matrix::workspace_paths::workspace_root()
+            .join("tests/fixtures")
     }
 
     #[allow(dead_code)]
     fn model_fixture_dir() -> PathBuf {
-        crate::subsystem_coverage_matrix::workspace_paths::workspace_root()
+        cass_model::subsystem_coverage_matrix::workspace_paths::workspace_root()
             .join("tests/fixtures/models/xenova-paraphrase-minilm-l3-v2-int8")
     }
 

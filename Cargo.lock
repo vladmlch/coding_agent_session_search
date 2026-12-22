@@ -546,6 +546,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-daemon"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "cass-indexer",
+ "cass-model",
+ "cass-search",
+ "cass-storage",
+ "crc32fast",
+ "dotenvy",
+ "frankensearch",
+ "fs2",
+ "hex",
+ "libc",
+ "parking_lot",
+ "ring",
+ "rmp-serde",
+ "same-file",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "cass-export"
 version = "0.11.0"
 dependencies = [
@@ -1030,6 +1057,7 @@ dependencies = [
  "bytemuck",
  "cass-archive",
  "cass-connectors",
+ "cass-daemon",
  "cass-export",
  "cass-indexer",
  "cass-model",

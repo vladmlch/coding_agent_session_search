@@ -11,7 +11,7 @@ use crate::daemon::protocol::{
     EmbeddingJobDetail, EmbeddingJobInfo, ErrorCode, ErrorResponse, Response,
 };
 use crate::daemon::worker::{EmbeddingJobConfig, EmbeddingWorkerHandle};
-use crate::franken_sync::{
+use cass_storage::franken_sync::{
     compat::{ConnectionExt, OpenFlags, RowExt, open_with_flags},
     params,
 };
@@ -109,7 +109,8 @@ pub(super) fn status(db_path: &str) -> Response {
             );
         }
         Err(source) => {
-            tracing::warn!(error = %source, "Cannot inspect embedding job status target");
+            tracing::warn!(target: "coding_agent_search::daemon::core::job_requests",
+                error = %source, "Cannot inspect embedding job status target");
             return error(
                 ErrorCode::Internal,
                 "could not inspect job status database",
@@ -120,7 +121,8 @@ pub(super) fn status(db_path: &str) -> Response {
     match read_status(db_path) {
         Ok(jobs) => Response::JobStatus(EmbeddingJobInfo { jobs }),
         Err(source) => {
-            tracing::warn!(error = %source, "Cannot read bounded embedding job status");
+            tracing::warn!(target: "coding_agent_search::daemon::core::job_requests",
+                error = %source, "Cannot read bounded embedding job status");
             error(
                 ErrorCode::Internal,
                 format!("could not read job status: {source}"),
@@ -180,7 +182,7 @@ fn read_status(db_path: &str) -> anyhow::Result<Vec<EmbeddingJobDetail>> {
 mod tests {
     use super::*;
     use crate::daemon::worker::EmbeddingWorker;
-    use crate::franken_sync::Connection;
+    use cass_storage::franken_sync::Connection;
 
     fn config(db_path: String, index_path: String) -> EmbeddingJobConfig {
         EmbeddingJobConfig {
