@@ -13,7 +13,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use cass_storage::franken_sync::compat::RowExt;
 use cass_storage::franken_sync::{Connection, FrankenError, SqliteValue};
-use cass_storage::storage::sqlite::{CURRENT_SCHEMA_VERSION, SqliteStorage};
+use cass_storage::storage::sqlite::{
+    CURRENT_SCHEMA_VERSION, FTS_INDEXABLE_MESSAGE_COUNT_SQL, FTS5_REGISTER_SQL, SqliteStorage,
+};
 
 use super::codec::{self, Cell, Completion, Header, Record, Table, Validator};
 use super::export::{self, DestinationLock};
@@ -578,6 +580,50 @@ pub fn import_file(
     Ok((header, completion))
 }
 
+/// Populate the derived canonical FTS shadow from the canonical rows just
+/// replayed. `fts_messages` and its shadows are deliberately outside the
+/// logical archive's canonical digest, so this derived write cannot alter the
+/// digest contract — but it makes the restored health markers truthful instead
+/// of leaving an empty shadow beside their watermarks.
+fn rebuild_derived_fts_messages(connection: &Connection) -> Result<()> {
+    connection.execute(FTS5_REGISTER_SQL).map_err(|error| {
+        super::database_failure("cannot create the derived restore FTS shadow", error)
+    })?;
+    connection
+        .execute(
+            "INSERT INTO fts_messages(rowid, content, title)              SELECT m.id, m.content, COALESCE(c.title, '')              FROM messages m              INNER JOIN conversations c ON c.id = m.conversation_id              ORDER BY m.id",
+        )
+        .map_err(|error| {
+            super::database_failure(
+                "cannot populate the derived restore FTS shadow from canonical messages",
+                error,
+            )
+        })?;
+    let indexable: i64 = connection
+        .query_row(FTS_INDEXABLE_MESSAGE_COUNT_SQL)
+        .and_then(|row| row.get_typed(0))
+        .map_err(|error| {
+            super::database_failure(
+                "cannot count canonical restore messages for FTS parity",
+                error,
+            )
+        })?;
+    let indexed: i64 = connection
+        .query_row("SELECT COUNT(*) FROM fts_messages_docsize")
+        .and_then(|row| row.get_typed(0))
+        .map_err(|error| {
+            super::database_failure("cannot count restored FTS rows for parity", error)
+        })?;
+    ensure!(
+        indexed == indexable,
+        "restored FTS cardinality mismatch: {indexed} indexed rows for {indexable} canonical messages"
+    );
+    connection
+        .execute("INSERT INTO fts_messages(fts_messages) VALUES('integrity-check')")
+        .map_err(|error| super::database_failure("cannot verify the restored FTS shadow", error))?;
+    Ok(())
+}
+
 /// Copy the private, committed replay state through `VACUUM INTO` (`backup_exact_to`),
 /// producing a single-file DELETE-mode image without sidecars. The replay's
 /// WAL/journal names must never be moved into the publication.
@@ -726,6 +772,7 @@ fn import_open_file(
     // Bind the replay to its inspection before materialization or publication.
     require_inspected_receipt(&result, inspected)?;
     verify_schema_authority(&connection, &result.0.storage_schema_version)?;
+    rebuild_derived_fts_messages(&connection)?;
     // restore() has verified the complete input and committed every private
     // batch. The engine backup checkpoints this private writer before copying
     // its verified image; it must not run on the user's live source database.

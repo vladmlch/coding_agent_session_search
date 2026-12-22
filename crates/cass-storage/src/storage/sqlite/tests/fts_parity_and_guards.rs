@@ -1018,3 +1018,33 @@ fn autocommit_retain_disable_fails_closed_when_no_pragma_works() {
         "error should preserve attempted PRAGMAs for diagnostics: {message}"
     );
 }
+
+#[test]
+fn fallback_health_markers_do_not_trust_an_empty_or_short_shadow() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("fts-marker-cardinality.db");
+    let storage = FrankenStorage::open(&db_path).unwrap();
+    seed_atomic_fts_rebuild_fixture(&storage);
+    storage.record_fts_franken_rebuild_generation().unwrap();
+    storage
+        .record_search_fallback_fts_archive_fingerprint("cardinality-check")
+        .unwrap();
+    assert!(
+        storage
+            .fallback_fts_is_known_healthy_for_archive_fingerprint("cardinality-check")
+            .unwrap(),
+        "healthy parity control should trust matching markers"
+    );
+
+    storage
+        .raw()
+        .execute_compat("DELETE FROM fts_messages_docsize", fparams![])
+        .unwrap();
+    assert_eq!(storage.count_fts_indexable_messages().unwrap(), 1);
+    assert!(
+        !storage
+            .fallback_fts_is_known_healthy_for_archive_fingerprint("cardinality-check")
+            .unwrap(),
+        "imported-marker replay must fail closed when canonical rows have no FTS rows"
+    );
+}

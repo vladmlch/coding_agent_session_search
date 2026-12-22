@@ -630,6 +630,27 @@ fn populated_canonical_archive_preserves_provider_messages_and_provenance() {
     storage
         .insert_conversation_tree(agent_id, None, &conversation)
         .unwrap();
+    // Logical export intentionally carries health-marker meta rows verbatim:
+    // they are canonical input to the archive digest even though the derived
+    // FTS shadow they describe is omitted from the archive.
+    for (key, value) in [
+        ("fts_frankensqlite_rebuild_generation", "1"),
+        (
+            "fts_frankensqlite_archive_fingerprint",
+            "archive-fingerprint-for-import-test",
+        ),
+    ] {
+        storage
+            .raw()
+            .execute_with_params(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+                &[
+                    SqliteValue::Text(key.to_owned()),
+                    SqliteValue::Text(value.to_owned()),
+                ],
+            )
+            .unwrap();
+    }
     drop(storage);
     let archive = root.path().join("history.jsonl");
     let before = export::export_file(&source, &archive, "restore-test".to_owned()).unwrap();
@@ -654,8 +675,58 @@ fn populated_canonical_archive_preserves_provider_messages_and_provenance() {
         row.get_typed::<String>(3).unwrap(),
         "private δ message\nline two"
     );
+    let indexed_rows = reader
+        .query_row("SELECT COUNT(*) FROM fts_messages_docsize")
+        .unwrap()
+        .get_typed::<i64>(0)
+        .unwrap();
+    assert_eq!(
+        indexed_rows, 1,
+        "import must materialize the derived FTS rows"
+    );
+    let matching_rows = reader
+        .query_row("SELECT COUNT(*) FROM fts_messages WHERE fts_messages MATCH 'private'")
+        .unwrap()
+        .get_typed::<i64>(0)
+        .unwrap();
+    assert_eq!(matching_rows, 1, "restored FTS rows must be searchable");
     reader.execute("ROLLBACK").unwrap();
     reader.close_without_checkpoint().unwrap();
+
+    let imported_storage = SqliteStorage::open(&target).unwrap();
+    let parity = imported_storage
+        .inspect_search_fallback_fts_parity()
+        .unwrap();
+    assert_eq!(
+        parity.status,
+        cass_storage::storage::sqlite::FtsShadowParityStatus::Healthy,
+        "imported archive must pass full FTS parity inspection: {parity:?}"
+    );
+    assert!(
+        imported_storage
+            .fallback_fts_is_known_healthy_for_archive_fingerprint(
+                "archive-fingerprint-for-import-test"
+            )
+            .unwrap(),
+        "cardinality-aware health validation must trust the populated shadow"
+    );
+    drop(imported_storage);
+
+    let reexported = root.path().join("reexported.jsonl");
+    let reexported_receipt =
+        export::export_file(&target, &reexported, "restore-test".to_owned()).unwrap();
+    assert_eq!(
+        before.1.content_sha256.as_str(),
+        reexported_receipt.1.content_sha256.as_str(),
+        "derived FTS population must not alter the canonical archive digest"
+    );
+    let (_, completion, created) =
+        import_file_with_policy(&archive, &target, "restore-test", true).unwrap();
+    assert!(
+        !created,
+        "an identical populated restore must reuse the destination"
+    );
+    assert_eq!(completion, before.1);
 }
 
 #[test]

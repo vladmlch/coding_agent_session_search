@@ -324,13 +324,30 @@ impl FrankenStorage {
         &self,
         archive_fingerprint: &str,
     ) -> Result<bool> {
-        Ok(
-            self.read_fts_franken_rebuild_generation()? == Some(FTS_FRANKEN_REBUILD_GENERATION)
-                && self
-                    .read_fts_franken_rebuild_archive_fingerprint()?
-                    .as_deref()
-                    == Some(archive_fingerprint),
-        )
+        let markers_match = self.read_fts_franken_rebuild_generation()?
+            == Some(FTS_FRANKEN_REBUILD_GENERATION)
+            && self
+                .read_fts_franken_rebuild_archive_fingerprint()?
+                .as_deref()
+                == Some(archive_fingerprint);
+        if !markers_match {
+            return Ok(false);
+        }
+
+        // Imported logical archives historically carried these health markers
+        // while their derived FTS shadow was empty. Markers are only useful
+        // when the shadow's cardinality still matches the canonical corpus;
+        // exact row-identity parity remains the job of the full inspection.
+        let indexable = self.count_fts_indexable_messages()?;
+        let indexed = match self.conn.query_row_map(
+            "SELECT COUNT(*) FROM fts_messages_docsize",
+            fparams![],
+            |row| row.get_typed::<i64>(0),
+        ) {
+            Ok(count) => count,
+            Err(_) => return Ok(false),
+        };
+        Ok(indexed == indexable)
     }
 
     pub fn record_search_fallback_fts_archive_fingerprint(
