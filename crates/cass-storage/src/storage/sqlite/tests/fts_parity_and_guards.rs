@@ -683,27 +683,32 @@ fn fts_shadow_parity_intersection_matches_exact_merge_for_excess_and_divergence(
 }
 
 #[test]
-fn conversation_tail_ended_at_candidate_uses_latest_known_end() {
+fn conversation_tail_ended_at_candidate_after_insert_uses_latest_admitted_end() {
     let mut later_conversation_end = frontier_test_conversation(&[(0, Some(100)), (1, Some(110))]);
     later_conversation_end.ended_at = Some(250);
     assert_eq!(
-        conversation_tail_ended_at_candidate(&later_conversation_end),
+        conversation_tail_ended_at_candidate_after_insert(&later_conversation_end, Some(110)),
         Some(250),
-        "conversation-level ended_at can be later than the final message timestamp"
+        "conversation-level ended_at can be later than the final admitted message timestamp"
     );
 
     let mut later_message_end = frontier_test_conversation(&[(0, Some(100)), (1, Some(300))]);
     later_message_end.ended_at = Some(250);
     assert_eq!(
-        conversation_tail_ended_at_candidate(&later_message_end),
+        conversation_tail_ended_at_candidate_after_insert(&later_message_end, Some(300)),
         Some(300),
-        "message timestamps can be later than a stale conversation-level ended_at"
+        "admitted message timestamps can be later than a stale conversation-level ended_at"
+    );
+    assert_eq!(
+        conversation_tail_ended_at_candidate_after_insert(&later_message_end, None),
+        Some(250),
+        "planned messages that were not inserted must not contribute their timestamps"
     );
 
     let mut no_message_timestamps = frontier_test_conversation(&[(0, None), (1, None)]);
     no_message_timestamps.ended_at = Some(200);
     assert_eq!(
-        conversation_tail_ended_at_candidate(&no_message_timestamps),
+        conversation_tail_ended_at_candidate_after_insert(&no_message_timestamps, None),
         Some(200)
     );
 }

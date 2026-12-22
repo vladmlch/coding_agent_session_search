@@ -630,16 +630,23 @@ pub(super) fn conversation_tail_state(conv: &Conversation) -> (Option<i64>, Opti
     )
 }
 
-pub(super) fn conversation_tail_ended_at_candidate(conv: &Conversation) -> Option<i64> {
-    let max_message_created_at = conv.messages.iter().filter_map(|msg| msg.created_at).max();
-    max_message_created_at.max(conv.ended_at)
+pub(super) fn conversation_tail_ended_at_candidate_after_insert(
+    conv: &Conversation,
+    inserted_last_message_created_at: Option<i64>,
+) -> Option<i64> {
+    inserted_last_message_created_at.max(conv.ended_at)
 }
 
-pub(super) fn borrowed_messages_tail_state(messages: &[&Message]) -> (Option<i64>, Option<i64>) {
-    (
-        messages.iter().map(|msg| msg.idx).max(),
-        messages.iter().filter_map(|msg| msg.created_at).max(),
-    )
+pub(super) fn inserted_messages_tail_state<'a>(
+    messages: impl IntoIterator<Item = &'a Message>,
+) -> (Option<i64>, Option<i64>) {
+    let mut last_idx = None;
+    let mut last_created_at = None;
+    for msg in messages {
+        last_idx = last_idx.max(Some(msg.idx));
+        last_created_at = last_created_at.max(msg.created_at);
+    }
+    (last_idx, last_created_at)
 }
 
 pub(super) fn role_from_str(role: &str) -> MessageRole {

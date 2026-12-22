@@ -14,11 +14,11 @@ use super::fts_rebuild::{
 use super::reconcile_and_codebuff::InsertConversationTreePerfProfile;
 use super::reconcile_and_codebuff::{
     ExistingConversationNewMessages, ExistingConversationTailState, InsertOutcome,
-    MessageReplayFingerprintSet, borrowed_messages_tail_state,
-    collect_new_messages_for_existing_conversation, conversation_effective_started_at,
-    conversation_external_lookup_key_for_conv, conversation_tail_ended_at_candidate,
-    franken_reconcile_native_message_indices, franken_reconcile_provider_workspace,
-    message_merge_fingerprint, message_replay_parts,
+    MessageReplayFingerprintSet, collect_new_messages_for_existing_conversation,
+    conversation_effective_started_at, conversation_external_lookup_key_for_conv,
+    conversation_tail_ended_at_candidate_after_insert, franken_reconcile_native_message_indices,
+    franken_reconcile_provider_workspace, inserted_messages_tail_state, message_merge_fingerprint,
+    message_replay_parts,
 };
 use super::storage_core::FrankenStorage;
 use super::tx_analytics_rollups::{
@@ -149,14 +149,15 @@ impl FrankenStorage {
                     &mut existing_replay_fingerprints,
                     "skipping replay-equivalent recovered message with shifted idx",
                 );
-                let (inserted_last_idx, inserted_last_created_at) =
-                    borrowed_messages_tail_state(&new_messages);
                 let mut inserted_indices = Vec::new();
                 let mut fts_entries = Vec::new();
                 let mut fts_pending_chars = 0usize;
                 let mut _fts_inserted_total = 0usize;
                 let inserted_messages =
                     franken_append_insert_new_messages(&tx, existing_id, &new_messages, conv)?;
+                let (inserted_last_idx, inserted_last_created_at) = inserted_messages_tail_state(
+                    inserted_messages.iter().map(|(_, msg)| *msg),
+                );
                 let inserted_chars = inserted_messages
                     .iter()
                     .map(|(_, msg)| msg.content.len() as i64)
@@ -202,7 +203,10 @@ impl FrankenStorage {
                     )?;
                 }
 
-                let conv_last_ts = conversation_tail_ended_at_candidate(conv);
+                let conv_last_ts = conversation_tail_ended_at_candidate_after_insert(
+                    conv,
+                    inserted_last_created_at,
+                );
                 franken_update_conversation_tail_state(
                     &tx,
                     existing_id,
@@ -626,9 +630,6 @@ impl FrankenStorage {
         let mut fts_entries = Vec::new();
         let mut fts_pending_chars = 0usize;
         let mut fts_inserted_total = 0usize;
-        let (inserted_last_idx, inserted_last_created_at) =
-            borrowed_messages_tail_state(&new_messages);
-
         let message_insert_start = Instant::now();
         let inserted_message_ids = franken_append_insert_new_messages_with_profile(
             &tx,
@@ -637,6 +638,8 @@ impl FrankenStorage {
             &mut profile.message_insert_breakdown,
         )?;
         profile.message_insert_duration += message_insert_start.elapsed();
+        let (inserted_last_idx, inserted_last_created_at) =
+            inserted_messages_tail_state(new_messages.iter().copied());
 
         for (msg_id, msg) in inserted_message_ids.into_iter().zip(new_messages) {
             let snippet_insert_start = Instant::now();
@@ -695,11 +698,16 @@ impl FrankenStorage {
             if let (Some(last_message_idx), Some(last_message_created_at)) =
                 (inserted_last_idx, inserted_last_created_at)
             {
-                if append_tail_ended_at.is_none_or(|ended_at| ended_at <= last_message_created_at) {
+                let ended_at_candidate = conversation_tail_ended_at_candidate_after_insert(
+                    conv,
+                    Some(last_message_created_at),
+                )
+                .unwrap_or(last_message_created_at);
+                if append_tail_ended_at.is_none_or(|ended_at| ended_at <= ended_at_candidate) {
                     franken_set_conversation_tail_state_after_append(
                         &tx,
                         existing_id,
-                        last_message_created_at,
+                        ended_at_candidate,
                         last_message_idx,
                         last_message_created_at,
                     )?;
@@ -708,14 +716,27 @@ impl FrankenStorage {
                     franken_update_conversation_tail_state(
                         &tx,
                         existing_id,
-                        Some(last_message_created_at),
+                        Some(ended_at_candidate),
                         inserted_last_idx,
                         inserted_last_created_at,
                     )?;
                 }
+            } else if let Some(ended_at_candidate) =
+                conversation_tail_ended_at_candidate_after_insert(conv, None)
+            {
+                franken_update_conversation_tail_state(
+                    &tx,
+                    existing_id,
+                    Some(ended_at_candidate),
+                    None,
+                    None,
+                )?;
             }
         } else {
-            let conv_last_ts = conversation_tail_ended_at_candidate(conv);
+            let conv_last_ts = conversation_tail_ended_at_candidate_after_insert(
+                conv,
+                inserted_last_created_at,
+            );
             franken_update_conversation_tail_state(
                 &tx,
                 existing_id,
@@ -728,7 +749,6 @@ impl FrankenStorage {
             &tx,
             agent_id,
             conv,
-            used_append_tail_plan,
             exact_append_tail_set,
             inserted_last_idx,
             inserted_last_created_at,
@@ -815,10 +835,11 @@ impl FrankenStorage {
         let mut fts_entries = Vec::new();
         let mut fts_pending_chars = 0usize;
         let mut _fts_inserted_total = 0usize;
-        let (inserted_last_idx, inserted_last_created_at) =
-            borrowed_messages_tail_state(&new_messages);
         let inserted_messages =
             franken_append_insert_new_messages(tx, conversation_id, &new_messages, conv)?;
+        let (inserted_last_idx, inserted_last_created_at) = inserted_messages_tail_state(
+            inserted_messages.iter().map(|(_, msg)| *msg),
+        );
         let inserted_chars = inserted_messages
             .iter()
             .map(|(_, msg)| msg.content.len() as i64)
@@ -869,11 +890,16 @@ impl FrankenStorage {
             if let (Some(last_message_idx), Some(last_message_created_at)) =
                 (inserted_last_idx, inserted_last_created_at)
             {
-                if append_tail_ended_at.is_none_or(|ended_at| ended_at <= last_message_created_at) {
+                let ended_at_candidate = conversation_tail_ended_at_candidate_after_insert(
+                    conv,
+                    Some(last_message_created_at),
+                )
+                .unwrap_or(last_message_created_at);
+                if append_tail_ended_at.is_none_or(|ended_at| ended_at <= ended_at_candidate) {
                     franken_set_conversation_tail_state_after_append(
                         tx,
                         conversation_id,
-                        last_message_created_at,
+                        ended_at_candidate,
                         last_message_idx,
                         last_message_created_at,
                     )?;
@@ -882,14 +908,27 @@ impl FrankenStorage {
                     franken_update_conversation_tail_state(
                         tx,
                         conversation_id,
-                        Some(last_message_created_at),
+                        Some(ended_at_candidate),
                         inserted_last_idx,
                         inserted_last_created_at,
                     )?;
                 }
+            } else if let Some(ended_at_candidate) =
+                conversation_tail_ended_at_candidate_after_insert(conv, None)
+            {
+                franken_update_conversation_tail_state(
+                    tx,
+                    conversation_id,
+                    Some(ended_at_candidate),
+                    None,
+                    None,
+                )?;
             }
         } else {
-            let conv_last_ts = conversation_tail_ended_at_candidate(conv);
+            let conv_last_ts = conversation_tail_ended_at_candidate_after_insert(
+                conv,
+                inserted_last_created_at,
+            );
             franken_update_conversation_tail_state(
                 tx,
                 conversation_id,
@@ -902,7 +941,6 @@ impl FrankenStorage {
             tx,
             agent_id,
             conv,
-            used_append_tail_plan,
             exact_append_tail_set,
             inserted_last_idx,
             inserted_last_created_at,
