@@ -191,6 +191,20 @@ fn restoring_checkpoint_allows_a_new_approval_without_rewriting_live_data() -> R
     Ok(())
 }
 
+#[test]
+fn index_run_lock_drop_explicitly_releases_despite_inherited_duplicate() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let lock_path = temp.path().join("index-run.lock");
+    let guard = IndexRunLock::acquire(&lock_path)?;
+    let inherited_duplicate = guard.0.try_clone()?;
+    assert!(lock_file(&lock_path).is_err());
+    drop(guard);
+    let reacquired = IndexRunLock::acquire(&lock_path)?;
+    drop(reacquired);
+    drop(inherited_duplicate);
+    Ok(())
+}
+
 fn setup_wal(data: &Path) -> Result<(PathBuf, PathBuf, Vec<u8>)> {
     let (indexer, mut manifest, live, _) = setup(data)?;
     // Keep one appended record below the default 10% compaction ratio, so

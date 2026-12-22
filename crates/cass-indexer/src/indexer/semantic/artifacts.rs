@@ -54,10 +54,28 @@ pub struct BackfillArtifactReclaimReport {
 /// file is truncated or unlinked; stale metadata/PIDs do not prove ownership.
 pub fn reclaim_backfill_artifacts(data_dir: &Path) -> Result<BackfillArtifactReclaimReport> {
     fs::create_dir_all(data_dir)?;
-    let _index_lock = lock_file(&data_dir.join("index-run.lock"))
+    let _index_lock = IndexRunLock::acquire(&data_dir.join("index-run.lock"))
         .context("cannot reclaim semantic artifacts while an index writer is active")?;
     let artifacts = BackfillArtifacts::lock(data_dir)?;
     artifacts.sweep(None, None)
+}
+
+struct IndexRunLock(File);
+
+impl IndexRunLock {
+    fn acquire(path: &Path) -> Result<Self> {
+        lock_file(path).map(Self)
+    }
+}
+
+impl Drop for IndexRunLock {
+    fn drop(&mut self) {
+        // Match the artifact lease: an explicitly unlocked flock does not wait
+        // for an inherited duplicate descriptor to finish a concurrent exec.
+        if let Err(error) = fs2::FileExt::unlock(&self.0) {
+            tracing::warn!(target: "coding_agent_search::indexer::semantic::artifacts", %error, "failed to explicitly release index-run inspection lease");
+        }
+    }
 }
 
 /// A caller prepared a backfill against ownership/cursor state that is no

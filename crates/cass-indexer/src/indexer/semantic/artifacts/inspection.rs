@@ -70,7 +70,7 @@ pub fn apply_backfill_artifact_plan(
     artifacts.remove_candidates(candidates)
 }
 
-fn maintenance_locks(data_dir: &Path) -> Result<(File, BackfillArtifacts)> {
+fn maintenance_locks(data_dir: &Path) -> Result<(IndexRunLock, BackfillArtifacts)> {
     let data_dir = data_dir
         .canonicalize()
         .context("recovery requires an existing data directory")?;
@@ -82,7 +82,7 @@ fn maintenance_locks(data_dir: &Path) -> Result<(File, BackfillArtifacts)> {
         metadata.is_dir() && !is_link_or_reparse(&metadata),
         "recovery requires a real vector_index directory"
     );
-    let index_lock = lock_file(&data_dir.join("index-run.lock"))
+    let index_lock = IndexRunLock::acquire(&data_dir.join("index-run.lock"))
         .context("cannot inspect/reclaim semantic artifacts while an index writer is active")?;
     let artifacts = BackfillArtifacts::lock(&data_dir)?;
     Ok((index_lock, artifacts))
