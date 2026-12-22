@@ -542,19 +542,21 @@ impl TantivyIndex {
         }
     }
 
-    /// The stamp half of [`Self::commit_region_doc_stamps`] WITHOUT the
-    /// post-commit certification — for the authoritative lexical rebuild,
-    /// whose candidate still folds and re-commits after the stamps land,
-    /// so the generation sealed at stamp time is an intermediate manifest
-    /// the terminal commit supersedes. The captured coverage floor stays
-    /// armed for [`Self::certify_sealed_publication`] once that terminal
-    /// commit lands. Every single-commit lane must keep calling
-    /// [`Self::commit_region_doc_stamps`]: skipping certification entirely
-    /// would publish a generation readiness can never explain.
-    pub fn replay_region_doc_stamps(
+    /// Candidate-index half of the two-phase region-doc publication protocol:
+    /// retire every queued stale identity from THIS writer and return the
+    /// stage-time stamp batch for the caller to carry across validation,
+    /// writer drop, and any staged atomic swap. The SQLite
+    /// `docs_state='published'` compare-and-swap is deliberately NOT performed
+    /// here: it is certification debt that may land only after the candidate
+    /// has been validated and published at its live path.
+    ///
+    /// The batch is taken out of the writer (like
+    /// [`Self::take_publication_floor`]) so it survives `drop(writer)`. A
+    /// deletion failure propagates without stamping, leaving
+    /// `docs_state`/`pending_doc_deletes` honestly pending in SQLite.
+    pub fn retire_region_doc_stale_identities(
         &mut self,
-        db: &impl crate::viewer_extensions::facts::FactsDb,
-    ) -> Result<usize> {
+    ) -> Result<Vec<crate::viewer_extensions::search_regions::RegionDocStamp>> {
         let stamps = std::mem::take(&mut self.pending_region_doc_stamps);
         self.staged_region_doc_sessions.clear();
         let mut stale_ids: Vec<String> = Vec::new();
@@ -582,7 +584,7 @@ impl TantivyIndex {
                 "committing writer before deleting staged search-region stale identities",
             )?;
             self.maybe_fold_segments_for_bulk_region_ops(
-                "replay_region_doc_stamps_delete",
+                "retire_region_doc_stale_identities",
                 stale_ids.len(),
                 1_024,
                 64,
@@ -591,6 +593,21 @@ impl TantivyIndex {
                 .delete_cass_document_ids(&stale_ids)
                 .context("deleting staged search-region stale identities")?;
         }
+        Ok(stamps)
+    }
+
+    /// The stamp half of [`Self::commit_region_doc_stamps`] WITHOUT the
+    /// post-commit certification. Single-commit lanes use this composition:
+    /// stale identities are retired first, and only after that delete succeeds
+    /// does the freshness-guarded SQLite stamp land. Authoritative rebuilds
+    /// must instead call [`Self::retire_region_doc_stale_identities`] on the
+    /// candidate and defer `stamp_region_docs_published` until validation,
+    /// swap, and post-publish verification all succeed.
+    pub fn replay_region_doc_stamps(
+        &mut self,
+        db: &impl crate::viewer_extensions::facts::FactsDb,
+    ) -> Result<usize> {
+        let stamps = self.retire_region_doc_stale_identities()?;
         crate::viewer_extensions::search_regions::stamp_region_docs_published(db, &stamps)
     }
 

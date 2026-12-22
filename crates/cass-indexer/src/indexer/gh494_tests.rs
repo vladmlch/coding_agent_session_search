@@ -1288,3 +1288,69 @@ fn gh523_killed_staged_rebuild_resumes_from_its_last_commit_not_its_heartbeat() 
         index_meta_fingerprint(&scratch).unwrap()
     );
 }
+
+fn gh494_region_mark_state(db_path: &Path, conversation_id: i64) -> (String, String) {
+    let storage = FrankenStorage::open_strict_readonly(db_path).unwrap();
+    let row = storage
+        .raw()
+        .query_row_map(
+            "SELECT docs_state, pending_doc_deletes FROM viewer_search_region_marks \
+             WHERE conversation_id = ?1",
+            &[ParamValue::from(conversation_id)],
+            |row| Ok((row.get_typed::<String>(0)?, row.get_typed::<String>(1)?)),
+        )
+        .unwrap();
+    storage.close_without_checkpoint().unwrap();
+    row
+}
+
+#[test]
+#[serial_test::serial]
+fn cass026_failed_rebuild_keeps_region_marks_pending_until_successful_publication() {
+    let (_tmp, data_dir, db_path, _index_path) = gh494_publication_receipt_fixture();
+    let storage = FrankenStorage::open(&db_path).unwrap();
+    cass_viewer_extensions::viewer_extensions::schema::ensure_schema(storage.raw()).unwrap();
+    storage
+        .raw()
+        .execute_compat(
+            "INSERT INTO viewer_search_region_marks \
+             (conversation_id, region_version, source_revision, pending_doc_deletes) \
+             VALUES (1, 1, 0, ?1)",
+            &[ParamValue::from("[\"cass026-stale-region-doc\"]")],
+        )
+        .unwrap();
+    storage.close().unwrap();
+    assert_eq!(
+        gh494_region_mark_state(&db_path, 1),
+        ("pending".into(), "[\"cass026-stale-region-doc\"]".into())
+    );
+
+    LEXICAL_TERMINAL_FAILPOINT.with(|armed| armed.set(Some("candidate_validation")));
+    let error = rebuild_tantivy_from_db_with_options(
+        &db_path,
+        &data_dir,
+        2,
+        None,
+        LexicalRebuildStartupOptions {
+            defer_initial_content_fingerprint: true,
+        },
+        None,
+    )
+    .expect_err("the injected validation failure must fail the rebuild");
+    assert!(
+        error.to_string().contains("candidate_validation"),
+        "{error:#}"
+    );
+    assert_eq!(
+        gh494_region_mark_state(&db_path, 1),
+        ("pending".into(), "[\"cass026-stale-region-doc\"]".into()),
+        "candidate validation failure must not stamp or wipe live SQLite deletion debt"
+    );
+
+    rebuild_tantivy_from_db(&db_path, &data_dir, 2, None).unwrap();
+    assert_eq!(
+        gh494_region_mark_state(&db_path, 1),
+        ("published".into(), "[]".into()),
+        "the successful post-validation publication stamps the exact retained batch"
+    );
+}

@@ -972,3 +972,113 @@ fn gh499_date_window_over_a_tombstoned_sealed_segment() {
         "the live replacement is served, not the tombstoned row: {hits:?}"
     );
 }
+
+fn cass026_region_fixture() -> (TempDir, crate::storage::sqlite::FrankenStorage) {
+    use crate::viewer_extensions::facts::FactsDb;
+
+    let temp = TempDir::new().expect("tempdir");
+    let storage = crate::storage::sqlite::FrankenStorage::open(&temp.path().join("archive.db"))
+        .expect("canonical schema");
+    crate::viewer_extensions::schema::ensure_schema(storage.raw()).expect("extension schema");
+    storage
+        .ensure_agent(&crate::model::types::Agent {
+            id: None,
+            slug: "codex".into(),
+            name: "Codex".into(),
+            version: None,
+            kind: crate::model::types::AgentKind::Cli,
+        })
+        .expect("agent");
+    storage
+        .raw()
+        .facts_execute(
+            "INSERT INTO conversations (id, agent_id, source_path) VALUES (1, 1, '/cass026.jsonl')",
+            &[],
+        )
+        .expect("conversation");
+    storage
+        .raw()
+        .facts_execute(
+            "INSERT INTO viewer_search_region_marks \
+             (conversation_id, region_version, source_revision, pending_doc_deletes) \
+             VALUES (1, 1, 0, '[\"cass026-stale\"]')",
+            &[],
+        )
+        .expect("marks");
+    (temp, storage)
+}
+
+fn cass026_region_stamp() -> crate::viewer_extensions::search_regions::RegionDocStamp {
+    crate::viewer_extensions::search_regions::RegionDocStamp {
+        conversation_id: 1,
+        region_version: 1,
+        source_revision: 0,
+        docs_state: "pending".into(),
+        pending_doc_deletes: "[\"cass026-stale\"]".into(),
+        keep_ids: Vec::new(),
+    }
+}
+
+fn cass026_region_mark_state(storage: &crate::storage::sqlite::FrankenStorage) -> (String, String) {
+    use crate::franken_sync::compat::RowExt;
+    use crate::viewer_extensions::facts::FactsDb;
+
+    storage
+        .raw()
+        .facts_query_map(
+            "SELECT docs_state, pending_doc_deletes FROM viewer_search_region_marks \
+             WHERE conversation_id = 1",
+            &[],
+            |row| Ok((row.get_typed::<String>(0)?, row.get_typed::<String>(1)?)),
+        )
+        .expect("mark state")
+        .into_iter()
+        .next()
+        .expect("marks row")
+}
+
+#[test]
+fn cass026_retire_region_doc_stale_identities_defers_sqlite_publication() {
+    let (temp, storage) = cass026_region_fixture();
+    let index_path = temp.path().join("index");
+    let mut index = TantivyIndex::open_or_create(&index_path).expect("index");
+    let stamp = cass026_region_stamp();
+    index.pending_region_doc_stamps.push(stamp.clone());
+
+    let stamps = index
+        .retire_region_doc_stale_identities()
+        .expect("retire stale identities");
+    assert_eq!(stamps, vec![stamp.clone()]);
+    assert_eq!(
+        cass026_region_mark_state(&storage),
+        ("pending".into(), "[\"cass026-stale\"]".into()),
+        "phase A must not certify or clear live SQLite deletion debt"
+    );
+
+    let stamped = crate::viewer_extensions::search_regions::stamp_region_docs_published(
+        storage.raw(),
+        &stamps,
+    )
+    .expect("phase B stamp");
+    assert_eq!(stamped, 1);
+    assert_eq!(
+        cass026_region_mark_state(&storage),
+        ("published".into(), "[]".into())
+    );
+}
+
+#[test]
+fn cass026_commit_with_region_doc_stamps_stamps_after_successful_commit_and_delete() {
+    let (temp, storage) = cass026_region_fixture();
+    let index_path = temp.path().join("index");
+    let mut index = TantivyIndex::open_or_create(&index_path).expect("index");
+    index.pending_region_doc_stamps.push(cass026_region_stamp());
+
+    index
+        .commit_with_region_doc_stamps(storage.raw())
+        .expect("single-commit lane");
+    assert_eq!(
+        cass026_region_mark_state(&storage),
+        ("published".into(), "[]".into())
+    );
+}

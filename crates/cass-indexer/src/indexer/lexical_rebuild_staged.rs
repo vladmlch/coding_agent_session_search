@@ -1094,7 +1094,7 @@ pub(in crate::indexer) fn rebuild_tantivy_from_db_via_staged_shards(
             db_path.display()
         )
     })?;
-    let (region_docs, certification_floor, marks_storage) = {
+    let (region_docs, certification_floor, region_doc_stamps, marks_storage) = {
         let mut region_index = TantivyIndex::open_or_create(&final_merge_artifact.publish_path)
             .with_context(|| {
                 format!(
@@ -1114,17 +1114,23 @@ pub(in crate::indexer) fn rebuild_tantivy_from_db_via_staged_shards(
         })?;
         let (_sessions, docs) =
             region_index.converge_all_search_region_docs(marks_storage.raw(), i64::MAX)?;
-        // Two-phase: the commit seals the staged region documents, then
-        // the queued marks stamps land `published` — never before.
-        // Task 8: certification is DEFERRED past the staged swap and the
-        // post-publish doc-count verify — `commit_with_region_doc_stamps`
-        // would certify this candidate manifest before it goes live, and
-        // a refusal below would leave the receipt forever claiming a
-        // generation that was never published.
+        // Two-phase phase A: the commit seals the staged region documents,
+        // then their stale identities are retired from THIS candidate. The
+        // queued marks stamps remain pending until the staged swap and
+        // post-publish verification succeed — never before. Task 8:
+        // certification is deferred the same way — `commit_with_region_doc_stamps`
+        // would certify this candidate manifest before it goes live, and a
+        // refusal below would leave the receipt forever claiming a generation
+        // that was never published.
         region_index.commit()?;
-        region_index.replay_region_doc_stamps(marks_storage.raw())?;
+        let region_doc_stamps = region_index.retire_region_doc_stale_identities()?;
         indexed_docs += docs;
-        (docs, region_index.take_publication_floor(), marks_storage)
+        (
+            docs,
+            region_index.take_publication_floor(),
+            region_doc_stamps,
+            marks_storage,
+        )
     };
     let final_total_conversations = if options.defer_initial_content_fingerprint {
         processed_conversations
@@ -1179,6 +1185,10 @@ pub(in crate::indexer) fn rebuild_tantivy_from_db_via_staged_shards(
     // generation and the post-swap verify proved the manifest readers
     // actually open. A refusal above never reached this point, so no
     // durable certification can outlive a manifest that never went live.
+    cass_viewer_extensions::viewer_extensions::search_regions::stamp_region_docs_published(
+        marks_storage.raw(),
+        &region_doc_stamps,
+    )?;
     TantivyIndex::certify_published_manifest(marks_storage.raw(), index_path, certification_floor);
     let refresh_ledger =
         build_authoritative_lexical_refresh_ledger(AuthoritativeLexicalRefreshLedgerInput {

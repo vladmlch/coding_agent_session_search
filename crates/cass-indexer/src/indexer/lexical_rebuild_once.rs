@@ -1364,21 +1364,21 @@ pub(in crate::indexer) fn rebuild_tantivy_from_db_once(
     publication.run("commit_candidate", || t_index.commit())?;
     #[cfg(test)]
     lexical_terminal_failpoint("candidate_committed")?;
-    // Two-phase region-doc publication: only NOW — after the candidate
-    // commit sealed the staged documents — do the marks rows move to
-    // `published`. A failed commit or crash above leaves them pending so
-    // the next run re-materializes instead of certifying documents that
-    // never shipped. Each stamp is a compare-and-swap on the stage-time
-    // marks snapshot, so a concurrent republish/meta-edit is refused
-    // rather than overwritten.
+    // Two-phase region-doc publication phase A: after the candidate commit
+    // seals the staged documents, retire their queued stale identities from
+    // this candidate and carry the exact stage-time stamp batch forward.
+    // The marks rows deliberately remain `pending` here; a failed fold,
+    // validation, checkpoint, or swap must leave honest debt for the next
+    // run. Each later stamp is a compare-and-swap on that snapshot, so a
+    // concurrent republish/meta-edit is refused rather than overwritten.
     //
-    // Task 8: the marks stamps land WITHOUT certification here — the
-    // post-stamp fold and the terminal checkpoint commit below still
-    // rewrite this candidate's MANIFEST, so the generation sealed at this
-    // point is an intermediate the published manifest supersedes. The
-    // writer's armed coverage floor survives for the deferred
+    // CASS-026: only the candidate-index deletion half runs here. The
+    // freshness-guarded SQLite `'published'` stamps stay deferred until
+    // candidate validation, any staged swap, and post-publish verification
+    // all succeed; validation or swap failure must not erase deletion debt.
+    // The writer's armed coverage floor survives for the deferred
     // `certify_published_manifest` call after the swap validates.
-    t_index.replay_region_doc_stamps(marks_storage.raw())?;
+    let region_doc_stamps = t_index.retire_region_doc_stale_identities()?;
     if let Some(p) = &progress {
         p.tick_activity();
     }
@@ -1459,6 +1459,8 @@ pub(in crate::indexer) fn rebuild_tantivy_from_db_once(
     // Refuse an unreadable/hollow candidate before it can replace a usable
     // live generation. Reopen and validate the actual live path again after swap.
     if let Err(refusal) = publication.run("validate_candidate", || {
+        #[cfg(test)]
+        lexical_terminal_failpoint("candidate_validation")?;
         cass_search::search::tantivy::validate_searchable_index_contract(&build_path)?;
         verify_published_lexical_doc_count(&build_path, indexed_docs, "candidate")
     }) {
@@ -1573,6 +1575,10 @@ pub(in crate::indexer) fn rebuild_tantivy_from_db_once(
     // point, so no durable certification can outlive a manifest that
     // never went live. The floor captured at build start bounds the
     // receipt's coverage claim.
+    cass_viewer_extensions::viewer_extensions::search_regions::stamp_region_docs_published(
+        marks_storage.raw(),
+        &region_doc_stamps,
+    )?;
     TantivyIndex::certify_published_manifest(marks_storage.raw(), &index_path, certification_floor);
     marks_storage.close().with_context(|| {
         format!(
