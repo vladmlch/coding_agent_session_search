@@ -25,6 +25,21 @@
     "lexical_rebuilt": {
       "type": "boolean"
     },
+    "fts_rebuilt": {
+      "type": "boolean"
+    },
+    "analytics_rebuilt": {
+      "type": "boolean"
+    },
+    "daily_stats_rebuilt": {
+      "type": "boolean"
+    },
+    "token_daily_stats_rebuilt": {
+      "type": "boolean"
+    },
+    "lexical_rebuild_pending": {
+      "type": "boolean"
+    },
     "pairs": {
       "type": "array",
       "items": {

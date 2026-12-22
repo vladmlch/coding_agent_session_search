@@ -1045,8 +1045,11 @@ impl FrankenStorage {
     /// orphans. This deletes them through the same transaction path as the
     /// other dedup cleanups (`delete_duplicate_conversation_rows` + semantic
     /// watermark clear + FTS presence-cache invalidate) and returns their
-    /// lexical document slots so the caller can drop the derived canonical
-    /// and region documents. The identity row itself is never a candidate.
+    /// lexical document slots. This is an inline live-indexer helper: the
+    /// batch-map caller immediately deletes those exact Quill document ids
+    /// from `t_index` after the canonical commit. It therefore deliberately
+    /// does not mark deferred dedup/lexical rebuild debt; no later pass owns
+    /// those document ids. The identity row itself is never a candidate.
     ///
     /// Keyed strictly on the caller-supplied `segment_external_ids` (the
     /// authoritative `metadata.segments` list), never on filename patterns.

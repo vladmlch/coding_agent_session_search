@@ -7,6 +7,11 @@
   "conversations_collapsed": 0,
   "messages_removed": 0,
   "lexical_rebuilt": false,
+  "fts_rebuilt": false,
+  "analytics_rebuilt": false,
+  "daily_stats_rebuilt": false,
+  "token_daily_stats_rebuilt": false,
+  "lexical_rebuild_pending": false,
   "pairs": [],
   "misattributed_mirror": {
     "conversations_removed": 0,

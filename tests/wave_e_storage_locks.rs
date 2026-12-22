@@ -1133,3 +1133,404 @@ fn dedup_apply_reconciles_prefix_and_mirror_duplicates_across_search_and_analyti
         );
     }
 }
+
+/// CASS-002 retry convergence: a failed on-disk lexical publish must leave the
+/// canonical deletion and rollup rebuild committed, retain both durable debt
+/// keys, keep stale lexical ghosts filtered out of search, and be completed by
+/// rerunning the exact same `cass dedup --apply` command after the blockage is
+/// removed. The failure is simulated by moving the real lexical `index/`
+/// directory aside and putting a plain file at that path, so no production
+/// environment fault-injection hook is needed.
+#[test]
+fn dedup_apply_lexical_publish_failure_is_retryable_and_retry_converges() {
+    use cass_storage::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
+    use cass_storage::sources::provenance::LOCAL_SOURCE_ID;
+    use coding_agent_search::search::query::{
+        FieldMask, SearchClient, SearchClientOptions, SearchFilters,
+    };
+
+    let test_home = tempfile::tempdir().expect("tempdir");
+    let data_dir = test_home.path().join("cass-data");
+    fs::create_dir_all(&data_dir).expect("create data dir");
+    let db_path = data_dir.join("agent_search.db");
+    let storage = cass_storage::storage::sqlite::FrankenStorage::open(&db_path)
+        .expect("create dedup retry archive");
+    let agent_id = storage
+        .ensure_agent(&Agent {
+            id: None,
+            slug: "claude_code".into(),
+            name: "claude_code".into(),
+            version: None,
+            kind: AgentKind::Cli,
+        })
+        .expect("ensure claude agent");
+    let workspace = PathBuf::from("/tmp/dedup-retry-workspace");
+    let workspace_id = storage
+        .ensure_workspace(&workspace, None)
+        .expect("ensure workspace");
+
+    let ts_ms = 1_770_551_400_000_i64;
+    let usage_json = json!({
+        "message": {
+            "model": "claude-opus-4-6",
+            "usage": {
+                "input_tokens": 100,
+                "output_tokens": 50,
+                "cache_read_input_tokens": 200,
+                "cache_creation_input_tokens": 30,
+                "service_tier": "standard"
+            }
+        }
+    });
+    let fixture_messages = vec![
+        Message {
+            id: None,
+            idx: 0,
+            role: MessageRole::User,
+            author: Some("user".into()),
+            created_at: Some(ts_ms),
+            content: "dedupretrypublishneedle shared user prompt".to_string(),
+            extra_json: serde_json::Value::Null,
+            snippets: Vec::new(),
+        },
+        Message {
+            id: None,
+            idx: 1,
+            role: MessageRole::Agent,
+            author: Some("assistant".into()),
+            created_at: Some(ts_ms + 1_000),
+            content: "shared assistant answer".to_string(),
+            extra_json: usage_json,
+            snippets: Vec::new(),
+        },
+    ];
+    let source_path = PathBuf::from("/home/u/.claude/projects/-proj/retry.jsonl");
+    let insert_conversation = |external_id: &str, conv_messages: Vec<Message>| {
+        let conversation = Conversation {
+            id: None,
+            agent_slug: "claude_code".into(),
+            workspace: Some(workspace.clone()),
+            external_id: Some(external_id.into()),
+            title: Some(format!("dedup retry {external_id}")),
+            source_path: source_path.clone(),
+            started_at: Some(ts_ms),
+            ended_at: Some(ts_ms + 2_000),
+            approx_tokens: None,
+            metadata_json: serde_json::Value::Null,
+            messages: conv_messages,
+            source_id: LOCAL_SOURCE_ID.into(),
+            origin_host: None,
+        };
+        storage
+            .insert_conversations_batched_with_analytics(
+                &[(agent_id, Some(workspace_id), &conversation)],
+                false,
+            )
+            .expect("insert retry fixture conversation")
+            .into_iter()
+            .next()
+            .expect("batched retry fixture insert returns one outcome")
+            .conversation_id
+    };
+    let keep = insert_conversation("-proj/retry.jsonl", fixture_messages.clone());
+    let drop_id = insert_conversation("projects/-proj/retry.jsonl", fixture_messages);
+    assert_ne!(keep, drop_id);
+
+    storage.rebuild_fts().expect("seed canonical FTS");
+    storage.rebuild_analytics().expect("seed analytics rollups");
+    storage.rebuild_daily_stats().expect("seed daily stats");
+    storage
+        .rebuild_token_daily_stats()
+        .expect("seed token daily stats");
+    storage.close().expect("close seeded archive");
+    cass_indexer::indexer::rebuild_tantivy_from_db(&db_path, &data_dir, 2, None)
+        .expect("seed published lexical index");
+    let index_path = cass_search::search::tantivy::expected_index_dir(&data_dir);
+    assert!(
+        index_path.is_dir(),
+        "seeded lexical index missing at {}",
+        index_path.display()
+    );
+
+    // Make the lexical publish path deterministically unusable without any
+    // env-driven production failpoint: the rebuild cannot create or rename
+    // through `index/` while that pathname is a plain file. Restore the real
+    // directory immediately after the subprocess exits, independent of its
+    // status, so the stale pre-dedup generation can be searched below.
+    let index_parent = data_dir.join("index");
+    let blocked_index_parent = data_dir.join("index.blocked-dedup-partial-failure");
+    fs::rename(&index_parent, &blocked_index_parent).expect("move lexical index parent aside");
+    fs::write(
+        &index_parent,
+        b"dedup lexical publish blocked for retry test\n",
+    )
+    .expect("write lexical publish blocker file");
+
+    let run_dedup = || {
+        cass_cmd(test_home.path())
+            .args(["dedup", "--apply", "--json", "--data-dir"])
+            .arg(&data_dir)
+            .output()
+            .expect("run cass dedup --apply")
+    };
+    let failed = run_dedup();
+    fs::remove_file(&index_parent).expect("remove lexical publish blocker file");
+    fs::rename(&blocked_index_parent, &index_parent).expect("restore lexical index parent");
+
+    assert_eq!(
+        failed.status.code(),
+        Some(5),
+        "blocked lexical publish must be a typed exit-5 failure: stdout={} stderr={}",
+        String::from_utf8_lossy(&failed.stdout),
+        String::from_utf8_lossy(&failed.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    let envelope_line = stderr
+        .lines()
+        .rev()
+        .find(|line| line.trim_start().starts_with('{'))
+        .expect("structured dedup error envelope on stderr");
+    let envelope: Value = serde_json::from_str(envelope_line).expect("parse dedup error envelope");
+    assert_eq!(envelope["error"]["code"].as_i64(), Some(5), "{envelope:#}");
+    assert_eq!(
+        envelope["error"]["kind"].as_str(),
+        Some("lexical-rebuild"),
+        "{envelope:#}"
+    );
+    assert_eq!(
+        envelope["error"]["retryable"].as_bool(),
+        Some(true),
+        "{envelope:#}"
+    );
+    let error_message = envelope["error"]["message"]
+        .as_str()
+        .expect("error message string");
+    assert!(
+        error_message.contains("collapsed 1 duplicate conversation(s)"),
+        "the failed attempt must prove conversations_removed > 0: {error_message}"
+    );
+    assert!(
+        error_message.contains("failed to rebuild the lexical search index"),
+        "error must name the failed surface: {error_message}"
+    );
+    let hint = envelope["error"]["hint"].as_str().expect("retry hint");
+    assert!(
+        hint.contains("Retry the same dedup command with --apply"),
+        "error must be actionable and name the retry: {hint}"
+    );
+
+    let storage = cass_storage::storage::sqlite::FrankenStorage::open_strict_readonly(&db_path)
+        .expect("open partially completed archive read-only");
+    let conn = storage.raw();
+    assert_eq!(
+        query_i64(conn, "SELECT COUNT(*) FROM conversations", &[]),
+        1,
+        "the canonical prefix-twin deletion must remain committed"
+    );
+    assert_eq!(query_i64(conn, "SELECT COUNT(*) FROM messages", &[]), 2);
+    assert_eq!(
+        query_i64(
+            conn,
+            "SELECT COUNT(*) FROM conversations WHERE external_id = 'projects/-proj/retry.jsonl'",
+            &[],
+        ),
+        0
+    );
+    for key in ["forget_derived_rebuild_pending", "lexical_rebuild_pending"] {
+        assert_eq!(
+            query_i64(
+                conn,
+                &format!("SELECT COUNT(*) FROM meta WHERE key = '{key}' AND value = '1'"),
+                &[],
+            ),
+            1,
+            "{key} must remain durably set after the lexical failure"
+        );
+    }
+    assert_eq!(
+        query_i64(conn, "SELECT COUNT(*) FROM fts_messages", &[]),
+        query_i64(conn, "SELECT COUNT(*) FROM messages", &[]),
+        "the committed FTS rebuild must already match surviving canonical messages"
+    );
+    assert_eq!(
+        query_i64(
+            conn,
+            "SELECT COALESCE(SUM(message_count), 0) FROM usage_daily",
+            &[],
+        ),
+        2,
+        "analytics rollup rebuild must be committed even though lexical publication failed"
+    );
+    let day_id = cass_storage::storage::sqlite::FrankenStorage::day_id_from_millis(ts_ms);
+    let canonical_chars = query_i64(
+        conn,
+        "SELECT COALESCE(SUM(LENGTH(CAST(content AS BLOB))), 0) FROM messages",
+        &[],
+    );
+    let daily_row: Vec<i64> = conn
+        .query_row_map(
+            "SELECT session_count, message_count, total_chars FROM daily_stats
+             WHERE day_id = ?1 AND agent_slug = 'all' AND source_id = 'all'",
+            coding_agent_search::franken_sync::params![day_id],
+            |row| {
+                Ok(vec![
+                    row.get_typed(0)?,
+                    row.get_typed(1)?,
+                    row.get_typed(2)?,
+                ])
+            },
+        )
+        .expect("global daily_stats row after partial dedup");
+    assert_eq!(
+        daily_row,
+        vec![1, 2, canonical_chars],
+        "daily_stats rebuild must be committed after canonical deletion"
+    );
+    let token_expected: Vec<i64> = conn
+        .query_row_map(
+            "SELECT COUNT(*), COALESCE(SUM(total_tokens), 0) FROM token_usage",
+            &[],
+            |row| Ok(vec![row.get_typed(0)?, row.get_typed(1)?]),
+        )
+        .expect("canonical token totals after partial dedup");
+    assert_eq!(
+        token_expected[0],
+        query_i64(conn, "SELECT COUNT(*) FROM messages", &[]),
+        "token_usage keeps one ledger row per surviving canonical message and none for the dropped twin"
+    );
+    let token_actual: Vec<i64> = conn
+        .query_row_map(
+            "SELECT api_call_count, grand_total_tokens, session_count FROM token_daily_stats
+             WHERE day_id = ?1 AND agent_slug = 'all' AND source_id = 'all' AND model_family = 'all'",
+            coding_agent_search::franken_sync::params![day_id],
+            |row| Ok(vec![row.get_typed(0)?, row.get_typed(1)?, row.get_typed(2)?]),
+        )
+        .expect("global token_daily_stats row after partial dedup");
+    assert_eq!(
+        token_actual,
+        vec![token_expected[0], token_expected[1], 1],
+        "token_daily_stats rebuild must be committed after canonical deletion"
+    );
+    storage
+        .close_without_checkpoint()
+        .expect("close partial archive reader");
+
+    // The restored on-disk generation is still stale, but fail-closed canonical
+    // hydration must strip the dropped twin rather than serving it.
+    let stale_client = SearchClient::open_with_options(
+        &index_path,
+        Some(&db_path),
+        SearchClientOptions {
+            enable_reload: false,
+            enable_warm: false,
+            strict_read_only: true,
+        },
+    )
+    .expect("open stale lexical client")
+    .expect("stale lexical index exists");
+    let stale_hits = stale_client
+        .search(
+            "dedupretrypublishneedle",
+            SearchFilters::default(),
+            10,
+            0,
+            FieldMask::FULL,
+        )
+        .expect("search stale lexical generation through canonical hydration");
+    let stale_ids: Vec<i64> = stale_hits
+        .iter()
+        .filter_map(|hit| hit.conversation_id)
+        .collect();
+    assert_eq!(
+        stale_ids,
+        vec![keep],
+        "durable rebuild debt must strip dropped twin {drop_id} from the stale lexical generation: {stale_hits:?}"
+    );
+    drop(stale_client);
+
+    let retried = run_dedup();
+    assert!(
+        retried.status.success(),
+        "dedup retry must converge once the publish blockage is removed: stdout={} stderr={}",
+        String::from_utf8_lossy(&retried.stdout),
+        String::from_utf8_lossy(&retried.stderr)
+    );
+    let receipt: Value = serde_json::from_slice(&retried.stdout).expect("dedup retry json receipt");
+    assert_eq!(
+        receipt["conversations_collapsed"].as_u64(),
+        Some(0),
+        "the retry must find no new prefix twins because deletion already committed: {receipt:#}"
+    );
+    assert_eq!(receipt["messages_removed"].as_u64(), Some(0), "{receipt:#}");
+    assert_eq!(
+        receipt["misattributed_mirror"]["conversations_removed"].as_u64(),
+        Some(0),
+        "{receipt:#}"
+    );
+    for key in [
+        "lexical_rebuilt",
+        "fts_rebuilt",
+        "analytics_rebuilt",
+        "daily_stats_rebuilt",
+        "token_daily_stats_rebuilt",
+    ] {
+        assert_eq!(
+            receipt[key].as_bool(),
+            Some(true),
+            "retry must service durable derived rebuild debt via {key}: {receipt:#}"
+        );
+    }
+    assert_eq!(
+        receipt["lexical_rebuild_pending"].as_bool(),
+        Some(false),
+        "{receipt:#}"
+    );
+
+    let storage = cass_storage::storage::sqlite::FrankenStorage::open_strict_readonly(&db_path)
+        .expect("open converged archive read-only");
+    let conn = storage.raw();
+    for key in ["forget_derived_rebuild_pending", "lexical_rebuild_pending"] {
+        assert_eq!(
+            query_i64(
+                conn,
+                &format!("SELECT COUNT(*) FROM meta WHERE key = '{key}'"),
+                &[],
+            ),
+            0,
+            "{key} must be cleared after the retry publishes the lexical generation"
+        );
+    }
+    storage
+        .close_without_checkpoint()
+        .expect("close converged archive reader");
+
+    let rebuilt_client = SearchClient::open_with_options(
+        &index_path,
+        Some(&db_path),
+        SearchClientOptions {
+            enable_reload: false,
+            enable_warm: false,
+            strict_read_only: true,
+        },
+    )
+    .expect("open rebuilt lexical client")
+    .expect("rebuilt lexical index exists");
+    let rebuilt_hits = rebuilt_client
+        .search(
+            "dedupretrypublishneedle",
+            SearchFilters::default(),
+            10,
+            0,
+            FieldMask::FULL,
+        )
+        .expect("search rebuilt lexical generation");
+    let rebuilt_ids: Vec<i64> = rebuilt_hits
+        .iter()
+        .filter_map(|hit| hit.conversation_id)
+        .collect();
+    assert_eq!(
+        rebuilt_ids,
+        vec![keep],
+        "the retried lexical publication must contain only survivor {keep}, not dropped twin {drop_id}: {rebuilt_hits:?}"
+    );
+}
