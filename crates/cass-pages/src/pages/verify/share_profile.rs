@@ -33,6 +33,7 @@ const SHARE_PROFILE_SURFACES: &[(&str, &str, &str, bool)] = &[
         true,
     ),
     ("messages.content", "messages", "content", false),
+    ("messages.model", "messages", "model", false),
     (
         "messages.attachment_refs",
         "messages",
@@ -40,6 +41,7 @@ const SHARE_PROFILE_SURFACES: &[(&str, &str, &str, bool)] = &[
         true,
     ),
     ("snippets.file_path", "snippets", "file_path", false),
+    ("snippets.language", "snippets", "language", false),
     ("snippets.snippet_text", "snippets", "snippet_text", false),
     ("messages_fts.content", "messages_fts", "content", false),
     (
@@ -166,7 +168,12 @@ fn residual_values(engine: &RedactionEngine, text: &str, json: bool) -> u64 {
         match node {
             Value::String(text) => u64::from(!engine.redact_text(text).changes.is_empty()),
             Value::Array(items) => items.iter().map(|item| walk(engine, item)).sum(),
-            Value::Object(fields) => fields.values().map(|item| walk(engine, item)).sum(),
+            Value::Object(fields) => fields
+                .iter()
+                .map(|(key, item)| {
+                    u64::from(!engine.redact_text(key).changes.is_empty()) + walk(engine, item)
+                })
+                .sum(),
             _ => 0,
         }
     }
@@ -174,4 +181,96 @@ fn residual_values(engine: &RedactionEngine, text: &str, json: bool) -> u64 {
         return walk(engine, &value);
     }
     u64::from(!engine.redact_text(text).changes.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pages::profiles::ShareProfile;
+
+    fn public_engine() -> RedactionEngine {
+        RedactionEngine::new(ShareProfile::Public.export_redaction_config())
+    }
+
+    #[test]
+    fn residual_json_scan_includes_object_keys() {
+        let engine = public_engine();
+        let residual = residual_values(&engine, r#"{"/home/foreign/project": 1, "safe": 2}"#, true);
+        assert_eq!(residual, 1);
+    }
+
+    #[test]
+    fn verifier_rejects_foreign_homes_in_keys_model_and_language_surfaces() {
+        use crate::pages::bundle::{UnencryptedConfig, UnencryptedPayload};
+        use cass_storage::franken_sync::Connection;
+        use std::io::BufWriter;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let site = temp.path();
+        std::fs::create_dir_all(site.join("payload")).expect("create payload dir");
+        let payload = site.join("payload").join("data.db");
+        let connection = Connection::open(payload.to_string_lossy()).expect("create payload db");
+        connection
+            .execute_batch(
+                r#"
+                CREATE TABLE export_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                INSERT INTO export_meta VALUES ('share_profile', 'public');
+                CREATE TABLE conversations (title TEXT, workspace TEXT, source_path TEXT, metadata_json TEXT);
+                CREATE TABLE messages (content TEXT, model TEXT, attachment_refs TEXT);
+                CREATE TABLE snippets (file_path TEXT, language TEXT, snippet_text TEXT);
+                CREATE TABLE messages_fts (content TEXT);
+                CREATE TABLE messages_code_fts (content TEXT);
+                INSERT INTO conversations VALUES ('safe', 'safe', 'safe', '{"/home/foreign/project":1}');
+                INSERT INTO messages VALUES ('safe', '/Users/foreign/model', '{}');
+                INSERT INTO snippets VALUES ('safe', 'C:\Users\foreign\language', 'safe');
+                "#,
+            )
+            .expect("seed verifier payload");
+        connection.close().expect("close verifier payload");
+
+        let config = UnencryptedConfig {
+            encrypted: false,
+            version: "1.0.0".to_string(),
+            payload: UnencryptedPayload {
+                path: "payload/data.db".to_string(),
+                format: "sqlite".to_string(),
+                size_bytes: None,
+            },
+            warning: None,
+        };
+        let file = std::fs::File::create(site.join("config.json")).expect("create config");
+        serde_json::to_writer_pretty(BufWriter::new(file), &config).expect("write config");
+
+        let mut warnings = Vec::new();
+        let (result, evidence) = check_share_profile(site, &mut warnings);
+        assert!(
+            !result.passed,
+            "foreign-home residuals must fail verification"
+        );
+        for surface in [
+            "conversations.metadata_json",
+            "messages.model",
+            "snippets.language",
+        ] {
+            assert!(
+                evidence.residual.contains_key(surface),
+                "missing residual surface {surface}: {:?}",
+                evidence.residual
+            );
+        }
+    }
+
+    #[test]
+    fn residual_scan_flags_foreign_homes_in_model_and_language_shaped_scalars() {
+        let engine = public_engine();
+        assert_eq!(
+            residual_values(&engine, "model-from-/Users/foreign/bin", false),
+            1
+        );
+        assert_eq!(
+            residual_values(&engine, r"lang-C:\Users\foreign\project", false),
+            1
+        );
+        assert_eq!(residual_values(&engine, "~/project", false), 0);
+    }
 }

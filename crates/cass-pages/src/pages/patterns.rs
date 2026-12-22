@@ -321,6 +321,22 @@ pub static PRIVATE_IP_URL: PatternDef = PatternDef {
     replacement: "[PRIVATE_IP_URL_REDACTED]",
 };
 
+/// A foreign user's home directory embedded in imported transcripts.
+///
+/// The leading boundary keeps ordinary URL paths such as
+/// `https://example.com/home/alice` intact while still catching paths at the
+/// start of a scalar, after shell/JSON punctuation, or in `file://` URIs.
+/// Replacing the whole home prefix with `~` is deliberately convergent: a
+/// verifier rescan cannot match the redacted output again.
+pub static FOREIGN_HOME_PATH: PatternDef = PatternDef {
+    id: "foreign_home_path",
+    name: "Foreign Home Path",
+    category: PatternCategory::PersonalInfo,
+    description: "Unix, macOS, and Windows home paths for non-local users",
+    pattern: r#"(?i)(?P<lead>^|[\s"'(=<>|;,:\-]|file://)(?P<root>/Users/|/home/|[A-Za-z]:\\Users\\)(?P<user>[^/\\\s]+)(?P<sep>[/\\\s"'<>\),;]|$)"#,
+    replacement: "${lead}~${sep}",
+};
+
 // ============================================================================
 // Pattern Collections
 // ============================================================================
@@ -357,6 +373,8 @@ pub static ALL_PATTERNS: Lazy<Vec<&'static PatternDef>> = Lazy::new(|| {
         &INTERNAL_URL,
         &LOCALHOST_URL,
         &PRIVATE_IP_URL,
+        // Foreign home directories
+        &FOREIGN_HOME_PATH,
     ]
 });
 
@@ -407,6 +425,8 @@ pub fn patterns_for_public() -> Vec<CustomPattern> {
         &INTERNAL_URL,
         &LOCALHOST_URL,
         &PRIVATE_IP_URL,
+        // Foreign user home directories copied from other machines
+        &FOREIGN_HOME_PATH,
     ];
 
     patterns
@@ -697,5 +717,44 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn foreign_home_path_redacts_unix_macos_and_windows_users() {
+        let pattern = FOREIGN_HOME_PATH
+            .to_custom_pattern()
+            .expect("foreign home pattern must compile");
+        for input in [
+            "open /home/rdoe/project/file.rs",
+            "open /Users/rdoe/project/file.rs",
+            r"open C:\Users\rdoe\project\file.rs",
+        ] {
+            let redacted = pattern
+                .pattern
+                .replace_all(input, pattern.replacement.as_str());
+            assert!(
+                !redacted.contains("rdoe"),
+                "foreign username survived in {redacted}"
+            );
+            assert!(redacted.contains('~'), "home was not masked in {redacted}");
+        }
+    }
+
+    #[test]
+    fn foreign_home_path_redaction_converges_and_avoids_url_paths() {
+        let pattern = FOREIGN_HOME_PATH
+            .to_custom_pattern()
+            .expect("foreign home pattern must compile");
+        let once = pattern
+            .pattern
+            .replace_all("/home/rdoe/project", pattern.replacement.as_str())
+            .to_string();
+        assert_eq!(once, "~/project");
+        assert!(!pattern.pattern.is_match(&once));
+        assert!(
+            !pattern
+                .pattern
+                .is_match("https://example.com/home/rdoe/project")
+        );
     }
 }
