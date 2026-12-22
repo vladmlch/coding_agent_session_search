@@ -316,3 +316,87 @@ fn validate_discovered_source_path_allows_file_scan_root_sqlite_sidecars_and_rej
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn explicit_watch_once_skip_requires_a_matching_per_source_ledger_receipt() -> Result<()> {
+    let temp = TempDir::new()?;
+    let source_path = temp.path().join("rollout-explicit.jsonl");
+    fs::write(&source_path, b"first transcript bytes")?;
+    let mut root = ScanRoot::local(source_path.clone());
+    let db_path = temp.path().join("cass.db");
+    let storage = FrankenStorage::open(&db_path)?;
+
+    assert!(
+        !super::super::watch_reindex::explicit_watch_once_root_unchanged_after_last_index(
+            &storage,
+            ConnectorKind::Codex,
+            &root,
+        )?,
+        "an indexed-looking path without a completion receipt must be scanned"
+    );
+
+    let ctx = ScanContext::with_roots(source_path.clone(), vec![root.clone()], None);
+    let discovered = DiscoveredSourceFile::new(
+        "codex",
+        &root,
+        source_path.clone(),
+        DiscoveredSourceRole::PrimarySessionLog,
+        true,
+    )
+    .with_fs_metadata();
+    let key = source_ledger_key(&discovered, &ctx).expect("Unicode fixture path");
+    let observation = serde_json::json!({
+        "primary": source_file_observation(&source_path).expect("source observation"),
+        "dependencies": [],
+        "producer_contract": WorkspaceExclusions::from_env()?
+            .bind_contract(current_build_metadata().ingest_contract),
+        "watch_published": true,
+    })
+    .to_string();
+    storage.raw().execute_compat(
+        "INSERT INTO meta(key, value) VALUES(?1, ?2)",
+        &[ParamValue::from(key.as_str()), ParamValue::from(observation)],
+    )?;
+
+    assert!(
+        super::super::watch_reindex::explicit_watch_once_root_unchanged_after_last_index(
+            &storage,
+            ConnectorKind::Codex,
+            &root,
+        )?,
+        "the exact physical and producer-contract receipt must permit the skip"
+    );
+
+    root.workspace_rewrites = vec![cass_connectors::sources::config::PathMapping::new(
+        "/remote/worktree",
+        "/local/worktree",
+    )];
+    assert!(
+        !super::super::watch_reindex::explicit_watch_once_root_unchanged_after_last_index(
+            &storage,
+            ConnectorKind::Codex,
+            &root,
+        )?,
+        "a workspace-mapping change selects a different ledger key and must scan"
+    );
+    root.workspace_rewrites.clear();
+
+    let original_mtime = fs::metadata(&source_path)?.modified()?;
+    let replacement = temp.path().join("replacement.jsonl");
+    fs::write(&replacement, b"same-length-transcript!")?;
+    fs::rename(&replacement, &source_path)?;
+    OpenOptions::new()
+        .write(true)
+        .open(&source_path)?
+        .set_times(std::fs::FileTimes::new().set_modified(original_mtime))?;
+    assert!(
+        !super::super::watch_reindex::explicit_watch_once_root_unchanged_after_last_index(
+            &storage,
+            ConnectorKind::Codex,
+            &root,
+        )?,
+        "an inode/ctime replacement with the old mtime must invalidate the receipt"
+    );
+    Ok(())
+}
