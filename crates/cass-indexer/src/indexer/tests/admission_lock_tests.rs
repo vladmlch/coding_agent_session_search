@@ -6,6 +6,19 @@ use cass_storage::franken_sync::compat::{ConnectionExt, ParamValue, RowExt};
 use serial_test::serial;
 use tempfile::TempDir;
 
+struct LexicalTerminalFailpointGuard;
+
+impl Drop for LexicalTerminalFailpointGuard {
+    fn drop(&mut self) {
+        LEXICAL_TERMINAL_FAILPOINT.with(|armed| armed.set(None));
+    }
+}
+
+fn arm_lexical_terminal_failpoint(stage: &'static str) -> LexicalTerminalFailpointGuard {
+    LEXICAL_TERMINAL_FAILPOINT.with(|armed| armed.set(Some(stage)));
+    LexicalTerminalFailpointGuard
+}
+
 #[test]
 fn raw_mirror_capture_reuses_preparse_manifest_without_a_prepersist_db_link() {
     let temp = TempDir::new().expect("tempdir");
@@ -488,6 +501,59 @@ fn gh481_incremental_semantic_preflight_allows_valid_hash_append() -> Result<()>
     assert_eq!(
         inspect_semantic_artifact(&index_path)?.live_record_count(),
         1
+    );
+    Ok(())
+}
+
+#[test]
+fn targeted_semantic_manifest_publication_failure_leaves_scoped_watermark_unadvanced() -> Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let storage = Mutex::new(FrankenStorage::open(&temp.path().join("archive.db"))?);
+    seed_archive_conversation(&storage.lock().unwrap(), "publish-base");
+    run_targeted_semantic_watch_once_publish("hash", temp.path(), &storage, 1, 0)?;
+    let base_fingerprint = SemanticManifest::load_or_default(temp.path())?
+        .fast_tier
+        .as_ref()
+        .context("fast tier")?
+        .db_fingerprint
+        .clone();
+    {
+        let guard = storage.lock().unwrap();
+        assert_eq!(guard.get_last_embedded_message_id()?, Some(1));
+        assert_eq!(
+            guard.get_last_embedded_message_id_for_embedder("fnv1a-384")?,
+            Some(1)
+        );
+    }
+
+    seed_archive_conversation(&storage.lock().unwrap(), "publish-tail");
+    let _failpoint = arm_lexical_terminal_failpoint("semantic_manifest_save");
+    let error = run_targeted_semantic_watch_once_publish("hash", temp.path(), &storage, 1, 1)
+        .expect_err("injected semantic manifest publication failure");
+    assert!(
+        error.to_string().contains("semantic_manifest_save"),
+        "{error:#}"
+    );
+    let guard = storage.lock().unwrap();
+    assert_eq!(
+        guard.get_last_embedded_message_id()?,
+        Some(1),
+        "the compatibility mirror must retain only the last durably published coverage"
+    );
+    assert_eq!(
+        guard.get_last_embedded_message_id_for_embedder("fnv1a-384")?,
+        Some(1),
+        "a failed manifest publication must not advance the embedder-scoped watermark"
+    );
+    assert_eq!(
+        SemanticManifest::load_or_default(temp.path())?
+            .fast_tier
+            .as_ref()
+            .context("fast tier")?
+            .db_fingerprint,
+        base_fingerprint,
+        "the failed publication must leave the prior durable manifest in place"
     );
     Ok(())
 }

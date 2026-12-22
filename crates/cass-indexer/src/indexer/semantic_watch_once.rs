@@ -568,6 +568,8 @@ pub(in crate::indexer) fn publish_semantic_watch_once_artifact(
         selection.total_conversations,
         &selection.current_db_fingerprint,
     );
+    #[cfg(test)]
+    lexical_terminal_failpoint("semantic_manifest_save")?;
     manifest
         .save(data_dir)
         .map_err(|err| anyhow::anyhow!("saving semantic watch-once manifest: {err}"))

@@ -406,6 +406,8 @@ pub(in crate::indexer) fn publish_direct_semantic_artifact(
         ready: true,
     });
     manifest.refresh_backlog(total_conversations, &db_fingerprint);
+    #[cfg(test)]
+    lexical_terminal_failpoint("semantic_manifest_save")?;
     manifest
         .save(data_dir)
         .map_err(|err| anyhow::anyhow!("saving semantic manifest after direct publish: {err}"))?;
