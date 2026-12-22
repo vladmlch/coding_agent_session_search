@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::fs;
 use std::path::Path;
 
 use crate::connectors::NormalizedConversation;
@@ -8,8 +9,8 @@ use anyhow::{Context, Result};
 // Quill now. What remains from the incumbent is the schema-generation sentinel
 // vocabulary plus the Tantivy-format helpers the federated *assembly* path
 // still uses to read legacy shard metadata.
-// The schema-generation sentinel now comes from Quill: it names `v9-quill`,
-// which puts the new index in a SIBLING directory of the Tantivy-era `v8` and
+// The schema-generation sentinel now comes from Quill: it names `v11-quill`,
+// which puts the Unicode index in a SIBLING generation directory and
 // makes the rebuild automatic rather than a corrupt read of foreign segments.
 use frankensearch::lexical_tantivy::{
     Index, Schema, cass_build_schema as fs_build_schema,
@@ -199,6 +200,48 @@ fn tantivy_prebuilt_add_batch_max_messages() -> usize {
 /// Returns true if the given stored hash matches the current schema hash.
 pub fn schema_hash_matches(stored: &str) -> bool {
     cass_schema_hash_matches(stored)
+}
+
+/// Admit an incremental writer without replacing an existing generation.
+///
+/// Call before writing any new sidecar. Unlike a staged authoritative rebuild,
+/// a live writer owns only its selected sources and cannot replace the rest of
+/// the archive after a schema change. Missing metadata is safe only for an
+/// absent or empty directory: retained manifests, segments and checkpoints may
+/// still belong to a recoverable index. This checks metadata only; the native
+/// writer still validates the index it is admitted to open.
+#[doc(hidden)]
+pub fn admit_live_lexical_index_write(index_path: &Path) -> Result<()> {
+    let admission = (|| -> Result<()> {
+        let schema_path = index_path.join("schema_hash.json");
+        match fs::symlink_metadata(&schema_path) {
+            Ok(_) => return federated::current_schema_hash_file_matches(index_path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).context("inspecting lexical schema metadata"),
+        }
+
+        let mut entries = match fs::read_dir(index_path) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error).context("inspecting lexical index directory"),
+        };
+        if let Some(entry) = entries.next() {
+            let entry = entry.context("inspecting an existing lexical artifact")?;
+            anyhow::bail!(
+                "lexical schema metadata is missing from a nonempty index directory (found {})",
+                entry.path().display()
+            );
+        }
+        Ok(())
+    })();
+    admission.with_context(|| {
+        format!(
+            "lexical schema repair required before incremental writes to {}; existing index retained; \
+             run `cass index --full --json` (or `cass index --force-rebuild --json` to rebuild from the \
+             canonical archive only) with the same data directory, then retry the scoped operation",
+            index_path.display()
+        )
+    })
 }
 
 pub type Fields = crate::search::quill_bridge::QuillCassFields;

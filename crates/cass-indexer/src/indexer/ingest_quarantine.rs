@@ -1114,6 +1114,8 @@ pub(in crate::indexer) fn targeted_quarantine_retry_inner(
     key: &QuarantineKey,
     source: Option<&QuarantineRetrySource>,
 ) -> Result<quarantine_retry::AttemptResult> {
+    let index_path = cass_search::search::tantivy::expected_index_dir(data_dir);
+    cass_search::search::tantivy::admit_live_lexical_index_write(&index_path)?;
     let source = source.context("quarantine retry source metadata is missing")?;
     if !source.source_path.is_file() {
         anyhow::bail!(
@@ -1405,6 +1407,13 @@ pub fn run_quarantine_retry(
         return Ok(quarantine_retry_report_from_plan(&plan, current_version));
     }
 
+    if plan.planned_attempts > 0 {
+        // Schema repair is not an ingest attempt. Refuse before execute_retry
+        // stamps a failed entry with this version and consumes its eligibility.
+        cass_search::search::tantivy::admit_live_lexical_index_write(
+            &cass_search::search::tantivy::expected_index_dir(data_dir),
+        )?;
+    }
     let retry_sources = quarantine_retry_sources(data_dir);
 
     let report = quarantine_retry::execute_retry(
@@ -1590,4 +1599,145 @@ pub(in crate::indexer) fn should_inject_non_watch_ingest_test_oom(
     _convs: &[NormalizedConversation],
 ) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    /// GH #586: applying a quarantine retry is itself a scoped live write. A
+    /// stale generation must stop the apply before retry eligibility, poison
+    /// records, canonical rows, source bytes, checkpoints, or unrelated index
+    /// documents are touched.
+    #[test]
+    #[serial_test::serial]
+    fn gh586_quarantine_retry_preserves_stale_generation_and_canonical_archive() -> Result<()> {
+        let tmp = TempDir::new()?;
+        let data_dir = tmp.path().join("data");
+        std::fs::create_dir(&data_dir)?;
+        let source_path = tmp
+            .path()
+            .join(".codex/sessions/rollout-unicode-retry.jsonl");
+        std::fs::create_dir_all(source_path.parent().context("source parent")?)?;
+        std::fs::write(
+            &source_path,
+            r#"{"timestamp":"2026-07-22T05:00:00.000Z","type":"session_meta","payload":{"id":"unicode-retry","cwd":"/data/projects/cass"}}
+{"timestamp":"2026-07-22T05:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"unicode retry сервер"}]}}
+{"timestamp":"2026-07-22T05:00:02.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"unicode retry complete"}]}}
+"#,
+        )?;
+        let source_bytes = std::fs::read(&source_path)?;
+
+        let context = ScanContext::with_roots(
+            source_path.clone(),
+            vec![ScanRoot::local(source_path.clone())],
+            None,
+        );
+        let mut scanned = CodexConnector::new().scan(&context)?;
+        anyhow::ensure!(scanned.len() == 1, "one selected conversation");
+        let selected = scanned.pop().context("selected conversation")?;
+        let mut unrelated = selected.clone();
+        unrelated.source_path = tmp.path().join("unselected.jsonl");
+        unrelated.external_id = Some("unselected-conversation".to_string());
+
+        let db_path = data_dir.join("agent_search.db");
+        let storage = FrankenStorage::open(&db_path)?;
+        let index_path = cass_search::search::tantivy::expected_index_dir(&data_dir);
+        {
+            let mut index = TantivyIndex::open_or_create(&index_path)?;
+            let seeded = ingest_watch_batch_with_oom_split(
+                &storage,
+                &mut index,
+                &data_dir,
+                &[selected.clone(), unrelated],
+                &None,
+                true,
+                false,
+            )?;
+            anyhow::ensure!(seeded.processed_conversations == 2);
+            index.commit()?;
+        }
+        let seeded_doc_count =
+            cass_search::search::quill_bridge::open_cass_reader(&index_path)?.doc_count()?;
+        anyhow::ensure!(seeded_doc_count >= 4);
+        anyhow::ensure!(storage.total_conversation_count()? == 2);
+        anyhow::ensure!(storage.total_message_count()? == 4);
+        storage.close()?;
+        let archive_bytes = std::fs::read(&db_path)?;
+
+        let schema_version = u32::try_from(cass_storage::storage::sqlite::CURRENT_SCHEMA_VERSION)?;
+        let conversation_id = poison_conversation_id(&selected);
+        let key = QuarantineKey::new(&conversation_id, schema_version);
+        let storage_key = format!("{conversation_id}::v{schema_version}");
+        let mut state = QuarantineState::default();
+        state.record_attempt(&key, "ingest_oom", chrono::Utc::now());
+        state
+            .entries
+            .get_mut(&storage_key)
+            .context("retry record")?
+            .cass_version_at_quarantine = None;
+        state.save(&data_dir)?;
+        let state_bytes = std::fs::read(QuarantineState::path(&data_dir))?;
+        let quarantine_dir = data_dir.join("quarantine");
+        std::fs::create_dir_all(&quarantine_dir)?;
+        let poison_path = quarantine_dir.join(INDEX_INGEST_POISON_FILE);
+        std::fs::write(
+            &poison_path,
+            format!(
+                "{}\n",
+                serde_json::json!({
+                    "conversation_id": conversation_id,
+                    "schema_version_at_quarantine": schema_version,
+                    "reason": "index-ingest-out-of-memory",
+                    "agent_slug": "codex",
+                    "source_path": source_path,
+                    "external_id": selected.external_id,
+                    "workspace": selected.workspace,
+                    "started_at": selected.started_at,
+                    "ended_at": selected.ended_at,
+                    "message_count": selected.messages.len(),
+                })
+            ),
+        )?;
+        let poison_bytes = std::fs::read(&poison_path)?;
+        let checkpoint_path = lexical_rebuild_state_path(&index_path);
+        std::fs::write(&checkpoint_path, b"retained generation checkpoint")?;
+        let old_schema = br#"{"schema_hash":"quill-fslx-schema-v9-hyphen-cjk-bigrams-bounded-content-prefix-preview-stored-content-external"}"#;
+        std::fs::write(index_path.join("schema_hash.json"), old_schema)?;
+        let manifest_bytes = std::fs::read(index_path.join("MANIFEST"))?;
+
+        let config = quarantine_retry::RetryConfig::default();
+        let dry_run = run_quarantine_retry(&data_dir, &config, false)?;
+        anyhow::ensure!(dry_run.total_quarantined_before == 1);
+        let no_attempts = quarantine_retry::RetryConfig {
+            max_attempts: Some(0),
+            ..config.clone()
+        };
+        anyhow::ensure!(run_quarantine_retry(&data_dir, &no_attempts, true)?.attempted == 0);
+        let error = run_quarantine_retry(&data_dir, &config, true)
+            .expect_err("quarantine retry must preserve an incompatible generation");
+        anyhow::ensure!(error.to_string().contains("cass index --full --json"));
+
+        let retained = QuarantineState::load(&data_dir);
+        let record = retained
+            .entries
+            .get(&storage_key)
+            .context("retained retry")?;
+        anyhow::ensure!(record.attempt_count == 1);
+        anyhow::ensure!(record.cass_version_at_quarantine.is_none());
+        anyhow::ensure!(plan_quarantine_retry(&data_dir, &config)?.planned_attempts == 1);
+        anyhow::ensure!(std::fs::read(QuarantineState::path(&data_dir))? == state_bytes);
+        anyhow::ensure!(std::fs::read(&poison_path)? == poison_bytes);
+        anyhow::ensure!(std::fs::read(&source_path)? == source_bytes);
+        anyhow::ensure!(std::fs::read(&db_path)? == archive_bytes);
+        anyhow::ensure!(std::fs::read(index_path.join("MANIFEST"))? == manifest_bytes);
+        anyhow::ensure!(std::fs::read(index_path.join("schema_hash.json"))? == old_schema);
+        anyhow::ensure!(std::fs::read(&checkpoint_path)? == b"retained generation checkpoint");
+        anyhow::ensure!(
+            cass_search::search::quill_bridge::open_cass_reader(&index_path)?.doc_count()?
+                == seeded_doc_count
+        );
+        Ok(())
+    }
 }

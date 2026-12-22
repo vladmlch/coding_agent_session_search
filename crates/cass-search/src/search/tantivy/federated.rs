@@ -273,7 +273,7 @@ fn standard_lexical_evidence_chunk_role(relative_path: &str) -> EvidenceBundleCh
     }
 }
 
-fn current_schema_hash_file_matches(index_path: &Path) -> Result<()> {
+pub(super) fn current_schema_hash_file_matches(index_path: &Path) -> Result<()> {
     let schema_hash_path = index_path.join("schema_hash.json");
     let content = fs::read_to_string(&schema_hash_path).with_context(|| {
         format!(
