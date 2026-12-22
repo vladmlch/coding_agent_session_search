@@ -228,9 +228,14 @@ pub fn lexical_rebuild_policy_controller_snapshot(pipeline: &Value) -> PolicyCon
         .unwrap_or("pipeline settings active");
     let fallback_state = match controller_mode {
         Some("disabled") => PolicyFallbackState::Disabled,
-        Some("conservative") | Some("throttled") | Some("reduced") => {
-            PolicyFallbackState::Conservative
-        }
+        Some(
+            "startup"
+            | "pressure_limited"
+            | "pinned_conservative"
+            | "conservative"
+            | "throttled"
+            | "reduced",
+        ) => PolicyFallbackState::Conservative,
         _ => PolicyFallbackState::NotNeeded,
     };
     let status = match fallback_state {
@@ -337,6 +342,68 @@ mod tests {
         assert_eq!(first.fallback_state, PolicyFallbackState::Conservative);
         assert_eq!(first.inputs["pipeline_channel_size"], "128");
         assert_eq!(first.decision_reason, "load pressure reduced workers");
+    }
+
+    #[test]
+    fn lexical_rebuild_snapshot_recognizes_production_runtime_modes() {
+        for mode in ["startup", "pressure_limited", "pinned_conservative"] {
+            let mut pipeline = pipeline_fixture();
+            pipeline["runtime"]["controller_mode"] = json!(mode);
+
+            let snapshot = lexical_rebuild_policy_controller_snapshot(&pipeline);
+
+            assert_eq!(
+                snapshot.status,
+                PolicyControllerStatus::Fallback,
+                "{mode} uses the conservative rebuild budget"
+            );
+            assert_eq!(snapshot.fallback_state, PolicyFallbackState::Conservative);
+            assert!(snapshot.conservative_fallback);
+        }
+
+        for mode in ["steady", "pinned_steady"] {
+            let mut pipeline = pipeline_fixture();
+            pipeline["runtime"]["controller_mode"] = json!(mode);
+
+            let snapshot = lexical_rebuild_policy_controller_snapshot(&pipeline);
+
+            assert_eq!(snapshot.status, PolicyControllerStatus::Active, "{mode}");
+            assert_eq!(snapshot.fallback_state, PolicyFallbackState::NotNeeded);
+            assert!(!snapshot.conservative_fallback);
+        }
+    }
+
+    #[test]
+    fn lexical_rebuild_snapshot_preserves_legacy_runtime_aliases() {
+        for mode in ["conservative", "throttled", "reduced"] {
+            let mut pipeline = pipeline_fixture();
+            pipeline["runtime"]["controller_mode"] = json!(mode);
+
+            let snapshot = lexical_rebuild_policy_controller_snapshot(&pipeline);
+
+            assert_eq!(snapshot.status, PolicyControllerStatus::Fallback, "{mode}");
+            assert_eq!(snapshot.fallback_state, PolicyFallbackState::Conservative);
+        }
+
+        let mut pipeline = pipeline_fixture();
+        pipeline["runtime"]["controller_mode"] = json!("disabled");
+        let snapshot = lexical_rebuild_policy_controller_snapshot(&pipeline);
+        assert_eq!(snapshot.status, PolicyControllerStatus::Disabled);
+        assert_eq!(snapshot.fallback_state, PolicyFallbackState::Disabled);
+    }
+
+    #[test]
+    fn lexical_rebuild_snapshot_treats_idle_null_runtime_as_unconstrained() {
+        let mut pipeline = pipeline_fixture();
+        pipeline["runtime"]["controller_mode"] = Value::Null;
+        pipeline["runtime"]["controller_reason"] = Value::Null;
+
+        let snapshot = lexical_rebuild_policy_controller_snapshot(&pipeline);
+
+        assert_eq!(snapshot.status, PolicyControllerStatus::Active);
+        assert_eq!(snapshot.fallback_state, PolicyFallbackState::NotNeeded);
+        assert!(!snapshot.conservative_fallback);
+        assert_eq!(snapshot.decision_reason, "pipeline settings active");
     }
 
     fn pipeline_fixture() -> Value {
