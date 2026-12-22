@@ -109,13 +109,6 @@ impl WatchSemanticMaintenance {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::indexer) struct SemanticContentFingerprint {
-    pub(in crate::indexer) total_conversations: usize,
-    pub(in crate::indexer) max_conversation_id: i64,
-    pub(in crate::indexer) max_message_id: i64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::indexer) enum TargetedSemanticWatchOnceMode {
     RebuildAll,
     AppendToExisting,
@@ -257,23 +250,6 @@ pub(in crate::indexer) fn update_semantic_progress(
     bump_index_run_lock_progress_atomic(progress_bump);
 }
 
-pub(in crate::indexer) fn parse_semantic_content_fingerprint(
-    raw: &str,
-) -> Option<SemanticContentFingerprint> {
-    let mut parts = raw.strip_prefix("content-v1:")?.split(':');
-    let total_conversations = parts.next()?.parse::<usize>().ok()?;
-    let max_conversation_id = parts.next()?.parse::<i64>().ok()?;
-    let max_message_id = parts.next()?.parse::<i64>().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some(SemanticContentFingerprint {
-        total_conversations,
-        max_conversation_id,
-        max_message_id,
-    })
-}
-
 pub(in crate::indexer) fn semantic_artifact_for_tier(
     manifest: &SemanticManifest,
     tier: SemanticTierKind,
@@ -392,33 +368,6 @@ pub(in crate::indexer) fn inspect_semantic_artifact(
         wal_record_count,
         duplicate_live_doc_ids,
     })
-}
-
-pub(in crate::indexer) fn semantic_artifact_is_append_only_prefix(
-    storage: &FrankenStorage,
-    artifact_fingerprint: SemanticContentFingerprint,
-    current_fingerprint: SemanticContentFingerprint,
-) -> Result<bool> {
-    if artifact_fingerprint.total_conversations > current_fingerprint.total_conversations
-        || artifact_fingerprint.max_conversation_id > current_fingerprint.max_conversation_id
-        || artifact_fingerprint.max_message_id > current_fingerprint.max_message_id
-    {
-        return Ok(false);
-    }
-
-    let prefix_conversations: i64 = storage
-        .raw()
-        .query_row_map(
-            "SELECT COUNT(*)
-             FROM conversations
-             WHERE id <= ?1",
-            &[ParamValue::from(artifact_fingerprint.max_conversation_id)],
-            |row| row.get_typed(0),
-        )
-        .context("checking semantic watch-once prefix conversation count")?;
-    let observed_prefix_conversations =
-        usize::try_from(prefix_conversations.max(0)).unwrap_or(usize::MAX);
-    Ok(observed_prefix_conversations.eq(&artifact_fingerprint.total_conversations))
 }
 
 pub(in crate::indexer) fn select_targeted_semantic_watch_once_inputs(
@@ -728,6 +677,7 @@ pub(in crate::indexer) fn run_targeted_semantic_watch_once_publish(
     if let Some(raw_max_message_id) = selection.raw_max_message_id {
         update_incremental_semantic_watermark(
             storage,
+            indexer.embedder_id(),
             raw_max_message_id,
             "updating semantic watch-once watermark",
         )?;
@@ -766,18 +716,30 @@ pub(in crate::indexer) fn run_targeted_semantic_watch_once_publish(
     })
 }
 
+pub(in crate::indexer) fn update_incremental_semantic_watermark_on_storage(
+    storage: &FrankenStorage,
+    embedder: &str,
+    raw_max_id: i64,
+    context: &str,
+) -> Result<()> {
+    let (embedder_id, _dimension) = semantic_embedder_contract_for_request(embedder)
+        .ok_or_else(|| anyhow::anyhow!("unknown semantic embedder contract {embedder}"))?;
+    persist::with_ephemeral_writer(storage, false, context, |writer| {
+        writer.set_last_embedded_message_id_for_embedder(&embedder_id, raw_max_id)
+    })?;
+    Ok(())
+}
+
 pub(in crate::indexer) fn update_incremental_semantic_watermark(
     storage: &Mutex<FrankenStorage>,
+    embedder: &str,
     raw_max_id: i64,
     context: &str,
 ) -> Result<()> {
     let guard = storage
         .lock()
         .map_err(|e| anyhow::anyhow!("lock storage for watermark write: {e}"))?;
-    persist::with_ephemeral_writer(&guard, false, context, |writer| {
-        writer.set_last_embedded_message_id(raw_max_id)
-    })?;
-    Ok(())
+    update_incremental_semantic_watermark_on_storage(&guard, embedder, raw_max_id, context)
 }
 
 pub(in crate::indexer) fn embed_incremental_semantic_inputs(
@@ -787,7 +749,7 @@ pub(in crate::indexer) fn embed_incremental_semantic_inputs(
     embedding_inputs: Vec<EmbeddingInput>,
     raw_max_id: i64,
     filtered_watermark_context: &str,
-    success_watermark_context: &str,
+    _success_watermark_context: &str,
 ) -> Result<usize> {
     // A watch callback may outlive the base generation it started with. Admit
     // the target before loading a model, embedding a delta, or certifying even
@@ -798,7 +760,15 @@ pub(in crate::indexer) fn embed_incremental_semantic_inputs(
         );
     }
     if embedding_inputs.is_empty() {
-        update_incremental_semantic_watermark(storage, raw_max_id, filtered_watermark_context)?;
+        // No vector row changes are owed for a completely filtered batch, so
+        // the already-published manifest remains the durable artifact being
+        // extended by this scoped filtered-input cursor.
+        update_incremental_semantic_watermark(
+            storage,
+            embedder,
+            raw_max_id,
+            filtered_watermark_context,
+        )?;
         return Ok(0);
     }
 
@@ -806,7 +776,6 @@ pub(in crate::indexer) fn embed_incremental_semantic_inputs(
     let embedded = semantic_indexer.embed_messages(&embedding_inputs)?;
     let count = semantic_indexer.append_to_index(embedded, data_dir)?;
 
-    update_incremental_semantic_watermark(storage, raw_max_id, success_watermark_context)?;
     Ok(count)
 }
 
@@ -868,19 +837,30 @@ pub(in crate::indexer) fn finalize_one_shot_semantic_delta(
 }
 
 /// Perform incremental semantic embedding for messages added since the last
-/// watermark. Loads the ONNX model, embeds the batch, appends to the existing
-/// FSVI index via WAL, and updates the watermark.
+/// watermark. Loads the ONNX model, embeds the batch, and appends it to the
+/// existing FSVI index via WAL before durable manifest publication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::indexer) struct IncrementalSemanticEmbedOutcome {
+    pub(in crate::indexer) embedded_count: usize,
+    pub(in crate::indexer) raw_max_message_id: i64,
+    pub(in crate::indexer) requires_manifest_publication: bool,
+}
+
 pub(in crate::indexer) fn incremental_semantic_embed(
     embedder: &str,
     data_dir: &Path,
     storage: &Mutex<FrankenStorage>,
-) -> Result<usize> {
-    // 1. Read watermark
-    let watermark = storage
-        .lock()
-        .map_err(|e| anyhow::anyhow!("lock storage for watermark read: {e}"))?
-        .get_last_embedded_message_id()?
-        .unwrap_or(0);
+) -> Result<IncrementalSemanticEmbedOutcome> {
+    // 1. Read the artifact-bound, embedder-scoped coverage cursor. The legacy
+    // global row is deliberately not coverage evidence on its own.
+    let watermark = {
+        let guard = storage
+            .lock()
+            .map_err(|e| anyhow::anyhow!("lock storage for watermark read: {e}"))?;
+        semantic_coverage_cursor_for_current_db(&guard, data_dir, embedder)?
+            .effective_watermark
+            .unwrap_or(0)
+    };
 
     // 2. Fetch new packet-derived canonical batches since watermark.
     let batch = {
@@ -891,7 +871,11 @@ pub(in crate::indexer) fn incremental_semantic_embed(
     };
 
     let Some(raw_max_id) = batch.raw_max_message_id else {
-        return Ok(0);
+        return Ok(IncrementalSemanticEmbedOutcome {
+            embedded_count: 0,
+            raw_max_message_id: watermark,
+            requires_manifest_publication: false,
+        });
     };
 
     tracing::info!(target: "coding_agent_search::indexer::semantic_watch_once",
@@ -908,7 +892,8 @@ pub(in crate::indexer) fn incremental_semantic_embed(
         .filter(|msg| !is_hard_message_noise(semantic_role_name(msg.role), &msg.content))
         .collect();
 
-    embed_incremental_semantic_inputs(
+    let requires_manifest_publication = !embedding_inputs.is_empty();
+    let embedded_count = embed_incremental_semantic_inputs(
         embedder,
         data_dir,
         storage,
@@ -916,5 +901,10 @@ pub(in crate::indexer) fn incremental_semantic_embed(
         raw_max_id,
         "advancing incremental semantic watermark for filtered batch",
         "updating incremental semantic watermark",
-    )
+    )?;
+    Ok(IncrementalSemanticEmbedOutcome {
+        embedded_count,
+        raw_max_message_id: raw_max_id,
+        requires_manifest_publication,
+    })
 }

@@ -343,7 +343,7 @@ fn gh470_native_watermark_admission_checks_artifacts_without_loading_models() ->
 fn gh481_incremental_semantic_preflight_preserves_watermark_before_model_load() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let storage = Mutex::new(FrankenStorage::open(&temp.path().join("archive.db"))?);
-    update_incremental_semantic_watermark(&storage, 7, "seed test watermark")?;
+    update_incremental_semantic_watermark(&storage, "hash", 7, "seed test watermark")?;
     let index_path = vector_index_path(temp.path(), "minilm-384");
     fs::create_dir_all(index_path.parent().context("vector parent")?)?;
     let mut manifest = SemanticManifest::default();
@@ -442,10 +442,33 @@ fn gh481_incremental_semantic_preflight_allows_valid_hash_append() -> Result<()>
         inspect_semantic_artifact(&index_path)?.live_record_count(),
         1
     );
+    {
+        let guard = storage.lock().unwrap();
+        assert_eq!(guard.get_last_embedded_message_id()?, None);
+        assert_eq!(
+            guard.get_last_embedded_message_id_for_embedder("fnv1a-384")?,
+            None,
+            "an append without a durable manifest must not certify coverage"
+        );
+    }
+    assert_eq!(
+        finalize_one_shot_semantic_delta("hash", temp.path(), &storage.lock().unwrap(), 1)?,
+        1
+    );
     assert_eq!(
         storage.lock().unwrap().get_last_embedded_message_id()?,
-        Some(8)
+        None,
+        "manifest publication itself must not write the watermark"
     );
+    update_incremental_semantic_watermark(&storage, "hash", 8, "post-publication test watermark")?;
+    {
+        let guard = storage.lock().unwrap();
+        assert_eq!(guard.get_last_embedded_message_id()?, Some(8));
+        assert_eq!(
+            guard.get_last_embedded_message_id_for_embedder("fnv1a-384")?,
+            Some(8)
+        );
+    }
     assert_eq!(
         embed_incremental_semantic_inputs(
             "hash",
@@ -466,6 +489,61 @@ fn gh481_incremental_semantic_preflight_allows_valid_hash_append() -> Result<()>
         inspect_semantic_artifact(&index_path)?.live_record_count(),
         1
     );
+    Ok(())
+}
+
+#[test]
+fn semantic_coverage_requires_durable_artifact_and_never_extends_from_legacy_watermark()
+-> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let storage = Mutex::new(FrankenStorage::open(&temp.path().join("archive.db"))?);
+    seed_archive_conversation(&storage.lock().unwrap(), "coverage-base");
+    run_targeted_semantic_watch_once_publish("hash", temp.path(), &storage, 1, 0)?;
+
+    {
+        let guard = storage.lock().unwrap();
+        let coverage = semantic_coverage_cursor_for_current_db(&guard, temp.path(), "hash")?;
+        assert!(coverage.trusted_artifact_prefix);
+        assert!(coverage.covers_corpus);
+        assert_eq!(coverage.effective_watermark, Some(1));
+    }
+
+    seed_archive_conversation(&storage.lock().unwrap(), "coverage-tail");
+    {
+        let guard = storage.lock().unwrap();
+        guard.set_last_embedded_message_id(2)?;
+        let coverage = semantic_coverage_cursor_for_current_db(&guard, temp.path(), "hash")?;
+        assert!(coverage.trusted_artifact_prefix);
+        assert_eq!(
+            coverage.effective_watermark,
+            Some(1),
+            "the legacy global row must not extend coverage beyond the durable artifact"
+        );
+        assert!(!coverage.covers_corpus);
+
+        guard.set_last_embedded_message_id_for_embedder("fnv1a-384", 2)?;
+        let coverage = semantic_coverage_cursor_for_current_db(&guard, temp.path(), "hash")?;
+        assert_eq!(coverage.effective_watermark, Some(2));
+        assert!(
+            coverage.covers_corpus,
+            "the embedder-scoped row may extend only an append-only artifact prefix"
+        );
+    }
+
+    let index_path = vector_index_path(temp.path(), "fnv1a-384");
+    let missing_index_path = index_path.with_extension("missing");
+    fs::rename(&index_path, &missing_index_path)?;
+    let coverage = {
+        let guard = storage.lock().unwrap();
+        semantic_coverage_cursor_for_current_db(&guard, temp.path(), "hash")?
+    };
+    assert!(!coverage.trusted_artifact_prefix);
+    assert!(!coverage.covers_corpus);
+    assert_eq!(
+        coverage.effective_watermark, None,
+        "restored meta rows cannot certify coverage when the vector artifact is absent"
+    );
+    fs::rename(&missing_index_path, &index_path)?;
     Ok(())
 }
 

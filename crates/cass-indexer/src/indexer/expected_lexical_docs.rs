@@ -1,5 +1,29 @@
 use super::*;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::indexer) struct SemanticContentFingerprint {
+    pub(in crate::indexer) total_conversations: usize,
+    pub(in crate::indexer) max_conversation_id: i64,
+    pub(in crate::indexer) max_message_id: i64,
+}
+
+pub(in crate::indexer) fn parse_semantic_content_fingerprint(
+    raw: &str,
+) -> Option<SemanticContentFingerprint> {
+    let mut parts = raw.strip_prefix("content-v1:")?.split(':');
+    let total_conversations = parts.next()?.parse::<usize>().ok()?;
+    let max_conversation_id = parts.next()?.parse::<i64>().ok()?;
+    let max_message_id = parts.next()?.parse::<i64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(SemanticContentFingerprint {
+        total_conversations,
+        max_conversation_id,
+        max_message_id,
+    })
+}
+
 pub(in crate::indexer) fn semantic_indexing_now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -66,21 +90,25 @@ pub(in crate::indexer) fn semantic_vector_matches_current_contract(
             == Some(index.embedder_revision())
 }
 
+pub(in crate::indexer) fn semantic_embedder_contract_for_request(
+    requested_embedder: &str,
+) -> Option<(String, usize)> {
+    if requested_embedder == "hash" || requested_embedder == "fnv1a-384" {
+        return Some(("fnv1a-384".to_string(), 384));
+    }
+    cass_search::search::fastembed_embedder::FastEmbedder::config_for(requested_embedder)
+        .map(|config| (config.embedder_id, config.dimension))
+}
+
 /// A watermark proves row coverage only for the requested input contract.
 /// Inspect metadata without initializing or downloading the native model.
 pub(in crate::indexer) fn semantic_index_has_current_contract(
     data_dir: &Path,
     requested_embedder: &str,
 ) -> bool {
-    let (embedder_id, dimension) = if requested_embedder == "hash" {
-        ("fnv1a-384".to_string(), 384)
-    } else {
-        let Some(config) =
-            cass_search::search::fastembed_embedder::FastEmbedder::config_for(requested_embedder)
-        else {
-            return false;
-        };
-        (config.embedder_id, config.dimension)
+    let Some((embedder_id, dimension)) = semantic_embedder_contract_for_request(requested_embedder)
+    else {
+        return false;
     };
     let Some(tier) = semantic_tier_for_embedder_id(&embedder_id) else {
         return false;
@@ -109,6 +137,121 @@ pub(in crate::indexer) fn semantic_index_has_current_contract(
     }
     FsVectorIndex::open_read_only(&index_path).is_ok_and(|index| {
         semantic_vector_matches_current_contract(&index, &embedder_id, dimension)
+            && index.wal_record_count() == 0
+            && u64::try_from(index.record_count()).unwrap_or(u64::MAX) == artifact.doc_count
+    })
+}
+
+pub(in crate::indexer) fn semantic_artifact_is_append_only_prefix(
+    storage: &FrankenStorage,
+    artifact_fingerprint: SemanticContentFingerprint,
+    current_fingerprint: SemanticContentFingerprint,
+) -> Result<bool> {
+    if artifact_fingerprint.total_conversations > current_fingerprint.total_conversations
+        || artifact_fingerprint.max_conversation_id > current_fingerprint.max_conversation_id
+        || artifact_fingerprint.max_message_id > current_fingerprint.max_message_id
+    {
+        return Ok(false);
+    }
+
+    let prefix_conversations: i64 = storage
+        .raw()
+        .query_row_map(
+            "SELECT COUNT(*)
+             FROM conversations
+             WHERE id <= ?1",
+            &[ParamValue::from(artifact_fingerprint.max_conversation_id)],
+            |row| row.get_typed(0),
+        )
+        .context("checking semantic watch-once prefix conversation count")?;
+    let observed_prefix_conversations =
+        usize::try_from(prefix_conversations.max(0)).unwrap_or(usize::MAX);
+    Ok(observed_prefix_conversations.eq(&artifact_fingerprint.total_conversations))
+}
+
+/// Coverage a published semantic artifact can honestly certify for the
+/// current canonical archive. `effective_watermark` is never taken from the
+/// legacy global row: the durable manifest first proves an exact or
+/// append-only artifact prefix, and only an embedder-scoped watermark at or
+/// beyond that artifact floor may extend the cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::indexer) struct SemanticCoverageCursor {
+    pub(in crate::indexer) effective_watermark: Option<i64>,
+    pub(in crate::indexer) covers_corpus: bool,
+    pub(in crate::indexer) trusted_artifact_prefix: bool,
+}
+
+pub(in crate::indexer) fn semantic_coverage_cursor_for_current_db(
+    storage: &FrankenStorage,
+    data_dir: &Path,
+    requested_embedder: &str,
+) -> Result<SemanticCoverageCursor> {
+    let empty = SemanticCoverageCursor {
+        effective_watermark: None,
+        covers_corpus: false,
+        trusted_artifact_prefix: false,
+    };
+    let Some((embedder_id, _dimension)) =
+        semantic_embedder_contract_for_request(requested_embedder)
+    else {
+        return Ok(empty);
+    };
+    if !semantic_index_has_current_contract(data_dir, requested_embedder) {
+        return Ok(empty);
+    }
+    let Some(tier) = semantic_tier_for_embedder_id(&embedder_id) else {
+        return Ok(empty);
+    };
+    let Some(manifest) = SemanticManifest::load(data_dir)? else {
+        return Ok(empty);
+    };
+    let Some(artifact) = semantic_artifact_for_tier(&manifest, tier) else {
+        return Ok(empty);
+    };
+    let Some(artifact_fingerprint) = parse_semantic_content_fingerprint(&artifact.db_fingerprint)
+    else {
+        return Ok(empty);
+    };
+    if artifact.conversation_count
+        != u64::try_from(artifact_fingerprint.total_conversations).unwrap_or(u64::MAX)
+    {
+        return Ok(empty);
+    }
+
+    let total_conversations = count_total_conversations_exact(storage)?;
+    let current_db_fingerprint = lexical_rebuild_content_fingerprint(storage, total_conversations)?;
+    let Some(current_fingerprint) = parse_semantic_content_fingerprint(&current_db_fingerprint)
+    else {
+        anyhow::bail!("could not parse current canonical fingerprint {current_db_fingerprint}");
+    };
+    let exact_current = artifact.db_fingerprint == current_db_fingerprint
+        && artifact.conversation_count == u64::try_from(total_conversations).unwrap_or(u64::MAX);
+    let append_only_prefix = exact_current
+        || semantic_artifact_is_append_only_prefix(
+            storage,
+            artifact_fingerprint,
+            current_fingerprint,
+        )?;
+    if !append_only_prefix {
+        return Ok(empty);
+    }
+
+    let artifact_floor = artifact_fingerprint.max_message_id;
+    let scoped = storage.get_last_embedded_message_id_for_embedder(&embedder_id)?;
+    // A scoped row may extend the durable artifact floor only when it is at
+    // least that floor. A lower scoped row is stale; a higher one is the
+    // tier-specific filtered-input debt record written after the manifest.
+    let effective_watermark = Some(match scoped {
+        Some(scoped) if scoped > artifact_floor => scoped,
+        _ => artifact_floor,
+    });
+    let covers_corpus = exact_current
+        || effective_watermark
+            .is_some_and(|watermark| watermark >= current_fingerprint.max_message_id);
+    Ok(SemanticCoverageCursor {
+        effective_watermark,
+        covers_corpus,
+        trusted_artifact_prefix: true,
     })
 }
 

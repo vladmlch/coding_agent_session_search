@@ -82,11 +82,72 @@ impl FrankenStorage {
         Ok((max > 0).then_some(max))
     }
 
-    /// Set the watermark for incremental semantic embedding.
+    /// Set the legacy global watermark for incremental semantic embedding.
+    ///
+    /// This compatibility writer intentionally does not mint any scoped
+    /// watermark: a row written through the legacy API does not prove which
+    /// semantic tier or embedder contract it covered. Production semantic
+    /// lanes write [`Self::set_last_embedded_message_id_for_embedder`], which
+    /// maintains this legacy row only as an observability mirror.
     pub fn set_last_embedded_message_id(&self, id: i64) -> Result<()> {
         self.conn.execute_compat(
             "INSERT OR REPLACE INTO meta(key, value) VALUES('last_embedded_message_id', ?1)",
             fparams![id.to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// Get the watermark scoped to one semantic embedder input contract.
+    ///
+    /// Unlike the legacy global row, this key is never shared between Fast and
+    /// Quality tiers (nor between distinct Quality embedder identities). There
+    /// is deliberately no fallback to the legacy row here: callers may use a
+    /// legacy watermark only after independently proving that the durable
+    /// vector artifact and manifest cover the same canonical archive.
+    pub fn get_last_embedded_message_id_for_embedder(
+        &self,
+        embedder_id: &str,
+    ) -> Result<Option<i64>> {
+        // Existing ingest/reconcile lanes invalidate rowid-only semantic
+        // coverage by deleting the legacy global key. They cannot know the
+        // scoped key namespace introduced later, so the scoped read is
+        // deliberately anchored to that tombstone: once the compatibility
+        // row is removed, every scoped row is stale evidence too.
+        if self.get_last_embedded_message_id()?.is_none() {
+            return Ok(None);
+        }
+        let key = format!("last_embedded_message_id:embedder:{embedder_id}");
+        let result: Result<String, _> = self.conn.query_row_map(
+            "SELECT value FROM meta WHERE key = ?1",
+            fparams![key],
+            |row| row.get_typed(0),
+        );
+        match result.optional() {
+            Ok(Some(s)) => Ok(s.parse().ok()),
+            Ok(None) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Set the watermark scoped to one semantic embedder input contract.
+    ///
+    /// The legacy global row is updated as a compatibility/observability
+    /// mirror for older status readers, but production coverage decisions must
+    /// read only the scoped row plus the durable artifact contract.
+    pub fn set_last_embedded_message_id_for_embedder(
+        &self,
+        embedder_id: &str,
+        id: i64,
+    ) -> Result<()> {
+        let scoped_key = format!("last_embedded_message_id:embedder:{embedder_id}");
+        self.conn.execute_compat(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, ?2)",
+            fparams![scoped_key, id.to_string()],
+        )?;
+        let mirrored_legacy_max = self.get_last_embedded_message_id()?.unwrap_or(id).max(id);
+        self.conn.execute_compat(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('last_embedded_message_id', ?1)",
+            fparams![mirrored_legacy_max.to_string()],
         )?;
         Ok(())
     }

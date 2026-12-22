@@ -342,7 +342,9 @@ pub(in crate::indexer) use expected_lexical_docs::{
     IncrementalCanonicalLexicalRepairContext, IncrementalCanonicalLexicalRepairPlan,
     count_total_messages_exact, expected_live_lexical_doc_count_cached,
     expected_live_lexical_doc_count_cached_with_scan_policy, maintain_requested_hnsw,
-    max_conversation_id_exact, publish_direct_semantic_artifact,
+    max_conversation_id_exact, parse_semantic_content_fingerprint,
+    publish_direct_semantic_artifact, semantic_artifact_is_append_only_prefix,
+    semantic_coverage_cursor_for_current_db, semantic_embedder_contract_for_request,
     semantic_identity_tier_for_requested_embedder, semantic_index_has_current_contract,
     semantic_indexing_now_ms, semantic_model_revision_for_embedder_id,
     semantic_tier_for_embedder_id, semantic_vector_matches_current_contract,
@@ -553,7 +555,7 @@ pub(in crate::indexer) use semantic_watch_once::{
     run_targeted_semantic_watch_once_publish, semantic_artifact_for_tier,
     semantic_artifact_index_path, semantic_role_name, set_semantic_progress_phase,
     should_optimize_tantivy_after_watch_once_ingest, should_run_targeted_semantic_watch_once,
-    update_semantic_progress,
+    update_incremental_semantic_watermark_on_storage, update_semantic_progress,
 };
 #[cfg(target_os = "linux")]
 pub(in crate::indexer) use source_filters::linux_publish_swap;

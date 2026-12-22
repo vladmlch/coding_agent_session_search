@@ -191,7 +191,12 @@ fn run_index_post_scan_and_semantic(
             .join(cass_search::search::vector_index::VECTOR_INDEX_DIR);
         let has_existing_index =
             semantic_index_has_current_contract(&ctx.opts.data_dir, &ctx.opts.embedder);
-        let last_embedded = storage.get_last_embedded_message_id()?;
+        let semantic_coverage = semantic_coverage_cursor_for_current_db(
+            &storage,
+            &ctx.opts.data_dir,
+            &ctx.opts.embedder,
+        )?;
+        let last_embedded = semantic_coverage.effective_watermark;
         let has_watermark = last_embedded.is_some();
         // #394: a one-shot `index --semantic` used to ignore the watermark
         // entirely and re-embed the whole corpus every run. When the existing
@@ -202,11 +207,7 @@ fn run_index_post_scan_and_semantic(
         let watermark_covers_corpus = !ctx.opts.full
             && !semantic_identity_rebuild_required
             && has_existing_index
-            && match (last_embedded, storage.max_message_id()?) {
-                (Some(watermark), Some(max_id)) => watermark >= max_id,
-                (Some(_), None) => true,
-                (None, _) => false,
-            };
+            && semantic_coverage.covers_corpus;
 
         // tpndx (#394 remainder): a one-shot `index --semantic` whose
         // watermark merely TRAILS the corpus used to fall through to the
@@ -221,6 +222,7 @@ fn run_index_post_scan_and_semantic(
             && !semantic_identity_rebuild_required
             && has_existing_index
             && has_watermark
+            && semantic_coverage.trusted_artifact_prefix
             && !watermark_covers_corpus;
         let mut one_shot_delta_embedded: Option<usize> = None;
         if one_shot_delta_eligible {
@@ -249,47 +251,62 @@ fn run_index_post_scan_and_semantic(
                 .into_inner()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             match outcome {
-                Ok(count) => {
+                Ok(outcome) => {
                     tracing::info!(target: "coding_agent_search::indexer::run_index_finalize",
                         dir = %vi_dir.display(),
                         watermark = last_embedded.unwrap_or(0),
-                        embedded = count,
-                        "one-shot semantic delta embed: appended messages past the \
-                         watermark instead of re-embedding the corpus (tpndx / #394)"
+                        embedded = outcome.embedded_count,
+                        "one-shot semantic delta embed: appended messages past the watermark instead of re-embedding the corpus (tpndx / #394)"
                     );
-                    // The appended artifact is searchable only once the manifest
-                    // agrees with the canonical DB again (otherwise readiness
-                    // reports "backfill in progress" and search falls back to
-                    // lexical). Mirror the watch-once tail: compact the WAL,
-                    // count live records, republish the manifest.
-                    match finalize_one_shot_semantic_delta(
-                        &ctx.opts.embedder,
-                        &ctx.opts.data_dir,
-                        &storage,
-                        delta_started_at_ms,
-                    ) {
-                        Ok(doc_count) => {
-                            tracing::info!(target: "coding_agent_search::indexer::run_index_finalize",
-                                doc_count,
-                                "one-shot semantic delta: manifest republished"
-                            );
-                        }
-                        Err(err) => {
-                            tracing::warn!(target: "coding_agent_search::indexer::run_index_finalize",
-                                error = %err,
-                                "one-shot semantic delta appended to disk but manifest \
-                                 update failed; cass status may report backfill pending \
-                                 until the next semantic run"
-                            );
+                    // Appended vectors become coverage evidence only after the
+                    // canonical-fingerprint manifest is durable. Advance the
+                    // scoped watermark strictly after publication; a failed
+                    // publish or watermark write leaves replayable debt and
+                    // cannot certify the delta fast path.
+                    let mut delta_coverage_certified = !outcome.requires_manifest_publication;
+                    if outcome.requires_manifest_publication {
+                        match finalize_one_shot_semantic_delta(
+                            &ctx.opts.embedder,
+                            &ctx.opts.data_dir,
+                            &storage,
+                            delta_started_at_ms,
+                        ) {
+                            Ok(doc_count) => {
+                                tracing::info!(target: "coding_agent_search::indexer::run_index_finalize",
+                                    doc_count,
+                                    "one-shot semantic delta: manifest republished"
+                                );
+                                match update_incremental_semantic_watermark_on_storage(
+                                    &storage,
+                                    &ctx.opts.embedder,
+                                    outcome.raw_max_message_id,
+                                    "advancing one-shot semantic watermark after manifest publication",
+                                ) {
+                                    Ok(()) => delta_coverage_certified = true,
+                                    Err(err) => {
+                                        tracing::warn!(target: "coding_agent_search::indexer::run_index_finalize",
+                                            error = %err,
+                                            "one-shot semantic manifest published but scoped watermark advancement failed; the delta remains replayable"
+                                        );
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                tracing::warn!(target: "coding_agent_search::indexer::run_index_finalize",
+                                    error = %err,
+                                    "one-shot semantic delta appended to disk but manifest update failed; scoped watermark intentionally left unadvanced"
+                                );
+                            }
                         }
                     }
-                    one_shot_delta_embedded = Some(count);
+                    if delta_coverage_certified {
+                        one_shot_delta_embedded = Some(outcome.embedded_count);
+                    }
                 }
                 Err(err) => {
                     tracing::warn!(target: "coding_agent_search::indexer::run_index_finalize",
                         error = %err,
-                        "one-shot semantic delta embed failed; falling back to the \
-                         bulk semantic pass"
+                        "one-shot semantic delta embed failed; falling back to the bulk semantic pass"
                     );
                 }
             }
@@ -446,7 +463,7 @@ fn run_index_post_scan_and_semantic(
                 update_semantic_progress(ctx.opts.progress.as_ref(), &ctx.progress_bump, 1, 1);
             }
 
-            // Set watermark so incremental watch-mode embedding only sees new messages
+            // Advance the embedder-scoped watermark only when the manifest is durable.
             set_semantic_phase("semantic:finalize");
             set_semantic_progress_phase(
                 ctx.opts.progress.as_ref(),
@@ -456,14 +473,19 @@ fn run_index_post_scan_and_semantic(
                 1,
             );
             semantic_read_storage.close_best_effort_in_place();
-            persist::with_ephemeral_writer(
-                &storage,
-                false,
-                "updating semantic indexing watermark",
-                |writer| {
-                    writer.set_last_embedded_message_id(semantic_build.last_message_id.unwrap_or(0))
-                },
-            )?;
+            if semantic_manifest_published {
+                update_incremental_semantic_watermark_on_storage(
+                    &storage,
+                    semantic_indexer.embedder_id(),
+                    semantic_build.last_message_id.unwrap_or(0),
+                    "updating semantic indexing watermark after manifest publication",
+                )?;
+            } else {
+                tracing::warn!(target: "coding_agent_search::indexer::run_index_finalize",
+                    embedder = semantic_indexer.embedder_id(),
+                    "semantic manifest publication failed; embedder-scoped watermark intentionally left unadvanced"
+                );
+            }
             if semantic_identity_rebuild_required && semantic_manifest_published {
                 crate::indexer::semantic::invalidate_identity_stale_semantic_shards(
                     &ctx.opts.data_dir,

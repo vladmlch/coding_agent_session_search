@@ -1169,3 +1169,66 @@ fn rebuild_daily_stats_reuses_streaming_statement_across_large_message_pages() {
         );
     }
 }
+
+#[test]
+fn semantic_embedding_watermarks_are_scoped_by_embedder_and_do_not_mint_legacy_coverage() {
+    let dir = TempDir::new().unwrap();
+    let storage = SqliteStorage::open(&dir.path().join("semantic-watermarks.db")).unwrap();
+
+    storage
+        .set_last_embedded_message_id_for_embedder("fnv1a-384", 41)
+        .unwrap();
+    assert_eq!(
+        storage
+            .get_last_embedded_message_id_for_embedder("fnv1a-384")
+            .unwrap(),
+        Some(41)
+    );
+    assert_eq!(
+        storage
+            .get_last_embedded_message_id_for_embedder("minilm-384")
+            .unwrap(),
+        None,
+        "the Fast tier watermark must not mark the Quality tier covered"
+    );
+    assert_eq!(storage.get_last_embedded_message_id().unwrap(), Some(41));
+
+    storage
+        .set_last_embedded_message_id_for_embedder("minilm-384", 17)
+        .unwrap();
+    assert_eq!(
+        storage
+            .get_last_embedded_message_id_for_embedder("fnv1a-384")
+            .unwrap(),
+        Some(41),
+        "the Quality tier write must not overwrite the Fast tier watermark"
+    );
+    assert_eq!(
+        storage
+            .get_last_embedded_message_id_for_embedder("minilm-384")
+            .unwrap(),
+        Some(17)
+    );
+
+    storage
+        .conn
+        .execute("DELETE FROM meta WHERE key = 'last_embedded_message_id'")
+        .unwrap();
+    assert_eq!(
+        storage
+            .get_last_embedded_message_id_for_embedder("fnv1a-384")
+            .unwrap(),
+        None,
+        "legacy invalidation must tombstone scoped rowid watermarks as well"
+    );
+
+    let legacy_only = SqliteStorage::open(&dir.path().join("legacy-only.db")).unwrap();
+    legacy_only.set_last_embedded_message_id(99).unwrap();
+    assert_eq!(
+        legacy_only
+            .get_last_embedded_message_id_for_embedder("minilm-384")
+            .unwrap(),
+        None,
+        "a bare legacy row is not embedder-scoped coverage evidence"
+    );
+}
