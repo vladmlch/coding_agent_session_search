@@ -333,7 +333,7 @@ pub static FOREIGN_HOME_PATH: PatternDef = PatternDef {
     name: "Foreign Home Path",
     category: PatternCategory::PersonalInfo,
     description: "Unix, macOS, and Windows home paths for non-local users",
-    pattern: r#"(?i)(?P<lead>^|[\s"'(=<>|;,:\-]|file://)(?P<root>/Users/|/home/|[A-Za-z]:\\Users\\)(?P<user>[^/\\\s]+)(?P<sep>[/\\\s"'<>\),;]|$)"#,
+    pattern: r#"(?i)(?P<lead>^|[\s"'(=<>|;,:\-]|file://)(?P<root>/Users/|/home/|[A-Za-z]:\\Users\\|\\\\[^/\\\s"'<>),;&?#]+\\Users\\)(?P<user>[^/\\\s"'<>),;&?#]+)(?P<sep>[/\\\s"'<>\),;&?#]|$)"#,
     replacement: "${lead}~${sep}",
 };
 
@@ -756,5 +756,36 @@ mod tests {
                 .pattern
                 .is_match("https://example.com/home/rdoe/project")
         );
+    }
+
+    #[test]
+    fn foreign_home_path_preserves_url_query_tail() {
+        let pattern = FOREIGN_HOME_PATH
+            .to_custom_pattern()
+            .expect("foreign home pattern must compile");
+        let redacted = pattern.pattern.replace_all(
+            "https://example.com/?dir=/home/rdoe&x=1",
+            pattern.replacement.as_str(),
+        );
+        assert_eq!(redacted, "https://example.com/?dir=~&x=1");
+        assert!(
+            !pattern
+                .pattern
+                .is_match("https://example.com/home/rdoe/project"),
+            "ordinary URL path segments must remain untouched"
+        );
+    }
+
+    #[test]
+    fn foreign_home_path_redacts_windows_unc_user_root() {
+        let pattern = FOREIGN_HOME_PATH
+            .to_custom_pattern()
+            .expect("foreign home pattern must compile");
+        let redacted = pattern.pattern.replace_all(
+            r"open \\fileserver\Users\rdoe\project",
+            pattern.replacement.as_str(),
+        );
+        assert_eq!(redacted, r"open ~\project");
+        assert!(!pattern.pattern.is_match(redacted.as_ref()));
     }
 }

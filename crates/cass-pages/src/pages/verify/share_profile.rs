@@ -273,4 +273,28 @@ mod tests {
         );
         assert_eq!(residual_values(&engine, "~/project", false), 0);
     }
+
+    #[test]
+    fn residual_scan_flags_url_query_and_unc_foreign_homes() {
+        let engine = public_engine();
+        assert_eq!(
+            residual_values(&engine, "https://example.com/?dir=/home/rdoe&x=1", false),
+            1
+        );
+        assert_eq!(
+            residual_values(&engine, r"\\fileserver\Users\rdoe\project", false),
+            1
+        );
+        let query_redacted = engine
+            .redact_text("https://example.com/?dir=/home/rdoe&x=1")
+            .output;
+        assert!(
+            query_redacted.contains("dir=~&x=1") && !query_redacted.contains("rdoe"),
+            "query tail was not preserved: {query_redacted}"
+        );
+        let unc_redacted = engine
+            .redact_text(r"\\fileserver\Users\rdoe\project")
+            .output;
+        assert_eq!(unc_redacted, r"~\project");
+    }
 }
