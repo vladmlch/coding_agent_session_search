@@ -664,7 +664,27 @@ impl SearchClient {
         let q = crate::search::quill_bridge::canonical_message_query(parsed.query);
 
         let prefix_only = is_prefix_only(sanitized_query);
-        let top_docs = execute_query_with_bounded_exact_count(reader, &q, limit, offset)?;
+        let top_docs = match execute_query_with_bounded_exact_count(reader, &q, limit, offset) {
+            Ok(top_docs) => top_docs,
+            Err(error)
+                if crate::search::quill_bridge::is_glob_expansion_limited(&error)
+                    && frankensearch::quill::query::cass_query_can_use_exact_term_fallback(
+                        raw_query,
+                    ) =>
+            {
+                // XRP-003: a bare exact term must not become a
+                // `ranking_budget_exceeded` refusal merely because its hidden
+                // recall arm crossed the glob dictionary cap. Retry the same
+                // raw query without parser-generated prefix arms. This keeps
+                // Boolean structure, phrases, field constraints and the
+                // structured filters above unchanged; user-written wildcards
+                // still expand and can still refuse typed.
+                let exact = parser.parse_exact_only(raw_query, &fs_filters);
+                let exact_q = crate::search::quill_bridge::canonical_message_query(exact.query);
+                execute_query_with_bounded_exact_count(reader, &exact_q, limit, offset)?
+            }
+            Err(error) => return Err(error),
+        };
         // With the remote selection applied after hydration the engine count
         // covers every origin, so it is no longer an exact total for the page.
         // The same holds for the session_paths scope (review 2026-11-02 Q1).

@@ -13,6 +13,7 @@ use cass_search::search::tantivy::{
 use frankensearch::quill::QuillSearchIndex;
 use frankensearch::quill::query::{
     CassQueryFilters, CassQueryParser, CassSourceFilter, Query, QueryNode,
+    cass_query_can_use_exact_term_fallback,
 };
 use frankensearch::quill::schema::CASS_SEMANTIC_SCHEMA;
 use serde::Serialize;
@@ -95,6 +96,21 @@ pub fn engine_filters(filters: &BridgeFilters) -> CassQueryFilters {
 }
 
 pub fn parse_lexical_query(text: &str, filters: &CassQueryFilters) -> Result<(Query, Vec<String>)> {
+    parse_lexical_query_with_implicit_prefix(text, filters, true)
+}
+
+fn parse_lexical_query_exact_only(
+    text: &str,
+    filters: &CassQueryFilters,
+) -> Result<(Query, Vec<String>)> {
+    parse_lexical_query_with_implicit_prefix(text, filters, false)
+}
+
+fn parse_lexical_query_with_implicit_prefix(
+    text: &str,
+    filters: &CassQueryFilters,
+    implicit_prefix: bool,
+) -> Result<(Query, Vec<String>)> {
     // The one raw-text entry every lexical lane (raw_page*,
     // search_sessions, search_cursor) shares: a query nested deeper than
     // the grammar's bound is refused typed here, before any engine work,
@@ -117,14 +133,22 @@ pub fn parse_lexical_query(text: &str, filters: &CassQueryFilters) -> Result<(Qu
     }
     let parser = CassQueryParser::new(CASS_SEMANTIC_SCHEMA)
         .map_err(|e| anyhow::anyhow!("Building CASS lexical query parser: {e}"))?;
-    let unfiltered = parser.parse(text, &CassQueryFilters::default());
+    let unfiltered = if implicit_prefix {
+        parser.parse(text, &CassQueryFilters::default())
+    } else {
+        parser.parse_exact_only(text, &CassQueryFilters::default())
+    };
     if matches!(unfiltered.query.root(), QueryNode::All | QueryNode::Empty) {
         return Err(refuse(
             "invalid_request",
             "Lexical query contains no searchable terms or collapsed to an empty/match-all expression",
         ));
     }
-    let parsed = parser.parse(text, filters);
+    let parsed = if implicit_prefix {
+        parser.parse(text, filters)
+    } else {
+        parser.parse_exact_only(text, filters)
+    };
     let issues = parsed
         .diagnostics
         .into_iter()
@@ -163,6 +187,35 @@ fn lexical_page_refusal(error: anyhow::Error, query: &str) -> anyhow::Error {
     }
 }
 
+fn search_paginated_with_exact_term_fallback(
+    reader: &QuillSearchIndex,
+    text: &str,
+    filters: &CassQueryFilters,
+    offset: usize,
+    limit: usize,
+    exact_count: bool,
+    scope_query: fn(Query) -> Query,
+) -> Result<QuillLexicalPage> {
+    let (query, _) = parse_lexical_query(text, filters)?;
+    let query = scope_query(query);
+    match search_paginated(reader, &query, limit, offset, exact_count) {
+        Err(error)
+            if cass_search::search::quill_bridge::is_glob_expansion_limited(&error)
+                && cass_query_can_use_exact_term_fallback(text) =>
+        {
+            // XRP-003: hidden prefix recall of a bare exact term is optional.
+            // When that arm crosses the dictionary cap, retry the identical
+            // user grammar and filters without synthesizing prefix arms.
+            // Explicit wildcards remain wildcards and may still refuse typed.
+            let (exact_query, _) = parse_lexical_query_exact_only(text, filters)?;
+            let exact_query = scope_query(exact_query);
+            search_paginated(reader, &exact_query, limit, offset, exact_count)
+                .map_err(|error| lexical_page_refusal(error, text))
+        }
+        result => result.map_err(|error| lexical_page_refusal(error, text)),
+    }
+}
+
 pub fn raw_page(
     reader: &QuillSearchIndex,
     text: &str,
@@ -170,13 +223,18 @@ pub fn raw_page(
     offset: usize,
     limit: usize,
 ) -> Result<QuillLexicalPage> {
-    let (query, _) = parse_lexical_query(text, filters)?;
     // Stage 1: the aggregated session×scope documents (msg_idx >=
     // SESSION_DOC_BASE) share the index but carry no region coordinates —
     // the per-region lane must never enumerate them as phantom hits.
-    let query = cass_search::search::quill_bridge::region_documents_query(query);
-    search_paginated(reader, &query, limit, offset, true)
-        .map_err(|error| lexical_page_refusal(error, text))
+    search_paginated_with_exact_term_fallback(
+        reader,
+        text,
+        filters,
+        offset,
+        limit,
+        true,
+        cass_search::search::quill_bridge::region_documents_query,
+    )
 }
 
 /// [`raw_page`] over the Stage 1 session×scope documents only — the fast
@@ -197,10 +255,15 @@ pub fn raw_page_session_docs(
     limit: usize,
     exact_count: bool,
 ) -> Result<QuillLexicalPage> {
-    let (query, _) = parse_lexical_query(text, filters)?;
-    let query = cass_search::search::quill_bridge::session_scope_documents_query(query);
-    search_paginated(reader, &query, limit, offset, exact_count)
-        .map_err(|error| lexical_page_refusal(error, text))
+    search_paginated_with_exact_term_fallback(
+        reader,
+        text,
+        filters,
+        offset,
+        limit,
+        exact_count,
+        cass_search::search::quill_bridge::session_scope_documents_query,
+    )
 }
 
 /// [`raw_page`] over canonical message documents only.
@@ -222,10 +285,15 @@ pub fn raw_page_canonical(
     offset: usize,
     limit: usize,
 ) -> Result<QuillLexicalPage> {
-    let (query, _) = parse_lexical_query(text, filters)?;
-    let query = cass_search::search::quill_bridge::canonical_message_query(query);
-    search_paginated(reader, &query, limit, offset, true)
-        .map_err(|error| lexical_page_refusal(error, text))
+    search_paginated_with_exact_term_fallback(
+        reader,
+        text,
+        filters,
+        offset,
+        limit,
+        true,
+        cass_search::search::quill_bridge::canonical_message_query,
+    )
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -282,12 +350,12 @@ mod tests {
     use frankensearch::quill::cass::CassDocument;
 
     /// Build one published CASS index whose single canonical document
-    /// carries nine distinct `docker`-prefixed tokens — enough to explode
-    /// any glob cap below nine, and few enough that the default cap
-    /// admits the same query.
+    /// carries the exact `docker` token plus nine distinct `docker`-prefixed
+    /// variants — enough to explode any glob cap below ten, and few enough
+    /// that the default cap admits the same explicit wildcard.
     fn docker_prefixed_index(directory: &Path) -> anyhow::Result<()> {
-        let content = (0..9_u32)
-            .map(|ordinal| format!("docker{ordinal:02}"))
+        let content = std::iter::once("docker".to_string())
+            .chain((0..9_u32).map(|ordinal| format!("docker{ordinal:02}")))
             .collect::<Vec<_>>()
             .join(" ");
         let mut writer = QuillCassIndex::open_or_create(directory)?;
@@ -326,14 +394,14 @@ mod tests {
         // exploded pattern, and the longer-prefix remedy.
         let capped = open_cass_reader_with_glob_expansion_limit(directory.path(), 8)?;
         let lanes = [
-            ("region", raw_page(&capped, "docker", &filters, 0, 10)),
+            ("region", raw_page(&capped, "docker*", &filters, 0, 10)),
             (
                 "session_docs",
-                raw_page_session_docs(&capped, "docker", &filters, 0, 10, true),
+                raw_page_session_docs(&capped, "docker*", &filters, 0, 10, true),
             ),
             (
                 "canonical",
-                raw_page_canonical(&capped, "docker", &filters, 0, 10),
+                raw_page_canonical(&capped, "docker*", &filters, 0, 10),
             ),
         ];
         for (lane, result) in lanes {
@@ -359,11 +427,34 @@ mod tests {
         // Default-cap control: the same query, same index, default reader —
         // a complete receipt over the canonical lane, not a refusal.
         let fed = open_cass_reader(directory.path())?;
-        let page = raw_page_canonical(&fed, "docker", &filters, 0, 10)?;
+        let page = raw_page_canonical(&fed, "docker*", &filters, 0, 10)?;
         assert_eq!(
             page.total_count,
             Some(1),
-            "the default cap must afford the nine-term expansion"
+            "the default cap must afford the ten-term expansion"
+        );
+        Ok(())
+    }
+
+    /// XRP-003: the hidden prefix arm of a bare exact term is recall
+    /// assistance, not a hard dependency. When that arm crosses the
+    /// dictionary cap, every raw enumeration lane retries the same user query
+    /// exact-only instead of surfacing `ranking_budget_exceeded`; the
+    /// canonical lane still finds the literal `docker` document.
+    #[test]
+    fn bare_exact_term_falls_back_when_hidden_prefix_crosses_the_glob_cap() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        docker_prefixed_index(directory.path())?;
+        let filters = CassQueryFilters::default();
+        let capped = open_cass_reader_with_glob_expansion_limit(directory.path(), 8)?;
+
+        raw_page(&capped, "docker", &filters, 0, 10)?;
+        raw_page_session_docs(&capped, "docker", &filters, 0, 10, true)?;
+        let canonical = raw_page_canonical(&capped, "docker", &filters, 0, 10)?;
+        assert_eq!(
+            canonical.total_count,
+            Some(1),
+            "exact-only fallback must retain the literal exact term: {canonical:?}"
         );
         Ok(())
     }
