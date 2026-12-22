@@ -111,6 +111,7 @@ pub(crate) struct DoctorRunState {
     pub(crate) auto_fix_applied: bool,
     pub(crate) fs_mutation_receipts: Vec<DoctorFsMutationReceipt>,
     pub(crate) candidate_promotion_report: Option<DoctorCandidatePromotionReport>,
+    pub(crate) candidate_promotion_startup_repair_blocked: bool,
     pub(crate) storage_pressure: DoctorStoragePressureReport,
 }
 
@@ -268,7 +269,7 @@ pub fn run_doctor_impl(
         doctor_lock_observation,
         DoctorMutationLockObservation::Acquired { .. }
     );
-    let fix_can_mutate = fix
+    let mut fix_can_mutate = fix
         && operation_state.mutating_doctor_allowed
         && mutating_lock_acquired
         && !repeat_repair_refused
@@ -313,6 +314,77 @@ pub fn run_doctor_impl(
     let storage_lexical_index_drifted = false;
     let storage_attestation_check_depth: Option<&'static str> = None;
     let storage_attestation_detail: Option<String> = None;
+
+    // A candidate promotion can be interrupted after some live bundle members
+    // were replaced. Reconcile or report that durable journal before any probe
+    // opens the live archive; read-only runs must never pass over it silently.
+    let candidate_promotion_startup =
+        doctor_candidate_promotion_reconcile_at_run_start(&data_dir, fix_can_mutate);
+    let mut candidate_promotion_startup_repair_blocked = false;
+    if let Some(error) = candidate_promotion_startup.error.as_deref() {
+        if candidate_promotion_startup.recovery_attempted {
+            candidate_promotion_startup_repair_blocked = true;
+            fix_can_mutate = false;
+            checks.push(DoctorCheck {
+                name: "candidate_promotion_recovery".to_string(),
+                status: "fail".to_string(),
+                message: format!(
+                    "Interrupted candidate promotion recovery failed before archive inspection; mutating repair is fail-closed: {error}"
+                ),
+                fix_available: true,
+                fix_applied: false,
+            });
+        } else {
+            checks.push(DoctorCheck {
+                name: "candidate_promotion_recovery".to_string(),
+                status: "warn".to_string(),
+                message: format!(
+                    "Interrupted candidate promotion journals could not be scanned read-only: {error}"
+                ),
+                fix_available: true,
+                fix_applied: false,
+            });
+        }
+    } else if candidate_promotion_startup.recovery_attempted
+        && !candidate_promotion_startup.recovered.is_empty()
+    {
+        checks.push(DoctorCheck {
+            name: "candidate_promotion_recovery".to_string(),
+            status: "pass".to_string(),
+            message: format!(
+                "Recovered interrupted candidate promotion journal(s) before archive inspection: {}",
+                candidate_promotion_startup.recovered.join("; ")
+            ),
+            fix_available: true,
+            fix_applied: true,
+        });
+    } else if !candidate_promotion_startup.recovery_attempted
+        && !candidate_promotion_startup.unfinished_journals.is_empty()
+    {
+        let details = candidate_promotion_startup
+            .unfinished_journals
+            .iter()
+            .map(|journal| {
+                format!(
+                    "{} at {} ({})",
+                    journal.promotion_id,
+                    doctor_redacted_path(&journal.journal_path.display().to_string(), &data_dir),
+                    journal.detail
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        checks.push(DoctorCheck {
+            name: "candidate_promotion_recovery".to_string(),
+            status: "warn".to_string(),
+            message: format!(
+                "Unfinished candidate promotion journal(s) are present; run cass doctor --fix before trusting or repairing the archive bundle: {details}"
+            ),
+            fix_available: true,
+            fix_applied: false,
+        });
+    }
+
     let dedicated_storage_probe =
         cass_search::search::storage_integrity::probe_dedicated_storage_state(
             &db_path,
@@ -686,6 +758,7 @@ pub fn run_doctor_impl(
         auto_fix_applied,
         fs_mutation_receipts,
         candidate_promotion_report,
+        candidate_promotion_startup_repair_blocked,
         storage_pressure,
     };
 

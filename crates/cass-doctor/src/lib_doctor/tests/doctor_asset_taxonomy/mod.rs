@@ -6,6 +6,7 @@ mod helpers;
 pub(super) use helpers::*;
 
 mod candidate_build_and_promotion_tests;
+mod candidate_promotion_startup_tests;
 mod forensic_inventory_and_coverage_tests;
 mod fs_mutation_core_tests;
 mod fs_mutation_promote_restore_quarantine_tests;

@@ -98,6 +98,7 @@ pub(crate) fn collect_doctor_recovery_evidence(
         mut auto_fix_applied,
         fs_mutation_receipts,
         candidate_promotion_report,
+        candidate_promotion_startup_repair_blocked,
         storage_pressure,
     } = state;
 
@@ -728,6 +729,7 @@ pub(crate) fn collect_doctor_recovery_evidence(
         auto_fix_applied,
         fs_mutation_receipts,
         candidate_promotion_report,
+        candidate_promotion_startup_repair_blocked,
         storage_pressure,
     };
     let lexical_ws = DoctorLexicalWorkspaceReport {

@@ -399,6 +399,174 @@ fn doctor_candidate_promotion_journal_target_matches_candidate(
         })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DoctorCandidatePromotionUnfinishedJournal {
+    pub(crate) promotion_id: String,
+    pub(crate) journal_path: PathBuf,
+    pub(crate) detail: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct DoctorCandidatePromotionStartupReconciliation {
+    pub(crate) recovery_attempted: bool,
+    pub(crate) unfinished_journals: Vec<DoctorCandidatePromotionUnfinishedJournal>,
+    pub(crate) recovered: Vec<String>,
+    pub(crate) error: Option<String>,
+}
+
+fn doctor_candidate_promotion_read_journal_events(
+    path: &Path,
+) -> Result<Option<Vec<serde_json::Value>>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(format!(
+                "failed to read candidate promotion phase journal {}: {err}",
+                path.display()
+            ));
+        }
+    };
+    let mut events = Vec::new();
+    for line in text.lines() {
+        if let Ok(event) = serde_json::from_str::<serde_json::Value>(line) {
+            events.push(event);
+        }
+    }
+    Ok(Some(events))
+}
+
+fn doctor_candidate_promotion_journal_has_terminal_phase(events: &[serde_json::Value]) -> bool {
+    events.iter().any(|event| {
+        matches!(
+            event.get("phase").and_then(serde_json::Value::as_str),
+            Some("applied" | "recovered" | "recovered_applied" | "rollback_complete")
+        )
+    })
+}
+
+fn doctor_candidate_promotion_journal_intent(
+    events: &[serde_json::Value],
+) -> Option<&serde_json::Value> {
+    events
+        .iter()
+        .find(|event| event.get("event").and_then(serde_json::Value::as_str) == Some("intent"))
+}
+
+/// Read-only scan for promotion journals that never reached a terminal phase.
+/// This deliberately performs no filesystem mutation: ordinary read-only
+/// doctor diagnosis can surface a half-promoted bundle without repairing it.
+pub(crate) fn doctor_candidate_promotion_find_unfinished_journals(
+    data_dir: &Path,
+) -> Result<Vec<DoctorCandidatePromotionUnfinishedJournal>, String> {
+    let root = doctor_candidate_promotion_root(data_dir);
+    let entries = match std::fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => {
+            return Err(format!(
+                "failed to scan candidate promotion journal root {}: {err}",
+                root.display()
+            ));
+        }
+    };
+    let mut unfinished = Vec::new();
+    let mut errors = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                errors.push(format!(
+                    "failed to read a candidate promotion journal directory entry under {}: {err}",
+                    root.display()
+                ));
+                continue;
+            }
+        };
+        let promotion_dir = entry.path();
+        if !promotion_dir.is_dir() {
+            continue;
+        }
+        let fallback_id = entry.file_name().to_string_lossy().into_owned();
+        let journal_path = doctor_candidate_promotion_phase_journal_path(&promotion_dir);
+        let events = match doctor_candidate_promotion_read_journal_events(&journal_path) {
+            Ok(Some(events)) => events,
+            Ok(None) => continue,
+            Err(err) => {
+                errors.push(err);
+                continue;
+            }
+        };
+        if doctor_candidate_promotion_journal_has_terminal_phase(&events) || events.is_empty() {
+            continue;
+        }
+        let intent = doctor_candidate_promotion_journal_intent(&events);
+        let promotion_id = intent
+            .and_then(|event| event.get("promotion_id"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(&fallback_id)
+            .to_string();
+        let last_phase = events
+            .iter()
+            .filter_map(|event| event.get("phase").and_then(serde_json::Value::as_str))
+            .next_back()
+            .unwrap_or("<none>");
+        let detail = if intent.is_none() {
+            format!("journal has no intent record (last phase: {last_phase})")
+        } else {
+            format!("journal has no terminal recovery/apply phase (last phase: {last_phase})")
+        };
+        unfinished.push(DoctorCandidatePromotionUnfinishedJournal {
+            promotion_id,
+            journal_path,
+            detail,
+        });
+    }
+    unfinished.sort_by(|left, right| {
+        left.journal_path
+            .cmp(&right.journal_path)
+            .then_with(|| left.promotion_id.cmp(&right.promotion_id))
+    });
+    if errors.is_empty() {
+        Ok(unfinished)
+    } else {
+        Err(errors.join(" | "))
+    }
+}
+
+/// Startup reconciliation used by doctor before any live archive inspection.
+/// Mutating runs recover interrupted promotions while the doctor mutation lock
+/// is held; read-only runs only report unfinished journals.
+pub(crate) fn doctor_candidate_promotion_reconcile_at_run_start(
+    data_dir: &Path,
+    fix_can_mutate: bool,
+) -> DoctorCandidatePromotionStartupReconciliation {
+    if fix_can_mutate {
+        return match doctor_candidate_promotion_recover_interrupted_journals(data_dir) {
+            Ok(recovered) => DoctorCandidatePromotionStartupReconciliation {
+                recovery_attempted: true,
+                recovered,
+                ..DoctorCandidatePromotionStartupReconciliation::default()
+            },
+            Err(err) => DoctorCandidatePromotionStartupReconciliation {
+                recovery_attempted: true,
+                error: Some(err),
+                ..DoctorCandidatePromotionStartupReconciliation::default()
+            },
+        };
+    }
+    match doctor_candidate_promotion_find_unfinished_journals(data_dir) {
+        Ok(unfinished_journals) => DoctorCandidatePromotionStartupReconciliation {
+            unfinished_journals,
+            ..DoctorCandidatePromotionStartupReconciliation::default()
+        },
+        Err(err) => DoctorCandidatePromotionStartupReconciliation {
+            error: Some(err),
+            ..DoctorCandidatePromotionStartupReconciliation::default()
+        },
+    }
+}
+
 /// Reconcile a promotion interrupted after its durable intent was written.
 /// A fully promoted target bundle is only marked recovered; every other
 /// incomplete state is rolled back across all components before a new
@@ -408,21 +576,10 @@ fn doctor_candidate_promotion_recover_interrupted_journal(
     promotion_id: &str,
 ) -> Result<Option<String>, String> {
     let path = doctor_candidate_promotion_phase_journal_path(promotion_dir);
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Some(events) = doctor_candidate_promotion_read_journal_events(&path)? else {
         return Ok(None);
     };
-    let mut events = Vec::new();
-    for line in text.lines() {
-        if let Ok(event) = serde_json::from_str::<serde_json::Value>(line) {
-            events.push(event);
-        }
-    }
-    if events.iter().any(|event| {
-        matches!(
-            event.get("phase").and_then(serde_json::Value::as_str),
-            Some("applied" | "recovered" | "recovered_applied" | "rollback_complete")
-        )
-    }) {
+    if doctor_candidate_promotion_journal_has_terminal_phase(&events) {
         return Ok(None);
     }
     if events.is_empty() {
@@ -476,6 +633,27 @@ fn doctor_candidate_promotion_recover_interrupted_journal(
                 && let Some(parent) = item.target_path.parent()
                 && let Err(err) = sync_directory(parent)
             {
+                completion_errors.push(err);
+            }
+        }
+        // The promoted bytes may have reached their final pathnames before the
+        // crash without durable file or directory metadata flush. Regardless
+        // of whether a stale -shm needed removal, make every existing target
+        // and every distinct target parent durable before the terminal marker.
+        for item in bundle_items
+            .iter()
+            .filter(|item| item.target_path.is_file())
+        {
+            if let Err(err) = sync_file(&item.target_path, "recovered promoted target") {
+                completion_errors.push(err);
+            }
+        }
+        let target_parents = bundle_items
+            .iter()
+            .filter_map(|item| item.target_path.parent().map(Path::to_path_buf))
+            .collect::<BTreeSet<_>>();
+        for parent in target_parents {
+            if let Err(err) = sync_directory(&parent) {
                 completion_errors.push(err);
             }
         }
@@ -536,16 +714,33 @@ fn doctor_candidate_promotion_recover_interrupted_journal(
     }
 }
 
-fn doctor_candidate_promotion_recover_interrupted_journals(
+pub(crate) fn doctor_candidate_promotion_recover_interrupted_journals(
     data_dir: &Path,
 ) -> Result<Vec<String>, String> {
     let root = doctor_candidate_promotion_root(data_dir);
-    let Ok(entries) = std::fs::read_dir(&root) else {
-        return Ok(Vec::new());
+    let entries = match std::fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => {
+            return Err(format!(
+                "failed to scan candidate promotion journal root {}: {err}",
+                root.display()
+            ));
+        }
     };
     let mut recovered = Vec::new();
     let mut errors = Vec::new();
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                errors.push(format!(
+                    "failed to read a candidate promotion journal directory entry under {}: {err}",
+                    root.display()
+                ));
+                continue;
+            }
+        };
         let path = entry.path();
         if !path.is_dir() {
             continue;
