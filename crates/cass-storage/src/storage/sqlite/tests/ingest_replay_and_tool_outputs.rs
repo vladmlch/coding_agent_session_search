@@ -513,6 +513,130 @@ fn insert_conversation_tree_reingests_tool_outputs_with_native_ids_once() {
 }
 
 #[test]
+fn insert_conversation_tree_preserves_distinct_native_ids_in_every_none_permutation() {
+    use crate::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
+    use std::path::PathBuf;
+
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("test.db");
+    let storage = SqliteStorage::open(&db_path).unwrap();
+
+    let agent = Agent {
+        id: None,
+        slug: "codex".into(),
+        name: "Codex".into(),
+        version: Some("0.2.3".into()),
+        kind: AgentKind::Cli,
+    };
+    let agent_id = storage.ensure_agent(&agent).unwrap();
+
+    #[derive(Clone, Copy)]
+    enum ReplayIdentity {
+        None,
+        A,
+        B,
+    }
+
+    let make_conv = |external_id: String, messages: Vec<Message>| Conversation {
+        id: None,
+        agent_slug: "codex".into(),
+        workspace: Some(PathBuf::from("/tmp/workspace")),
+        external_id: Some(external_id),
+        title: Some("Codex native-id permutation".into()),
+        source_path: PathBuf::from("/tmp/codex-native-id-permutation.jsonl"),
+        started_at: Some(1_700_000_000_000),
+        ended_at: Some(1_700_000_000_999),
+        approx_tokens: None,
+        metadata_json: serde_json::Value::Null,
+        messages,
+        source_id: "local".into(),
+        origin_host: None,
+    };
+
+    let replay_message = |idx: i64, identity: ReplayIdentity| Message {
+        id: None,
+        idx,
+        role: MessageRole::Tool,
+        author: None,
+        created_at: Some(1_700_000_000_000),
+        content: "0 files changed\n".into(),
+        extra_json: match identity {
+            ReplayIdentity::None => serde_json::json!({"cass": {}}),
+            ReplayIdentity::A => serde_json::json!({
+                "payload": {"call_id": "native-id-a"}
+            }),
+            ReplayIdentity::B => serde_json::json!({
+                "payload": {"call_id": "native-id-b"}
+            }),
+        },
+        snippets: Vec::new(),
+    };
+
+    let permutations = [
+        [ReplayIdentity::None, ReplayIdentity::A, ReplayIdentity::B],
+        [ReplayIdentity::None, ReplayIdentity::B, ReplayIdentity::A],
+        [ReplayIdentity::A, ReplayIdentity::None, ReplayIdentity::B],
+        [ReplayIdentity::A, ReplayIdentity::B, ReplayIdentity::None],
+        [ReplayIdentity::B, ReplayIdentity::None, ReplayIdentity::A],
+        [ReplayIdentity::B, ReplayIdentity::A, ReplayIdentity::None],
+    ];
+
+    for (permutation_index, permutation) in permutations.iter().enumerate() {
+        let external_id = format!("native-id-permutation-{permutation_index}");
+        let mut conversation_id = None;
+        for (idx, identity) in permutation.iter().enumerate() {
+            let outcome = storage
+                .insert_conversation_tree(
+                    agent_id,
+                    None,
+                    &make_conv(
+                        external_id.clone(),
+                        vec![replay_message(idx as i64, *identity)],
+                    ),
+                )
+                .unwrap();
+            conversation_id = Some(outcome.conversation_id);
+        }
+        let conversation_id = conversation_id.unwrap();
+        let stored_native_ids: Vec<String> = storage
+            .conn
+            .query_map_collect(
+                "SELECT extra_json, extra_bin
+                 FROM messages
+                 WHERE conversation_id = ?1
+                 ORDER BY idx",
+                fparams![conversation_id],
+                |row| {
+                    let extra = franken_read_message_extra_compat(row, 0, 1);
+                    Ok(native_id_from_extra(&extra).unwrap_or_default())
+                },
+            )
+            .unwrap();
+
+        assert_eq!(
+            stored_native_ids
+                .iter()
+                .filter(|id| id.as_str() == "native-id-a")
+                .count(),
+            1,
+            "permutation {permutation_index} lost or duplicated native-id-a: {stored_native_ids:?}"
+        );
+        assert_eq!(
+            stored_native_ids
+                .iter()
+                .filter(|id| id.as_str() == "native-id-b")
+                .count(),
+            1,
+            "permutation {permutation_index} lost or duplicated native-id-b: {stored_native_ids:?}"
+        );
+        assert!(
+            stored_native_ids.len() <= 3,
+            "permutation {permutation_index} duplicated beyond the offered records: {stored_native_ids:?}"
+        );
+    }
+}
+
+#[test]
 fn insert_conversation_tree_keeps_distinct_untimestamped_messages_sharing_text() {
     use crate::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
     use std::path::PathBuf;

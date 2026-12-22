@@ -17,8 +17,7 @@ use super::reconcile_and_codebuff::MessageInsertSubstageProfile;
 use super::reconcile_and_codebuff::{
     ExistingConversationNewMessages, MessageMergeFingerprint, MessageReplayCore,
     MessageReplayFingerprintSet, collect_new_messages_for_existing_conversation,
-    message_merge_fingerprint, message_native_id, native_id_from_extra, reconciled_native_messages,
-    role_from_str,
+    message_merge_fingerprint, native_id_from_extra, reconciled_native_messages, role_from_str,
 };
 use super::source_and_historical_import::historical_raw_json;
 use super::storage_core::FrankenStorage;
@@ -454,7 +453,6 @@ fn existing_message_lookup_from_rows(
     max_idx: i64,
     created_bounds: Option<(i64, i64)>,
     replay_full_scan: bool,
-    include_row_native_ids: bool,
 ) -> Result<ExistingMessageLookup> {
     let mut by_idx = HashMap::with_capacity(rows.len());
     let mut replay = MessageReplayFingerprintSet::default();
@@ -488,9 +486,7 @@ fn existing_message_lookup_from_rows(
             true
         };
         if replay_matches {
-            let native_id = include_row_native_ids
-                .then(|| native_id_from_extra(&franken_read_message_extra_compat(&row, 5, 6)))
-                .flatten();
+            let native_id = native_id_from_extra(&franken_read_message_extra_compat(&row, 5, 6));
             replay.insert_parts(
                 MessageReplayCore {
                     created_at,
@@ -577,12 +573,6 @@ pub(super) fn franken_existing_message_lookup(
         });
     }
 
-    // Native-id replay disambiguation only pays off — and the stored-extra
-    // read only costs — when the incoming batch itself carries native ids.
-    let include_row_native_ids = missing_messages
-        .iter()
-        .any(|msg| message_native_id(msg).is_some());
-
     let requires_full_scan = missing_messages.iter().any(|msg| msg.created_at.is_none());
     let created_bounds = missing_messages
         .iter()
@@ -597,52 +587,26 @@ pub(super) fn franken_existing_message_lookup(
             })
         });
 
-    let (full_scan_sql, bounded_sql) = if include_row_native_ids {
-        (
-            format!(
-                "SELECT idx, role, author, created_at, content, extra_json, extra_bin
-                 FROM messages{index_hint}
-                 WHERE conversation_id = ?1"
-            ),
-            format!(
-                "SELECT idx, role, author, created_at, content, extra_json, extra_bin
-                 FROM messages{index_hint}
-                 WHERE conversation_id = ?1
-                   AND created_at IS NOT NULL
-                   AND created_at >= ?2
-                   AND created_at <= ?3"
-            ),
-        )
-    } else {
-        (
-            format!(
-                "SELECT idx, role, author, created_at, content
-                 FROM messages{index_hint}
-                 WHERE conversation_id = ?1"
-            ),
-            format!(
-                "SELECT idx, role, author, created_at, content
-                 FROM messages{index_hint}
-                 WHERE conversation_id = ?1
-                   AND created_at IS NOT NULL
-                   AND created_at >= ?2
-                   AND created_at <= ?3"
-            ),
-        )
-    };
+    let full_scan_sql = format!(
+        "SELECT idx, role, author, created_at, content, extra_json, extra_bin
+         FROM messages{index_hint}
+         WHERE conversation_id = ?1"
+    );
+    let bounded_sql = format!(
+        "SELECT idx, role, author, created_at, content, extra_json, extra_bin
+         FROM messages{index_hint}
+         WHERE conversation_id = ?1
+           AND created_at IS NOT NULL
+           AND created_at >= ?2
+           AND created_at <= ?3"
+    );
 
     let mut replay = MessageReplayFingerprintSet::default();
     if requires_full_scan {
         let rows = tx.query_params(&full_scan_sql, fparams![conversation_id])?;
         record_message_lookup_full_scan_query(rows.len());
-        let content_lookup = existing_message_lookup_from_rows(
-            rows,
-            min_idx,
-            max_idx,
-            created_bounds,
-            true,
-            include_row_native_ids,
-        )?;
+        let content_lookup =
+            existing_message_lookup_from_rows(rows, min_idx, max_idx, created_bounds, true)?;
         by_idx.extend(content_lookup.by_idx);
         replay.absorb(content_lookup.replay);
     } else if let Some((min_created_at, max_created_at)) = created_bounds {
@@ -651,14 +615,8 @@ pub(super) fn franken_existing_message_lookup(
             fparams![conversation_id, min_created_at, max_created_at],
         )?;
         record_message_lookup_bounded_queries(1, rows.len());
-        let created_lookup = existing_message_lookup_from_rows(
-            rows,
-            min_idx,
-            max_idx,
-            created_bounds,
-            false,
-            include_row_native_ids,
-        )?;
+        let created_lookup =
+            existing_message_lookup_from_rows(rows, min_idx, max_idx, created_bounds, false)?;
         by_idx.extend(created_lookup.by_idx);
         replay.absorb(created_lookup.replay);
     }

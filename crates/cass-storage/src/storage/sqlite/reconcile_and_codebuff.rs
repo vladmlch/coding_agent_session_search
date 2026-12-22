@@ -513,11 +513,18 @@ pub(super) struct MessageReplayCore {
 ///
 /// A replay match needs an identity anchor: either a known `created_at` or a
 /// shared native record id. A `None` id means "this copy carried no native
-/// identity" — unknown, not absent. For timestamp-anchored cores an unknown id
-/// on either side is a wildcard: connectors that surface no native id keep the
-/// legacy four-tuple replay semantics, and codex records archived after
-/// franken-agent-detection compacts their extras (>=32 MiB sessions) still
-/// replay against the full copies stored earlier instead of duplicating them.
+/// identity" — unknown, not absent. Unknown identity is deliberately not a
+/// symmetric wildcard for timestamp-anchored cores: an explicit incoming id
+/// must match that same stored id, so one id-less copy cannot bridge two
+/// distinct explicit ids through insertion order. The wildcard is asymmetric
+/// only for the documented compaction direction: an incoming id-less copy
+/// still replays against an existing stored copy of the same core, whether
+/// that stored copy itself was id-less or carried native identity. That keeps
+/// connectors that surface no native id on the legacy four-tuple replay
+/// semantics and lets codex records archived after franken-agent-detection
+/// compacts their extras (>=32 MiB sessions) replay against the full copies
+/// stored earlier. Distinct explicit identities remain authoritative and are
+/// retained conservatively instead of collapsing through the unknown id.
 /// An untimestamped core has no anchor of its own, so a message without
 /// `created_at` replays only through its native id: two unknown-id,
 /// untimestamped messages sharing text are distinct records (Cursor
@@ -544,10 +551,16 @@ impl MessageReplayFingerprintSet {
             // Anchored only by a native id: the same id on both sides is a
             // replay; anything else is a distinct record.
             (None, Some(_)) => native_ids.contains(native_id),
-            // Timestamp-anchored: legacy wildcard semantics for unknown ids.
-            (Some(_), _) => {
-                native_id.is_none() || native_ids.contains(native_id) || native_ids.contains(&None)
-            }
+            // Timestamp-anchored explicit ids are authoritative. Matching a
+            // stored `None` here would make `None` a transitive bridge
+            // between two distinct explicit ids depending on insertion order.
+            (Some(_), Some(_)) => native_ids.contains(native_id),
+            // Timestamp-anchored id-less incoming copies keep the legacy
+            // four-tuple replay semantics. This direction is required for
+            // compacted-Codex replays against previously stored full copies;
+            // unlike the reverse direction it cannot bridge two explicit ids,
+            // because explicit incoming ids never match a stored `None`.
+            (Some(_), None) => true,
         }
     }
 
