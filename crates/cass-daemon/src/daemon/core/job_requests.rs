@@ -167,7 +167,9 @@ fn read_status(db_path: &str) -> anyhow::Result<Vec<EmbeddingJobDetail>> {
         read_job,
     )?;
     if jobs.len() > MAX_STATUS_ROWS {
-        anyhow::bail!("active embedding job status exceeds the {MAX_STATUS_ROWS}-row response limit");
+        anyhow::bail!(
+            "active embedding job status exceeds the {MAX_STATUS_ROWS}-row response limit"
+        );
     }
     let terminal_budget = MAX_STATUS_ROWS - jobs.len();
     if terminal_budget > 0 {
