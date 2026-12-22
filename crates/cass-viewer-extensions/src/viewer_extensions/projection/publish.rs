@@ -284,15 +284,16 @@ pub fn publish_structure_for_canonical_batch_best_effort<'a>(
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .context("opening viewer structure projection batch transaction")?;
         for (_conv, conversation_id) in pairs {
-            let canonical = crate::viewer_extensions::canonical::canonical_conversation(
-                &tx,
-                conversation_id,
-            )?
-            .with_context(|| {
-                format!(
-                    "canonical conversation {conversation_id} is missing for structure projection"
-                )
-            })?;
+            let Some(canonical) =
+                crate::viewer_extensions::canonical::canonical_conversation(&tx, conversation_id)?
+            else {
+                tracing::warn!(
+                    target: "coding_agent_search::viewer_extensions::projection::publish",
+                    conversation_id,
+                    "canonical conversation missing during structure projection batch; skipping it"
+                );
+                continue;
+            };
             publish_session_structure(&tx, conversation_id, &structure_for_canonical(&canonical))?;
         }
         tx.commit()

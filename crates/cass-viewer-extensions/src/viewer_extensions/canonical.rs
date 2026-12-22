@@ -49,31 +49,35 @@ pub(crate) fn table_exists(db: &impl FactsDb, name: &str) -> Result<bool> {
         .is_empty())
 }
 
-/// `deserialize_msgpack_to_json` semantics from `storage/sqlite.rs`: a
-/// binary column is the newer metadata/extra encoding; undecodable bytes
-/// degrade to an empty object, never a fabricated payload.
-fn msgpack_to_json(bytes: &[u8]) -> Value {
+/// `deserialize_msgpack_to_json` semantics from cass-storage: non-empty
+/// binary payloads either decode or yield `None` so callers can fall back to
+/// their JSON shadow column. Empty payloads are not fabricated metadata here;
+/// the callers' JSON-shadow fallback owns the compatibility default.
+fn try_msgpack_to_json(bytes: &[u8]) -> Option<Value> {
     if bytes.is_empty() {
-        return Value::Object(serde_json::Map::new());
+        return None;
     }
-    rmp_serde::from_slice(bytes).unwrap_or_else(|error| {
-        tracing::debug!(
-            target: "coding_agent_search::viewer_extensions::backfill",
-            error = %error,
-            bytes_len = bytes.len(),
-            "extension backfill: msgpack decode failed; using empty object"
-        );
-        Value::Object(serde_json::Map::new())
-    })
+    rmp_serde::from_slice(bytes)
+        .map_err(|error| {
+            tracing::debug!(
+                target: "coding_agent_search::viewer_extensions::backfill",
+                error = %error,
+                bytes_len = bytes.len(),
+                "extension backfill: msgpack decode failed; trying JSON shadow"
+            );
+            error
+        })
+        .ok()
 }
 
-/// `franken_read_metadata_compat`: prefer `metadata_bin`, fall back to the
-/// `metadata_json` text column, else an empty object.
+/// `franken_read_metadata_compat`: prefer a decodable `metadata_bin`, fall
+/// back to the `metadata_json` text column when the binary payload is absent,
+/// empty or corrupt, else an empty object.
 fn read_metadata(row: &Row, json_idx: usize, bin_idx: usize) -> Value {
     if let Ok(Some(bytes)) = row.get_typed::<Option<Vec<u8>>>(bin_idx)
-        && !bytes.is_empty()
+        && let Some(value) = try_msgpack_to_json(&bytes)
     {
-        return msgpack_to_json(&bytes);
+        return value;
     }
     if let Ok(Some(text)) = row.get_typed::<Option<String>>(json_idx) {
         return serde_json::from_str(&text)
@@ -82,13 +86,14 @@ fn read_metadata(row: &Row, json_idx: usize, bin_idx: usize) -> Value {
     Value::Object(serde_json::Map::new())
 }
 
-/// `franken_read_message_extra_compat`: prefer `extra_bin`, fall back to
-/// `extra_json`, else NULL.
+/// `franken_read_message_extra_compat`: prefer a decodable `extra_bin`, fall
+/// back to `extra_json` when the binary payload is absent, empty or corrupt,
+/// else NULL.
 fn read_extra(row: &Row, json_idx: usize, bin_idx: usize) -> Value {
     if let Ok(Some(bytes)) = row.get_typed::<Option<Vec<u8>>>(bin_idx)
-        && !bytes.is_empty()
+        && let Some(value) = try_msgpack_to_json(&bytes)
     {
-        return msgpack_to_json(&bytes);
+        return value;
     }
     if let Ok(Some(text)) = row.get_typed::<Option<String>>(json_idx) {
         return serde_json::from_str(&text).unwrap_or(Value::Null);

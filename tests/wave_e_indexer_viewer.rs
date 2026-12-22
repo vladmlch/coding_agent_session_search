@@ -235,6 +235,111 @@ fn search_regions_refuse_id_less_or_orphan_message_bindings() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn canonical_hydration_falls_back_from_corrupt_binary_to_json_shadows() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db = temp.path().join("archive.db");
+    let storage = FrankenStorage::open(&db)?;
+    schema::ensure_schema(storage.raw())?;
+    let agent = codex_agent(&storage)?;
+    let mut conv = merge_fragment(vec![message(
+        0,
+        MessageRole::User,
+        "shadow fallback witness",
+    )]);
+    conv.metadata_json = json!({
+        "cass": {"origin": {"source_id": "local", "kind": "local"}},
+        "original": true
+    });
+    let conversation_id = storage
+        .insert_conversation_tree(agent, None, &conv)?
+        .conversation_id;
+
+    let metadata_shadow = json!({
+        "cass": {"origin": {"source_id": "local", "kind": "local"}},
+        "shadow": "metadata"
+    });
+    let extra_shadow = json!({"shadow": "extra"});
+    storage.raw().execute_compat(
+        "UPDATE conversations SET metadata_bin = ?1, metadata_json = ?2 WHERE id = ?3",
+        &[
+            ParamValue::from(vec![0xc1_u8]),
+            ParamValue::from(metadata_shadow.to_string()),
+            ParamValue::from(conversation_id),
+        ],
+    )?;
+    storage.raw().execute_compat(
+        "UPDATE messages SET extra_bin = ?1, extra_json = ?2 WHERE conversation_id = ?3",
+        &[
+            ParamValue::from(vec![0xc1_u8]),
+            ParamValue::from(extra_shadow.to_string()),
+            ParamValue::from(conversation_id),
+        ],
+    )?;
+
+    let storage_conversation = storage
+        .list_conversations(10, 0)?
+        .into_iter()
+        .find(|conversation| conversation.id == Some(conversation_id))
+        .context("inserted shadow-fallback conversation")?;
+    let storage_messages = storage.fetch_messages(conversation_id)?;
+    ensure!(storage_messages.len() == 1, "{storage_messages:?}");
+    ensure!(
+        storage_conversation.metadata_json == metadata_shadow,
+        "cass-storage premise must read the metadata JSON shadow: {:?}",
+        storage_conversation.metadata_json
+    );
+    ensure!(
+        storage_messages[0].extra_json == extra_shadow,
+        "cass-storage premise must read the extra JSON shadow: {:?}",
+        storage_messages[0].extra_json
+    );
+
+    let generation = projection::generation_for_canonical(storage.raw(), &conv, conversation_id)?;
+    ensure!(
+        generation.packet.payload.metadata_json == storage_conversation.metadata_json,
+        "canonical hydration must match cass-storage metadata fallback: {:?} vs {:?}",
+        generation.packet.payload.metadata_json,
+        storage_conversation.metadata_json
+    );
+    ensure!(
+        generation.packet.payload.messages[0].extra_json == storage_messages[0].extra_json,
+        "canonical hydration must match cass-storage extra fallback: {:?} vs {:?}",
+        generation.packet.payload.messages[0].extra_json,
+        storage_messages[0].extra_json
+    );
+    Ok(())
+}
+
+#[test]
+fn structure_batch_skips_missing_canonical_conversation_and_publishes_valid_rows() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db = temp.path().join("archive.db");
+    let storage = FrankenStorage::open(&db)?;
+    schema::ensure_schema(storage.raw())?;
+    let agent = codex_agent(&storage)?;
+    let conv = merge_fragment(vec![message(0, MessageRole::User, "batch survivor")]);
+    let conversation_id = storage
+        .insert_conversation_tree(agent, None, &conv)?
+        .conversation_id;
+
+    projection::publish_structure_for_canonical_batch_best_effort(
+        storage.raw(),
+        [(&conv, i64::MAX), (&conv, conversation_id)],
+    );
+
+    let count: i64 = storage.raw().query_row_map(
+        "SELECT COUNT(*) FROM viewer_session_projection WHERE conversation_id = ?1",
+        &[ParamValue::from(conversation_id)],
+        |row| row.get_typed(0),
+    )?;
+    ensure!(
+        count == 1,
+        "one missing id must not abort the valid batch member: count={count}"
+    );
+    Ok(())
+}
+
 fn seed_backfill_archive(count: i64) -> Result<(tempfile::TempDir, std::path::PathBuf)> {
     let temp = tempfile::tempdir()?;
     let db = temp.path().join("archive.db");
