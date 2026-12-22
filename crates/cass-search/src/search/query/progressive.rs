@@ -1136,7 +1136,14 @@ impl SearchClient {
         }
 
         let mut hits: Vec<SearchHit> = hydrated.into_iter().map(|(_, hit)| hit).collect();
-        (_, hits) = self.postprocess_hits_page(hits, ctx.query, ctx.filters, ctx.limit, 0)?;
+        (_, hits) = self.postprocess_hits_page(
+            hits,
+            ctx.query,
+            ctx.filters,
+            ctx.limit,
+            0,
+            &mut super::dispatch::ForgetDerivedDebtProbe::default(),
+        )?;
 
         let (wildcard_fallback, suggestions) = ctx
             .lexical_cache

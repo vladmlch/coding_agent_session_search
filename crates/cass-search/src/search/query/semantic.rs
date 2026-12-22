@@ -1373,7 +1373,14 @@ impl SearchClient {
             let finalize_hits =
                 |results: &[VectorSearchResult]| -> Result<(usize, Vec<SearchHit>)> {
                     let hits = self.hydrate_semantic_hits(results, field_mask)?;
-                    self.postprocess_hits_page(hits, query, &filters, limit, offset)
+                    self.postprocess_hits_page(
+                        hits,
+                        query,
+                        &filters,
+                        limit,
+                        offset,
+                        &mut super::dispatch::ForgetDerivedDebtProbe::default(),
+                    )
                 };
 
             let (results, retry_state, mut ann_stats) = self.search_semantic_candidates(

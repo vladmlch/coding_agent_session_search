@@ -23,7 +23,7 @@ use super::fusion::{
 use super::parsing::{QuerySuggestion, ensure_query_nesting_depth};
 use super::sqlite_hydration::{
     filter_hits_to_existing_canonical_messages, nfc_sanitize_query, open_search_hydration_sqlite,
-    search_forget_derived_rebuild_pending,
+    probe_forget_derived_rebuild_pending, search_forget_derived_rebuild_pending,
 };
 use super::types::{
     FieldMask, MatchType, SearchFilters, SearchHit, SearchResult, SemanticTierMode,
@@ -67,6 +67,26 @@ pub(in crate::search::query) fn levenshtein_distance(a: &str, b: &str) -> usize 
     }
 
     prev_row[b_len]
+}
+
+/// Operation-local memoization for the canonical forget-debt probe. A single
+/// search can postprocess several geometric refill windows; the marker answer
+/// is stable for that operation's admission decision, while independent
+/// operations still re-read canonical SQLite.
+#[derive(Debug, Default)]
+pub(in crate::search::query) struct ForgetDerivedDebtProbe {
+    pending: Option<bool>,
+}
+
+impl ForgetDerivedDebtProbe {
+    fn get(&mut self, client: &SearchClient) -> Result<bool> {
+        if let Some(pending) = self.pending {
+            return Ok(pending);
+        }
+        let pending = client.forget_derived_rebuild_pending_for_search()?;
+        self.pending = Some(pending);
+        Ok(pending)
+    }
 }
 
 impl SearchClient {
@@ -255,10 +275,55 @@ impl SearchClient {
     pub(in crate::search::query) fn forget_derived_rebuild_pending_for_search(
         &self,
     ) -> Result<bool> {
-        let guard = self.sqlite_guard()?;
-        match guard.as_ref() {
-            Some(conn) => search_forget_derived_rebuild_pending(conn),
-            None => Ok(false),
+        // An already-open hydration connection is the cheapest and most
+        // consistent probe. Do not create that connection here, though: a
+        // negative debt probe must leave pure stored-content lexical searches
+        // on their no-SQLite fast path.
+        {
+            let guard = self
+                .sqlite
+                .lock()
+                .map_err(|_| anyhow!("sqlite lock poisoned"))?;
+            if let Some(conn) = guard.as_ref() {
+                return search_forget_derived_rebuild_pending(conn);
+            }
+        }
+        let Some(path) = self.sqlite_path.as_deref() else {
+            return Ok(false);
+        };
+        match probe_forget_derived_rebuild_pending(path, self.strict_read_only) {
+            Ok(pending) => Ok(pending),
+            Err(error)
+                if error.chain().any(|cause| {
+                    matches!(
+                        cause.downcast_ref::<crate::franken_sync::FrankenError>(),
+                        Some(
+                            crate::franken_sync::FrankenError::BusyRecovery
+                                | crate::franken_sync::FrankenError::CannotOpen { .. }
+                                | crate::franken_sync::FrankenError::DatabaseCorrupt { .. }
+                                | crate::franken_sync::FrankenError::NotADatabase { .. }
+                                | crate::franken_sync::FrankenError::WalCorrupt { .. }
+                        )
+                    )
+                }) =>
+            {
+                // A damaged, foreign, missing, or recovery-blocked archive
+                // cannot prove either debt or canonical existence. Preserve
+                // the long-standing derived-index degradation contract for
+                // stored lexical hits; paths that truly need SQLite still
+                // surface their own open error when they hydrate or fall back.
+                tracing::debug!(
+                    target: "coding_agent_search::search::query::dispatch",
+                    path = %path.display(),
+                    error = %format_args!("{error:#}"),
+                    "forget-derived rebuild marker probe unavailable; continuing without canonical existence filtering"
+                );
+                Ok(false)
+            }
+            // A merely locked or otherwise unreadable healthy archive is not
+            // evidence that deletion debt is absent. Failing the search is
+            // safer than serving potentially forgotten derived-index ghosts.
+            Err(error) => Err(error),
         }
     }
 
@@ -289,11 +354,10 @@ impl SearchClient {
         // Only lexical readers provide a publication generation with which to
         // invalidate results. A SQLite-only client can observe new canonical
         // rows between calls and must query its archive again.
-        let forget_derived_rebuild_pending = self.forget_derived_rebuild_pending_for_search()?;
-        let can_use_cache = self.has_tantivy()
+        let mut forget_debt_probe = ForgetDerivedDebtProbe::default();
+        let cache_eligible = self.has_tantivy()
             && field_mask.allows_cache()
-            && (field_mask.needs_content() || field_mask.wants_snippet())
-            && !forget_derived_rebuild_pending;
+            && (field_mask.needs_content() || field_mask.wants_snippet());
 
         // Admit the current generation before using either its cached results
         // or its document count to size this request.
@@ -319,7 +383,7 @@ impl SearchClient {
         // can change. Reuse only the exact NFC query and field projection.
         // Prefixes remain useful solely as hints for posting-list prewarming.
         let cache_epoch = self.reload_epoch.load(Ordering::SeqCst);
-        if can_use_cache
+        if cache_eligible
             && offset == 0
             && !query.contains('*')
             && !fs_cass_has_boolean_operators(query)
@@ -327,20 +391,27 @@ impl SearchClient {
             self.maybe_schedule_adaptive_query_prewarm(query, &filters, field_mask);
             if let Some(cached) = self.cached_query_hits(query, &filters, field_mask) {
                 if cached.len() >= limit {
-                    self.metrics.inc_cache_hits();
-                    self.maybe_log_cache_metrics("hit");
-                    if let Ok(mut tc) = self.last_tantivy_total_count.lock() {
-                        *tc = None;
+                    if !forget_debt_probe.get(self)? {
+                        self.metrics.inc_cache_hits();
+                        self.maybe_log_cache_metrics("hit");
+                        if let Ok(mut tc) = self.last_tantivy_total_count.lock() {
+                            *tc = None;
+                        }
+                        return Ok(cached
+                            .into_iter()
+                            .take(limit)
+                            .map(|cached| cached.hit)
+                            .collect());
                     }
-                    return Ok(cached
-                        .into_iter()
-                        .take(limit)
-                        .map(|cached| cached.hit)
-                        .collect());
+                    // Canonical deletion debt invalidates every derived-index
+                    // cache entry, even when the cached page itself looks full.
+                    self.metrics.inc_cache_miss();
+                    self.maybe_log_cache_metrics("miss");
+                } else {
+                    // Cache had entries but not enough to satisfy limit - shortfall, not miss
+                    self.metrics.inc_cache_shortfall();
+                    self.maybe_log_cache_metrics("shortfall");
                 }
-                // Cache had entries but not enough to satisfy limit - shortfall, not miss
-                self.metrics.inc_cache_shortfall();
-                self.maybe_log_cache_metrics("shortfall");
             } else {
                 // No result for this exact query and projection.
                 self.metrics.inc_cache_miss();
@@ -407,11 +478,14 @@ impl SearchClient {
             }
             if !hits.is_empty() {
                 let initial_hit_count = hits.len();
-                let page_hits = |raw_hits: Vec<SearchHit>| {
-                    self.postprocess_hits_page(raw_hits, &sanitized, &filters, limit, offset)
-                };
+                let page_hits =
+                    |raw_hits: Vec<SearchHit>, debt_probe: &mut ForgetDerivedDebtProbe| {
+                        self.postprocess_hits_page(
+                            raw_hits, &sanitized, &filters, limit, offset, debt_probe,
+                        )
+                    };
 
-                let (mut deduped_len, mut paged_hits) = page_hits(hits)?;
+                let (mut deduped_len, mut paged_hits) = page_hits(hits, &mut forget_debt_probe)?;
 
                 let mut current_fetch_limit = initial_fetch_limit;
                 let mut shard_has_more = initial_hit_count == current_fetch_limit;
@@ -458,7 +532,8 @@ impl SearchClient {
                             }
                             shard_has_more = retry_hits.len() == next_fetch_limit;
                             if !retry_hits.is_empty() {
-                                (deduped_len, paged_hits) = page_hits(retry_hits)?;
+                                (deduped_len, paged_hits) =
+                                    page_hits(retry_hits, &mut forget_debt_probe)?;
                             }
                             current_fetch_limit = next_fetch_limit;
                         }
@@ -478,7 +553,13 @@ impl SearchClient {
                 );
 
                 // Never promote a budget-shortened page into a complete cache hit.
-                if can_use_cache && offset == 0 && !retry_budget_exhausted && !refill_incomplete {
+                if cache_eligible
+                    && offset == 0
+                    && !retry_budget_exhausted
+                    && !refill_incomplete
+                    && !paged_hits.is_empty()
+                    && !forget_debt_probe.get(self)?
+                {
                     self.put_cache(query, &filters, field_mask, cache_epoch, &paged_hits);
                 }
                 return Ok(paged_hits);
@@ -513,11 +594,14 @@ impl SearchClient {
             if !initial_page.hits.is_empty() {
                 let initial_saturated_shards = initial_page.saturated_shards;
                 let hits = initial_page.hits;
-                let page_hits = |raw_hits: Vec<SearchHit>| {
-                    self.postprocess_hits_page(raw_hits, &sanitized, &filters, limit, offset)
-                };
+                let page_hits =
+                    |raw_hits: Vec<SearchHit>, debt_probe: &mut ForgetDerivedDebtProbe| {
+                        self.postprocess_hits_page(
+                            raw_hits, &sanitized, &filters, limit, offset, debt_probe,
+                        )
+                    };
 
-                let (mut deduped_len, mut paged_hits) = page_hits(hits)?;
+                let (mut deduped_len, mut paged_hits) = page_hits(hits, &mut forget_debt_probe)?;
                 let mut current_fetch_limit = initial_fetch_limit;
                 let mut any_shard_has_more = initial_saturated_shards > 0;
                 let mut retry_budget_exhausted = false;
@@ -562,7 +646,8 @@ impl SearchClient {
                             }
                             any_shard_has_more = retry_page.saturated_shards > 0;
                             if !retry_page.hits.is_empty() {
-                                (deduped_len, paged_hits) = page_hits(retry_page.hits)?;
+                                (deduped_len, paged_hits) =
+                                    page_hits(retry_page.hits, &mut forget_debt_probe)?;
                             }
                             current_fetch_limit = next_fetch_limit;
                         }
@@ -582,7 +667,13 @@ impl SearchClient {
                     "federated lexical fetch complete"
                 );
 
-                if can_use_cache && offset == 0 && !retry_budget_exhausted && !refill_incomplete {
+                if cache_eligible
+                    && offset == 0
+                    && !retry_budget_exhausted
+                    && !refill_incomplete
+                    && !paged_hits.is_empty()
+                    && !forget_debt_probe.get(self)?
+                {
                     self.put_cache(query, &filters, field_mask, cache_epoch, &paged_hits);
                 }
                 return Ok(paged_hits);
@@ -631,10 +722,20 @@ impl SearchClient {
                 0, // Always fetch from 0 for global dedup
                 field_mask,
             )?;
-            let (_, paged_hits) =
-                self.postprocess_hits_page(hits, &sanitized, &filters, limit, offset)?;
+            let (_, paged_hits) = self.postprocess_hits_page(
+                hits,
+                &sanitized,
+                &filters,
+                limit,
+                offset,
+                &mut forget_debt_probe,
+            )?;
 
-            if can_use_cache && offset == 0 {
+            if cache_eligible
+                && offset == 0
+                && !paged_hits.is_empty()
+                && !forget_debt_probe.get(self)?
+            {
                 self.put_cache(query, &filters, field_mask, cache_epoch, &paged_hits);
             }
             return Ok(paged_hits);
@@ -653,12 +754,11 @@ impl SearchClient {
         filters: &SearchFilters,
         limit: usize,
         offset: usize,
+        forget_debt_probe: &mut ForgetDerivedDebtProbe,
     ) -> Result<(usize, Vec<SearchHit>)> {
-        {
+        if !hits.is_empty() && forget_debt_probe.get(self)? {
             let sqlite_guard = self.sqlite_guard()?;
-            if let Some(conn) = sqlite_guard.as_ref()
-                && search_forget_derived_rebuild_pending(conn)?
-            {
+            if let Some(conn) = sqlite_guard.as_ref() {
                 hits = filter_hits_to_existing_canonical_messages(conn, hits)?;
             }
         }
@@ -699,10 +799,12 @@ impl SearchClient {
             .lock()
             .ok()
             .and_then(|guard| *guard);
-        let tantivy_total = if self.forget_derived_rebuild_pending_for_search()? {
-            None
-        } else {
-            captured_tantivy_total
+        let tantivy_total = match captured_tantivy_total {
+            // A raw zero is truthful even while deletion debt is pending:
+            // matching ghosts would have been included in that engine count.
+            None | Some(0) => captured_tantivy_total,
+            Some(_) if self.forget_derived_rebuild_pending_for_search()? => None,
+            total => total,
         };
 
         if self.lexical_degrade_reason() == Some(LEXICAL_RETRY_QUERY_FUEL_EXHAUSTED) {
@@ -863,10 +965,10 @@ impl SearchClient {
             .lock()
             .ok()
             .and_then(|guard| *guard);
-        let fallback_tantivy_total = if self.forget_derived_rebuild_pending_for_search()? {
-            None
-        } else {
-            captured_fallback_tantivy_total
+        let fallback_tantivy_total = match captured_fallback_tantivy_total {
+            None | Some(0) => captured_fallback_tantivy_total,
+            Some(_) if self.forget_derived_rebuild_pending_for_search()? => None,
+            total => total,
         };
 
         // Use fallback results if they're better

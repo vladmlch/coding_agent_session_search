@@ -178,6 +178,60 @@ pub(in crate::search::query) const SQLITE_MESSAGE_SCAN_FALLBACK_PAGE_ROWS: usize
 pub(in crate::search::query) const SEARCH_SQLITE_HYDRATION_CACHE_KIB: i64 = 4_096;
 pub(in crate::search::query) const SEMANTIC_EXACT_CHUNK_OVERFETCH_MULTIPLIER: usize = 4;
 
+/// Probe the forget-derived debt marker without retaining the search lane's
+/// shared hydration connection. Lexical fast paths must not pay for the
+/// shared connection merely to learn that no deletion debt exists; when the
+/// marker is pending, dispatch opens that connection explicitly and filters
+/// every candidate against canonical SQLite.
+///
+/// The probe follows the same strict/plain read-only policy as search
+/// hydration, but without the shared connection's hydration pragmas or schema
+/// recovery work. It is deliberately small in scope: validate whether `meta`
+/// exists, read one key, and close the transient handle.
+pub(in crate::search::query) fn probe_forget_derived_rebuild_pending(
+    path: &Path,
+    strict_read_only: bool,
+) -> Result<bool> {
+    use crate::franken_sync::compat::OpenFlags;
+
+    let mut flags = OpenFlags::SQLITE_OPEN_READ_ONLY;
+    if strict_read_only {
+        flags |= OpenFlags::SQLITE_OPEN_STRICT_READ_ONLY;
+    }
+    let path_str = path.to_string_lossy();
+    let mut conn = crate::franken_sync::compat::open_with_flags(path_str.as_ref(), flags)
+        .map_err(anyhow::Error::new)
+        .with_context(|| {
+            format!(
+                "probing forget-derived rebuild marker in {}",
+                path.display()
+            )
+        })?;
+
+    let result = (|| -> Result<bool> {
+        conn.execute("PRAGMA busy_timeout = 250;")
+            .map_err(anyhow::Error::new)?;
+        let meta_tables = conn
+            .query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta' LIMIT 1")
+            .map_err(anyhow::Error::new)?;
+        if meta_tables.is_empty() {
+            return Ok(false);
+        }
+        let rows = conn
+            .query("SELECT value FROM meta WHERE key = 'forget_derived_rebuild_pending' LIMIT 1")
+            .map_err(anyhow::Error::new)?;
+        Ok(!rows.is_empty())
+    })();
+    let close_result = conn
+        .close_without_checkpoint_in_place()
+        .map_err(anyhow::Error::new);
+    match (result, close_result) {
+        (Ok(pending), Ok(())) => Ok(pending),
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+    }
+}
+
 /// Read the forget-derived debt marker through the search lane's own
 /// read-only connection. The canonical writer commits deletions before any
 /// Tantivy/vector rebuild, so search must treat this flag as a correctness
