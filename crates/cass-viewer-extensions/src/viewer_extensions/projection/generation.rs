@@ -265,20 +265,24 @@ fn tie_race_probe() -> Option<String> {
 }
 
 /// Compute the whole extension generation for one committed canonical
-/// `Conversation` with a single `ConversationPacket::from_canonical_replay`
-/// — the same replay `facts_for_canonical` and `structure_for_canonical`
-/// each run on their own today, shared here so both sides bind the
-/// identical committed bytes (and therefore the identical
-/// `source_revision`). Canonical token/cost totals fill `facts.health`
-/// through the same `fill_canonical_health` read
-/// `publish_facts_for_canonical` performs.
+/// conversation from the canonical SQLite rows, not from the caller's
+/// pre-reconciliation packet. `canonical_conversation` re-reads the
+/// reconciled conversation dimensions plus every message in canonical
+/// `idx` order with its durable `messages.id`; when `db` is a transaction
+/// those reads share one consistent SQLite snapshot. The incoming
+/// conversation argument remains only for API compatibility with older
+/// ingest-hook callers: it is never projection input.
 pub fn generation_for_canonical(
     db: &impl FactsDb,
-    conv: &Conversation,
+    _conv: &Conversation,
     conversation_id: i64,
 ) -> Result<IngestGeneration> {
-    let packet = ConversationPacket::from_canonical_replay(conv, provenance_of(conv));
-    let mut facts = extract_session_facts(&packet, &conv.agent_slug);
+    let canonical = crate::viewer_extensions::canonical::canonical_conversation(db, conversation_id)?
+        .with_context(|| {
+            format!("canonical conversation {conversation_id} is missing for viewer generation")
+        })?;
+    let packet = ConversationPacket::from_canonical_replay(&canonical, provenance_of(&canonical));
+    let mut facts = extract_session_facts(&packet, &canonical.agent_slug);
     crate::viewer_extensions::facts::fill_canonical_health(db, conversation_id, &mut facts)?;
     let structure = project_session_structure(&packet, &facts);
     Ok(IngestGeneration {
@@ -301,7 +305,7 @@ pub fn generation_for_canonical(
 /// receipt — lands or vanishes together.
 pub fn publish_ingest_generation_in_tx(
     db: &impl FactsDb,
-    conv: &Conversation,
+    _conv: &Conversation,
     conversation_id: i64,
     generation: &IngestGeneration,
     receipt: &crate::viewer_extensions::facts::IngestReceipt,
@@ -336,8 +340,14 @@ pub fn publish_ingest_generation_in_tx(
         db,
         conversation_id,
         &generation.facts.provider,
-        &conv.source_id,
-        conv.external_id.as_deref().unwrap_or_default(),
+        &generation.packet.payload.provenance.source_id,
+        generation
+            .packet
+            .payload
+            .identity
+            .external_id
+            .as_deref()
+            .unwrap_or_default(),
     )?;
     // Search regions publish AFTER the parent fixup: a child-before-parent
     // landing here may have just linked prior children to this session,
@@ -405,8 +415,13 @@ pub fn publish_ingest_generation(
     crate::viewer_extensions::schema::ensure_profile_for_ingest(connection)
         .context("ensuring viewer extension profile for ingest publication")?;
 
-    let generation = generation_for_canonical(connection, conv, conversation_id)
-        .context("building extension generation from committed canonical bytes")?;
+    let generation = {
+        let snapshot = connection
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .context("opening canonical read snapshot for ingest generation")?;
+        generation_for_canonical(&snapshot, conv, conversation_id)
+            .context("building extension generation from the canonical SQLite snapshot")?
+    };
     let source_revision = generation.facts.source_revision;
 
     let previous =

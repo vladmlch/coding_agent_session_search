@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use crate::franken_sync::compat::{ParamValue, RowExt};
 use crate::model::conversation_packet::ConversationPacket;
@@ -124,32 +124,44 @@ pub fn publish_search_regions(
     structure: &StructuralPublication,
 ) -> Result<()> {
     let source_revision = structure.source_revision;
-    let mut regions = derive_message_regions(conversation_id, packet, structure);
-    // `message_id` arrives None whenever the packet replays a pre-commit
-    // `Conversation` (ingest's just-inserted rows carry no ids in the
-    // struct). Resolve the canonical `(idx → id)` binding in the SAME
-    // transaction the packet was committed in — a message-bound region
-    // without `message_id` could never hydrate its text.
-    if regions
-        .iter()
-        .any(|r| r.message_idx.is_some() && r.message_id.is_none())
-    {
-        let ids: HashMap<i64, i64> = db
-            .facts_query_map(
-                "SELECT idx, id FROM messages WHERE conversation_id = ?1",
-                &[ParamValue::from(conversation_id)],
-                |row| Ok((row.get_typed::<i64>(0)?, row.get_typed::<i64>(1)?)),
-            )?
-            .into_iter()
-            .collect();
-        for region in &mut regions {
-            if region.message_id.is_none()
-                && let Some(idx) = region.message_idx
-            {
-                region.message_id = ids.get(&idx).copied();
-            }
+    let regions = derive_message_regions(conversation_id, packet, structure);
+    // Message-bound regions are valid only when the packet itself carried
+    // canonical identity. Reconciling ingest can merge, drop or renumber a
+    // prefix relative to the pre-commit packet, so repairing an ID-less
+    // region through a positional `idx -> id` lookup is precisely the
+    // corruption this lane must refuse. Verify every binding against the
+    // canonical rows visible in this transaction instead.
+    let canonical_idx_by_id: HashMap<i64, i64> = db
+        .facts_query_map(
+            "SELECT id, idx FROM messages WHERE conversation_id = ?1",
+            &[ParamValue::from(conversation_id)],
+            |row| Ok((row.get_typed::<i64>(0)?, row.get_typed::<i64>(1)?)),
+        )?
+        .into_iter()
+        .collect();
+    for region in &regions {
+        let Some(message_idx) = region.message_idx else {
+            continue;
+        };
+        let Some(message_id) = region.message_id else {
+            bail!(
+                "refusing unverified search region binding for conversation {conversation_id}: region {} at canonical idx {message_idx} carries no messages.id",
+                region.region_key
+            );
+        };
+        match canonical_idx_by_id.get(&message_id) {
+            Some(canonical_idx) if *canonical_idx == message_idx => {}
+            Some(canonical_idx) => bail!(
+                "refusing stale search region binding for conversation {conversation_id}: messages.id {message_id} has canonical idx {canonical_idx}, not packet idx {message_idx} (region {})",
+                region.region_key
+            ),
+            None => bail!(
+                "refusing orphan search region binding for conversation {conversation_id}: messages.id {message_id} is not canonical (region {})",
+                region.region_key
+            ),
         }
     }
+    let mut regions = regions;
     let first_meta = regions.len() as i64;
     regions.extend(derive_meta_regions(
         db,

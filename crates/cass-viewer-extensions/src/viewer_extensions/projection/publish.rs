@@ -242,15 +242,25 @@ pub fn structure_for_canonical(conv: &Conversation) -> StructuralPublication {
 /// aborting the canonical ingest commit that already succeeded.
 pub fn publish_structure_for_canonical_best_effort(
     connection: &Connection,
-    conv: &Conversation,
+    _conv: &Conversation,
     conversation_id: i64,
 ) {
     let result = (|| -> Result<ProjectionPublishOutcome> {
         let mut tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .context("opening viewer structure projection transaction")?;
-        let outcome =
-            publish_session_structure(&tx, conversation_id, &structure_for_canonical(conv))?;
+        let canonical = crate::viewer_extensions::canonical::canonical_conversation(
+            &tx,
+            conversation_id,
+        )?
+        .with_context(|| {
+            format!("canonical conversation {conversation_id} is missing for structure projection")
+        })?;
+        let outcome = publish_session_structure(
+            &tx,
+            conversation_id,
+            &structure_for_canonical(&canonical),
+        )?;
         tx.commit()
             .context("committing viewer structure projection transaction")?;
         Ok(outcome)
@@ -276,8 +286,17 @@ pub fn publish_structure_for_canonical_batch_best_effort<'a>(
         let mut tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .context("opening viewer structure projection batch transaction")?;
-        for (conv, conversation_id) in pairs {
-            publish_session_structure(&tx, conversation_id, &structure_for_canonical(conv))?;
+        for (_conv, conversation_id) in pairs {
+            let canonical = crate::viewer_extensions::canonical::canonical_conversation(
+                &tx,
+                conversation_id,
+            )?
+            .with_context(|| {
+                format!(
+                    "canonical conversation {conversation_id} is missing for structure projection"
+                )
+            })?;
+            publish_session_structure(&tx, conversation_id, &structure_for_canonical(&canonical))?;
         }
         tx.commit()
             .context("committing viewer structure projection batch transaction")?;

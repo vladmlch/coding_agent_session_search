@@ -404,8 +404,10 @@ fn publish_search_regions_queues_row_identities_when_packet_path_differs() -> Re
         &serde_json::to_string(&[reclaimed.as_str(), still_stale.as_str()])?,
     );
     insert_region(db, 1, 3, base(3), Some("old meta"));
-    // One tag and no messages: the new inventory is one meta region at
-    // ordinal 0, which reclaims slot base(0).
+    // One tag and no canonical messages: the new inventory is one meta region
+    // at ordinal 0, which reclaims slot base(0). The deliberately divergent
+    // caller packet below proves generation no longer trusts pre-reconciliation
+    // input; the canonical row path remains the document identity.
     db.facts_execute(
         "INSERT INTO viewer_tags (conversation_id, tag) VALUES (1, 'release')",
         &[],
@@ -426,9 +428,9 @@ fn publish_search_regions_queues_row_identities_when_packet_path_differs() -> Re
         messages: Vec::new(),
     };
     let generation = crate::viewer_extensions::projection::generation_for_canonical(db, &conv, 1)?;
-    assert_ne!(
+    assert_eq!(
         generation.packet.payload.identity.source_path, "/fixture/1.jsonl",
-        "the fixture must exercise a packet path that differs from the row"
+        "CASS-047: even a caller packet from another path must project the canonical row identity"
     );
 
     publish_search_regions(db, 1, &generation.packet, &generation.structure)?;
