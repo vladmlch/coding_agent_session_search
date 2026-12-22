@@ -42,7 +42,104 @@ use franken_agent_detection::connectors::sqlite_sync::{
 };
 use serde::{Deserialize, Serialize};
 
+use cass_connectors::connectors::chatgpt::ChatGptConnector;
 use cass_connectors::connectors::{DiscoveredSourceFile, NormalizedConversation, ScanContext};
+
+/// Maximum bytes inspected from one JSONL line before the line is treated as
+/// malformed input and the remainder is drained without retaining it.
+const MAX_JSONL_LINE_BYTES: usize = 1024 * 1024;
+/// Maximum number of malformed/oversized per-line diagnostics retained for one
+/// source file. One bounded summary diagnostic records exact suppressed counts.
+const MAX_JSONL_LINE_DIAGNOSTICS: usize = 256;
+/// Maximum exact-line observations passed to the quarantine ledger for one file.
+const MAX_JSONL_LINE_OBSERVATIONS: usize = 256;
+/// Maximum cumulative exact payload bytes represented in one file's observation batch.
+const MAX_JSONL_OBSERVATION_BYTES: usize = 8 * 1024 * 1024;
+
+struct BoundedJsonlLine {
+    bytes: Vec<u8>,
+    total_bytes: usize,
+    had_newline: bool,
+    oversized: bool,
+}
+
+/// Read one newline-delimited record while retaining at most
+/// `MAX_JSONL_LINE_BYTES + 1` bytes in memory. Even after the retained prefix
+/// is full, the remainder of the oversized line is drained so line numbers and
+/// total byte counts remain exact for the next record.
+fn read_bounded_jsonl_line(reader: &mut impl BufRead) -> std::io::Result<Option<BoundedJsonlLine>> {
+    let mut bytes = Vec::new();
+    let mut total_bytes = 0usize;
+    let mut had_newline = false;
+
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            if total_bytes == 0 {
+                return Ok(None);
+            }
+            break;
+        }
+        let newline_at = available.iter().position(|byte| *byte == b'\n');
+        let take = newline_at.map_or(available.len(), |position| position + 1);
+        total_bytes = total_bytes.saturating_add(take);
+        let remaining_retention = (MAX_JSONL_LINE_BYTES + 1).saturating_sub(bytes.len());
+        let retain = take.min(remaining_retention);
+        bytes.extend_from_slice(&available[..retain]);
+        if newline_at.is_some() {
+            had_newline = true;
+        }
+        reader.consume(take);
+        if newline_at.is_some() {
+            break;
+        }
+    }
+
+    Ok(Some(BoundedJsonlLine {
+        bytes,
+        total_bytes,
+        had_newline,
+        oversized: total_bytes > MAX_JSONL_LINE_BYTES,
+    }))
+}
+
+fn open_jsonl_without_blocking(path: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        // Opening a FIFO read-only blocks until a writer appears. O_NONBLOCK
+        // makes that open fail fast; regular files are unaffected by the flag.
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::File::open(path)
+    }
+}
+
+fn non_regular_file_error(path: &Path) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        format!("{} is not a regular file", path.display()),
+    )
+}
+
+fn chatgpt_seed_paths(ctx: &ScanContext, provider_default_root: Option<PathBuf>) -> Vec<PathBuf> {
+    if !ctx.scan_roots.is_empty() {
+        ctx.scan_roots
+            .iter()
+            .map(|root| root.path.clone())
+            .collect()
+    } else if ctx.allow_local_default_stores {
+        provider_default_root.into_iter().collect()
+    } else {
+        Vec::new()
+    }
+}
 
 /// Stable schema version for the connector-ingest diagnostic wire format.
 pub const CONNECTOR_INGEST_DIAGNOSTIC_SCHEMA_VERSION: u32 = 1;
@@ -84,6 +181,9 @@ pub enum IngestFailureKind {
     /// A single JSONL line/record was malformed; valid records around it are
     /// preserved and this one is quarantined (never a whole-file abort/panic).
     MalformedJsonLine,
+    /// A single JSONL line exceeded the bounded inspection byte budget; only
+    /// a bounded prefix was retained while the rest of the line was drained.
+    OversizedJsonLine,
     /// A session file was truncated mid-stream; records up to the truncation are
     /// preserved.
     TruncatedSession,
@@ -118,6 +218,7 @@ impl IngestFailureKind {
         match self {
             IngestFailureKind::ExternalIdCollisionRisk => "external-id-collision-risk",
             IngestFailureKind::MalformedJsonLine => "malformed-json-line",
+            IngestFailureKind::OversizedJsonLine => "oversized-json-line",
             IngestFailureKind::TruncatedSession => "truncated-session",
             IngestFailureKind::SourceLocked => "source-locked",
             IngestFailureKind::EncryptedUnsupported => "encrypted-unsupported",
@@ -243,6 +344,13 @@ fn classify_kind(
             SourceIngestDisposition::PartiallyIndexed,
             "the malformed line is quarantined and the surrounding valid records are indexed; \
              inspect the quarantined line — the whole file is never aborted"
+                .to_string(),
+        ),
+        IngestFailureKind::OversizedJsonLine => (
+            IngestSeverity::Warning,
+            false,
+            SourceIngestDisposition::PartiallyIndexed,
+            "the oversized line was bounded, drained, and quarantined while surrounding valid              records continue through ingest; re-export or split the source if that line is needed"
                 .to_string(),
         ),
         IngestFailureKind::TruncatedSession => (
@@ -764,65 +872,157 @@ impl ConnectorIngestRun {
         if !is_jsonl {
             return;
         }
-        let file = match std::fs::File::open(path) {
+
+        // Reject non-regular path types before opening them. In particular, a
+        // blocking read-only open of a FIFO can wait forever for a writer.
+        // The descriptor metadata check below closes the type-change race.
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata)
+                if !metadata.file_type().is_file() && !metadata.file_type().is_symlink() =>
+            {
+                self.observe_scan_error(path, non_regular_file_error(path));
+                return;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                self.observe_scan_error(path, error);
+                return;
+            }
+        }
+        let file = match open_jsonl_without_blocking(path) {
             Ok(file) => file,
             Err(error) => {
                 self.observe_scan_error(path, error.to_string());
                 return;
             }
         };
+        match file.metadata() {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => {
+                self.observe_scan_error(path, non_regular_file_error(path));
+                return;
+            }
+            Err(error) => {
+                self.observe_scan_error(path, error);
+                return;
+            }
+        }
+
         let mut reader = std::io::BufReader::new(file);
-        let mut raw_line = Vec::new();
         let mut line_number = 0u64;
         let source_path = path.display().to_string();
         let mut observations: Vec<crate::indexer::quarantine::ConnectorLineObservation> =
             Vec::new();
+        let mut observation_payload_bytes = 0usize;
+        let mut malformed_or_oversized_lines = 0usize;
+        let mut oversized_lines = 0usize;
+        let mut suppressed_diagnostics = 0usize;
+        let mut suppressed_observations = 0usize;
         loop {
-            raw_line.clear();
-            let bytes_read = match reader.read_until(b'\n', &mut raw_line) {
-                Ok(bytes_read) => bytes_read,
+            let raw_line = match read_bounded_jsonl_line(&mut reader) {
+                Ok(Some(raw_line)) => raw_line,
+                Ok(None) => break,
                 Err(error) => {
                     self.observe_scan_error(path, error);
                     break;
                 }
             };
-            if bytes_read == 0 {
-                break;
-            }
             line_number = line_number.saturating_add(1);
-            let had_newline = raw_line.last() == Some(&b'\n');
-            if had_newline {
-                raw_line.pop();
-                if raw_line.last() == Some(&b'\r') {
-                    raw_line.pop();
+
+            let mut line = raw_line.bytes.as_slice();
+            if raw_line.had_newline && line.last() == Some(&b'\n') {
+                line = &line[..line.len() - 1];
+                if line.last() == Some(&b'\r') {
+                    line = &line[..line.len() - 1];
                 }
             }
-            let line = raw_line.as_slice();
-            if line.iter().all(u8::is_ascii_whitespace) {
+            if !raw_line.oversized && line.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
-            if serde_json::from_slice::<serde_json::Value>(line).is_ok() {
+            if !raw_line.oversized && serde_json::from_slice::<serde_json::Value>(line).is_ok() {
                 continue;
             }
-            let kind = if !had_newline {
+
+            malformed_or_oversized_lines = malformed_or_oversized_lines.saturating_add(1);
+            if raw_line.oversized {
+                oversized_lines = oversized_lines.saturating_add(1);
+            }
+            let kind = if raw_line.oversized {
+                IngestFailureKind::OversizedJsonLine
+            } else if !raw_line.had_newline {
                 IngestFailureKind::TruncatedSession
             } else {
                 IngestFailureKind::MalformedJsonLine
             };
-            self.diagnostics
-                .push(classify(&self.provider, &source_path, kind).with_line(line_number));
+            let mut diagnostic = classify(&self.provider, &source_path, kind).with_line(line_number);
+            if raw_line.oversized {
+                diagnostic = diagnostic.with_detail(format!(
+                    "line is {} bytes; inspection cap is {} bytes",
+                    raw_line.total_bytes, MAX_JSONL_LINE_BYTES
+                ));
+            }
+            if malformed_or_oversized_lines <= MAX_JSONL_LINE_DIAGNOSTICS {
+                self.diagnostics.push(diagnostic);
+            } else {
+                suppressed_diagnostics = suppressed_diagnostics.saturating_add(1);
+            }
             self.sources.entry(path.to_path_buf()).and_modify(|source| {
                 source.disposition = SourceIngestDisposition::Quarantined;
                 source.malformed = true;
             });
-            observations.push(
-                crate::indexer::quarantine::ConnectorLineObservation::observe(
-                    line_number,
-                    line,
-                    kind.as_str(),
-                ),
+
+            // The quarantine ledger hashes the exact payload bytes it names.
+            // Oversized lines therefore produce the bounded diagnostic above
+            // rather than a dishonest hash of only their retained prefix.
+            if raw_line.oversized {
+                // Intentionally no ledger observation: only exact payloads may
+                // be hashed into the ledger.
+            } else if observations.len() < MAX_JSONL_LINE_OBSERVATIONS
+                && observation_payload_bytes.saturating_add(line.len())
+                    <= MAX_JSONL_OBSERVATION_BYTES
+            {
+                observation_payload_bytes = observation_payload_bytes.saturating_add(line.len());
+                observations.push(
+                    crate::indexer::quarantine::ConnectorLineObservation::observe(
+                        line_number,
+                        line,
+                        kind.as_str(),
+                    ),
+                );
+            } else {
+                suppressed_observations = suppressed_observations.saturating_add(1);
+            }
+        }
+
+        if suppressed_diagnostics > 0 || suppressed_observations > 0 {
+            self.diagnostics.push(
+                classify(
+                    &self.provider,
+                    &source_path,
+                    IngestFailureKind::MalformedJsonLine,
+                )
+                .with_detail(format!(
+                    concat!(
+                        "bounded JSONL diagnostics: ",
+                        "malformed_or_oversized_lines={malformed_or_oversized_lines}, ",
+                        "oversized_lines={oversized_lines}, ",
+                        "suppressed_diagnostics={suppressed_diagnostics}, ",
+                        "suppressed_observations={suppressed_observations}, ",
+                        "line_byte_cap={MAX_JSONL_LINE_BYTES}, ",
+                        "observation_count_cap={MAX_JSONL_LINE_OBSERVATIONS}, ",
+                        "observation_byte_cap={MAX_JSONL_OBSERVATION_BYTES}"
+                    ),
+                    malformed_or_oversized_lines = malformed_or_oversized_lines,
+                    oversized_lines = oversized_lines,
+                    suppressed_diagnostics = suppressed_diagnostics,
+                    suppressed_observations = suppressed_observations,
+                    MAX_JSONL_LINE_BYTES = MAX_JSONL_LINE_BYTES,
+                    MAX_JSONL_LINE_OBSERVATIONS = MAX_JSONL_LINE_OBSERVATIONS,
+                    MAX_JSONL_OBSERVATION_BYTES = MAX_JSONL_OBSERVATION_BYTES,
+                )),
             );
         }
+
         // One ledger publication for the whole source file, not one per
         // malformed line: a re-scan that observes nothing new writes nothing.
         if let Err(error) = crate::indexer::quarantine::record_connector_line_batch(
@@ -839,6 +1039,18 @@ impl ConnectorIngestRun {
                 "failed to persist connector line quarantine records"
             );
         }
+    }
+
+    fn inspect_chatgpt_encrypted_directories(
+        &mut self,
+        ctx: &ScanContext,
+        sources: &[DiscoveredSourceFile],
+    ) {
+        // Empty scan roots mean "use the provider's own default store roots",
+        // never CASS's derived data directory. Hermetic scans suppress local
+        // default stores entirely and therefore have no encrypted-store seeds.
+        let seed_paths = chatgpt_seed_paths(ctx, ChatGptConnector::app_support_dir());
+        self.inspect_chatgpt_encrypted_root_paths(seed_paths, sources);
     }
 
     fn inspect_cursor_database(&mut self, path: &Path) {
@@ -879,19 +1091,15 @@ impl ConnectorIngestRun {
         }
     }
 
-    fn inspect_chatgpt_encrypted_directories(
+    fn inspect_chatgpt_encrypted_root_paths(
         &mut self,
-        ctx: &ScanContext,
+        seed_paths: Vec<PathBuf>,
         sources: &[DiscoveredSourceFile],
     ) {
-        let mut pending = if ctx.scan_roots.is_empty() {
-            vec![(ctx.data_dir.clone(), 0usize)]
-        } else {
-            ctx.scan_roots
-                .iter()
-                .map(|root| (root.path.clone(), 0usize))
-                .collect()
-        };
+        let mut pending = seed_paths
+            .into_iter()
+            .map(|path| (path, 0usize))
+            .collect::<Vec<_>>();
         while let Some((path, depth)) = pending.pop() {
             let encrypted = path
                 .file_name()

@@ -170,6 +170,7 @@ fn every_failure_kind_has_a_nonempty_safe_action_and_no_destructive_op() -> Test
     let kinds = [
         IngestFailureKind::ExternalIdCollisionRisk,
         IngestFailureKind::MalformedJsonLine,
+        IngestFailureKind::OversizedJsonLine,
         IngestFailureKind::TruncatedSession,
         IngestFailureKind::SourceLocked,
         IngestFailureKind::EncryptedUnsupported,
@@ -328,6 +329,7 @@ fn wire_labels_are_stable_kebab() -> TestResult {
     let failure_kinds = [
         IngestFailureKind::ExternalIdCollisionRisk,
         IngestFailureKind::MalformedJsonLine,
+        IngestFailureKind::OversizedJsonLine,
         IngestFailureKind::SourceLocked,
         IngestFailureKind::EncryptedUnsupported,
         IngestFailureKind::KeychainUnavailable,
@@ -342,6 +344,7 @@ fn wire_labels_are_stable_kebab() -> TestResult {
         json!([
             "external-id-collision-risk",
             "malformed-json-line",
+            "oversized-json-line",
             "source-locked",
             "encrypted-unsupported",
             "keychain-unavailable",
@@ -358,6 +361,7 @@ fn wire_labels_are_stable_kebab() -> TestResult {
             "external-id-collision-risk",
         ),
         (IngestFailureKind::MalformedJsonLine, "malformed-json-line"),
+        (IngestFailureKind::OversizedJsonLine, "oversized-json-line"),
         (IngestFailureKind::SourceLocked, "source-locked"),
         (
             IngestFailureKind::EncryptedUnsupported,
@@ -469,6 +473,173 @@ fn live_run_quarantines_only_bad_jsonl_line_and_indexes_valid_content() -> TestR
         std::fs::read_to_string(temp.path().join("quarantine/connector_ingest_lines.json"))?;
     verify!(!quarantine.contains("{broken}"), "payload must never leak");
     verify!(quarantine.contains("payload_blake3"));
+    Ok(())
+}
+
+
+#[test]
+fn jsonl_directory_is_rejected_as_non_regular_without_indexing() -> TestResult {
+    let temp = tempdir()?;
+    let directory = temp.path().join("not-a-file.jsonl");
+    std::fs::create_dir(&directory)?;
+    let report = scan_source(temp.path(), "codex", &directory).finish();
+    verify_eq!(report.summary.skipped, 1);
+    verify_eq!(report.diagnostics.len(), 1);
+    verify_eq!(
+        report.diagnostics[0].failure_kind,
+        IngestFailureKind::UnreadableSource
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn jsonl_fifo_is_rejected_without_blocking() -> TestResult {
+    let temp = tempdir()?;
+    let fifo = temp.path().join("stream.jsonl");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()?;
+    verify!(status.success(), "mkfifo failed: {status}");
+    let report = scan_source(temp.path(), "codex", &fifo).finish();
+    verify_eq!(report.summary.skipped, 1);
+    verify_eq!(report.diagnostics.len(), 1);
+    verify_eq!(
+        report.diagnostics[0].failure_kind,
+        IngestFailureKind::UnreadableSource
+    );
+    Ok(())
+}
+
+#[test]
+fn newline_free_oversized_jsonl_line_is_bounded_and_drained_exactly() -> TestResult {
+    let temp = tempdir()?;
+    let file = temp.path().join("oversized.jsonl");
+    let oversized_len = MAX_JSONL_LINE_BYTES + 17;
+    let mut bytes = vec![b'x'; oversized_len];
+    bytes.extend_from_slice(b"\n{\"ok\":1}\n");
+    std::fs::write(&file, bytes)?;
+
+    let report = scan_source(temp.path(), "codex", &file).finish();
+    verify_eq!(report.diagnostics.len(), 1, "{:?}", report.diagnostics);
+    let diagnostic = &report.diagnostics[0];
+    verify_eq!(diagnostic.failure_kind, IngestFailureKind::OversizedJsonLine);
+    verify_eq!(diagnostic.line_or_row, Some(1));
+    let detail = diagnostic.detail.as_deref().unwrap_or_default();
+    verify!(
+        detail.contains(&format!("line is {} bytes", oversized_len + 1)),
+        "exact drained byte count missing: {detail}"
+    );
+    verify!(detail.contains(&MAX_JSONL_LINE_BYTES.to_string()));
+    verify_eq!(report.summary.quarantined, 1);
+
+    let ledger_path = temp.path().join("quarantine/connector_ingest_lines.json");
+    if ledger_path.exists() {
+        let ledger = read_ledger(temp.path())?;
+        verify_eq!(
+            ledger["entries"].as_object().map_or(0, serde_json::Map::len),
+            0,
+            "an oversized retained prefix must never be ledgered as an exact payload"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn malformed_jsonl_diagnostics_and_ledger_observations_are_capped_with_exact_counts()
+-> TestResult {
+    let temp = tempdir()?;
+    let file = temp.path().join("many-malformed.jsonl");
+    let malformed_lines = MAX_JSONL_LINE_DIAGNOSTICS + 9;
+    let mut body = String::new();
+    for index in 0..malformed_lines {
+        body.push_str(&format!("{{broken {index}}}\n"));
+    }
+    std::fs::write(&file, body)?;
+
+    let report = scan_source(temp.path(), "codex", &file).finish();
+    verify_eq!(
+        report.diagnostics.len(),
+        MAX_JSONL_LINE_DIAGNOSTICS + 1,
+        "first diagnostics plus one bounded summary"
+    );
+    let summary = report.diagnostics.last().unwrap();
+    verify!(summary.line_or_row.is_none());
+    let detail = summary.detail.as_deref().unwrap_or_default();
+    verify!(
+        detail.contains(&format!(
+            "malformed_or_oversized_lines={malformed_lines}"
+        )),
+        "exact malformed count missing: {detail}"
+    );
+    verify!(detail.contains("suppressed_diagnostics=9"), "{detail}");
+    verify!(detail.contains("suppressed_observations=9"), "{detail}");
+
+    let ledger = read_ledger(temp.path())?;
+    verify_eq!(
+        ledger["entries"].as_object().map_or(0, serde_json::Map::len),
+        MAX_JSONL_LINE_OBSERVATIONS
+    );
+    Ok(())
+}
+
+#[test]
+fn empty_chatgpt_scan_roots_seed_provider_defaults_never_the_cass_data_dir() -> TestResult {
+    let temp = tempdir()?;
+    let cass_data = temp.path().join("cass-data");
+    let provider_default = temp.path().join("chatgpt-provider-default");
+    let explicit = temp.path().join("explicit-root");
+
+    let default_ctx = ScanContext::with_roots(cass_data.clone(), Vec::new(), None);
+    verify_eq!(
+        chatgpt_seed_paths(&default_ctx, Some(provider_default.clone())),
+        vec![provider_default.clone()]
+    );
+    verify!(!chatgpt_seed_paths(&default_ctx, Some(provider_default.clone())).contains(&cass_data));
+
+    let hermetic_ctx = default_ctx.without_local_default_stores();
+    verify!(
+        chatgpt_seed_paths(&hermetic_ctx, Some(provider_default.clone())).is_empty(),
+        "hermetic scans must not touch provider-owned ambient stores"
+    );
+
+    let explicit_ctx = ScanContext::with_roots(
+        cass_data.clone(),
+        vec![ScanRoot::local(explicit.clone())],
+        None,
+    );
+    verify_eq!(
+        chatgpt_seed_paths(&explicit_ctx, Some(provider_default)),
+        vec![explicit]
+    );
+    Ok(())
+}
+
+#[test]
+fn chatgpt_encrypted_discovery_walks_the_selected_provider_seed() -> TestResult {
+    let temp = tempdir()?;
+    let encrypted = temp
+        .path()
+        .join("provider-store")
+        .join("conversations-v3-secret");
+    std::fs::create_dir_all(&encrypted)?;
+    let mut run = ConnectorIngestRun {
+        provider: "chatgpt".to_string(),
+        sources: BTreeMap::new(),
+        diagnostics: Vec::new(),
+    };
+    run.inspect_chatgpt_encrypted_root_paths(vec![temp.path().join("provider-store")], &[]);
+    let report = run.finish();
+    verify_eq!(report.summary.unsupported_encrypted, 1);
+    let expected_kind = if cfg!(target_os = "macos") {
+        IngestFailureKind::KeychainUnavailable
+    } else {
+        IngestFailureKind::EncryptedUnsupported
+    };
+    verify!(report.diagnostics.iter().any(|diagnostic| {
+        diagnostic.failure_kind == expected_kind
+            && diagnostic.source_path == encrypted.display().to_string()
+    }));
     Ok(())
 }
 
@@ -1098,7 +1269,10 @@ fn quarantine_ledger_write_cost_probe() -> TestResult {
         elapsed.as_millis(),
         report.diagnostics.len(),
     );
-    verify_eq!(report.diagnostics.len(), malformed_lines);
+    verify_eq!(
+        report.diagnostics.len(),
+        malformed_lines.min(MAX_JSONL_LINE_DIAGNOSTICS) + 1
+    );
     Ok(())
 }
 
