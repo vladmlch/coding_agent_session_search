@@ -7,7 +7,8 @@ use super::*;
 use crate::connectors::{NormalizedConversation, NormalizedMessage};
 use crate::model::conversation_packet::ConversationPacket;
 use frankensearch::quill::cass::{
-    CassDocument as FsCassDocument, CassDocumentRef as FsCassDocumentRef,
+    CassConversationKey, CassDocument as FsCassDocument, CassDocumentRef as FsCassDocumentRef,
+    cass_document_identity,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -973,7 +974,36 @@ fn gh499_date_window_over_a_tombstoned_sealed_segment() {
     );
 }
 
+fn cass026_stale_document_and_id() -> (FsCassDocument, String) {
+    let document = FsCassDocument {
+        agent: "codex".into(),
+        workspace: None,
+        workspace_original: None,
+        source_path: "/cass026.jsonl".into(),
+        msg_idx: crate::viewer_extensions::search_regions::REGION_DOC_BASE,
+        created_at: Some(1),
+        title: Some("cass026".into()),
+        content: "stale region document".into(),
+        source_id: crate::sources::provenance::LOCAL_SOURCE_ID.into(),
+        origin_kind: "local".into(),
+        origin_host: None,
+        conversation_id: Some(1),
+    };
+    let identity = cass_document_identity(
+        &document.source_id,
+        CassConversationKey::for_document(document.as_ref()),
+        document.msg_idx,
+    );
+    (document, identity)
+}
+
+fn cass026_pending_deletes_json() -> String {
+    let (_, identity) = cass026_stale_document_and_id();
+    serde_json::to_string(&[identity]).expect("serialize one stale identity")
+}
+
 fn cass026_region_fixture() -> (TempDir, crate::storage::sqlite::FrankenStorage) {
+    use crate::franken_sync::compat::ParamValue;
     use crate::viewer_extensions::facts::FactsDb;
 
     let temp = TempDir::new().expect("tempdir");
@@ -996,13 +1026,14 @@ fn cass026_region_fixture() -> (TempDir, crate::storage::sqlite::FrankenStorage)
             &[],
         )
         .expect("conversation");
+    let pending_deletes = cass026_pending_deletes_json();
     storage
         .raw()
         .facts_execute(
             "INSERT INTO viewer_search_region_marks \
              (conversation_id, region_version, source_revision, pending_doc_deletes) \
-             VALUES (1, 1, 0, '[\"cass026-stale\"]')",
-            &[],
+             VALUES (1, 1, 0, ?1)",
+            &[ParamValue::from(pending_deletes.as_str())],
         )
         .expect("marks");
     (temp, storage)
@@ -1014,9 +1045,31 @@ fn cass026_region_stamp() -> crate::viewer_extensions::search_regions::RegionDoc
         region_version: 1,
         source_revision: 0,
         docs_state: "pending".into(),
-        pending_doc_deletes: "[\"cass026-stale\"]".into(),
+        pending_doc_deletes: cass026_pending_deletes_json(),
         keep_ids: Vec::new(),
     }
+}
+
+struct Cass026FailpointGuard;
+
+impl Drop for Cass026FailpointGuard {
+    fn drop(&mut self) {
+        TANTIVY_REGION_COMMIT_FAILPOINT.with(|failpoint| failpoint.set(None));
+    }
+}
+
+fn arm_cass026_failpoint(point: &'static str) -> Cass026FailpointGuard {
+    TANTIVY_REGION_COMMIT_FAILPOINT.with(|failpoint| failpoint.set(Some(point)));
+    Cass026FailpointGuard
+}
+
+fn cass026_seed_stale_region_doc(index: &mut TantivyIndex) {
+    let (document, _) = cass026_stale_document_and_id();
+    index
+        .upsert_prebuilt_documents_slice(&[document])
+        .expect("seed stale region document");
+    index.commit().expect("publish stale region document");
+    assert_eq!(index.doc_count().expect("seed doc count"), 1);
 }
 
 fn cass026_region_mark_state(storage: &crate::storage::sqlite::FrankenStorage) -> (String, String) {
@@ -1042,6 +1095,7 @@ fn cass026_retire_region_doc_stale_identities_defers_sqlite_publication() {
     let (temp, storage) = cass026_region_fixture();
     let index_path = temp.path().join("index");
     let mut index = TantivyIndex::open_or_create(&index_path).expect("index");
+    cass026_seed_stale_region_doc(&mut index);
     let stamp = cass026_region_stamp();
     index.pending_region_doc_stamps.push(stamp.clone());
 
@@ -1051,8 +1105,13 @@ fn cass026_retire_region_doc_stale_identities_defers_sqlite_publication() {
     assert_eq!(stamps, vec![stamp.clone()]);
     assert_eq!(
         cass026_region_mark_state(&storage),
-        ("pending".into(), "[\"cass026-stale\"]".into()),
+        ("pending".into(), cass026_pending_deletes_json()),
         "phase A must not certify or clear live SQLite deletion debt"
+    );
+    assert_eq!(
+        index.doc_count().expect("post-delete doc count"),
+        0,
+        "phase A still retires the stale candidate identity before SQLite publication"
     );
 
     let stamped = crate::viewer_extensions::search_regions::stamp_region_docs_published(
@@ -1072,6 +1131,7 @@ fn cass026_commit_with_region_doc_stamps_stamps_after_successful_commit_and_dele
     let (temp, storage) = cass026_region_fixture();
     let index_path = temp.path().join("index");
     let mut index = TantivyIndex::open_or_create(&index_path).expect("index");
+    cass026_seed_stale_region_doc(&mut index);
     index.pending_region_doc_stamps.push(cass026_region_stamp());
 
     index
@@ -1080,5 +1140,56 @@ fn cass026_commit_with_region_doc_stamps_stamps_after_successful_commit_and_dele
     assert_eq!(
         cass026_region_mark_state(&storage),
         ("published".into(), "[]".into())
+    );
+    assert_eq!(index.doc_count().expect("post-delete doc count"), 0);
+}
+
+#[test]
+fn cass026_commit_with_region_doc_stamps_commit_failure_leaves_marks_pending() {
+    let (temp, storage) = cass026_region_fixture();
+    let index_path = temp.path().join("index");
+    let mut index = TantivyIndex::open_or_create(&index_path).expect("index");
+    cass026_seed_stale_region_doc(&mut index);
+    index.pending_region_doc_stamps.push(cass026_region_stamp());
+
+    let _failpoint = arm_cass026_failpoint("commit");
+    let error = index
+        .commit_with_region_doc_stamps(storage.raw())
+        .expect_err("injected commit failure");
+    assert!(error.to_string().contains("injected test failure"));
+    assert_eq!(
+        cass026_region_mark_state(&storage),
+        ("pending".into(), cass026_pending_deletes_json()),
+        "a failed commit must not stamp or wipe live SQLite deletion debt"
+    );
+    assert_eq!(
+        index.doc_count().expect("post-failure doc count"),
+        1,
+        "the injected commit failure happens before the stale identity is retired"
+    );
+}
+
+#[test]
+fn cass026_commit_with_region_doc_stamps_delete_failure_leaves_marks_pending() {
+    let (temp, storage) = cass026_region_fixture();
+    let index_path = temp.path().join("index");
+    let mut index = TantivyIndex::open_or_create(&index_path).expect("index");
+    cass026_seed_stale_region_doc(&mut index);
+    index.pending_region_doc_stamps.push(cass026_region_stamp());
+
+    let _failpoint = arm_cass026_failpoint("delete_stale");
+    let error = index
+        .commit_with_region_doc_stamps(storage.raw())
+        .expect_err("injected stale-delete failure");
+    assert!(error.to_string().contains("injected test failure"));
+    assert_eq!(
+        cass026_region_mark_state(&storage),
+        ("pending".into(), cass026_pending_deletes_json()),
+        "a failed stale-document delete must not stamp or wipe live SQLite deletion debt"
+    );
+    assert_eq!(
+        index.doc_count().expect("post-failure doc count"),
+        1,
+        "the injected failure happens before the stale identity is retired"
     );
 }

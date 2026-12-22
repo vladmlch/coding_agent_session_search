@@ -125,6 +125,17 @@ pub fn default_tantivy_max_writer_threads_for_memory_bytes_and_concurrent_writer
         .clamp(1, DEFAULT_TANTIVY_MAX_WRITER_THREADS_CEILING)
 }
 
+#[cfg(test)]
+thread_local! {
+    static TANTIVY_REGION_COMMIT_FAILPOINT: std::cell::Cell<Option<&'static str>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn region_commit_failpoint_enabled(point: &'static str) -> bool {
+    TANTIVY_REGION_COMMIT_FAILPOINT.with(|failpoint| failpoint.get() == Some(point))
+}
+
 fn default_tantivy_assumed_concurrent_writers() -> u64 {
     positive_usize_env(ENV_TANTIVY_REBUILD_STAGED_SHARD_BUILDERS)
         .and_then(|value| u64::try_from(value).ok())
@@ -409,7 +420,17 @@ impl TantivyIndex {
     }
 
     pub fn commit(&mut self) -> Result<()> {
-        match self.inner.commit() {
+        #[cfg(test)]
+        let outcome = if region_commit_failpoint_enabled("commit") {
+            Err(anyhow::anyhow!(
+                "committing the Quill CASS index: injected test failure"
+            ))
+        } else {
+            self.inner.commit()
+        };
+        #[cfg(not(test))]
+        let outcome = self.inner.commit();
+        match outcome {
             Ok(()) => Ok(()),
             Err(error) => {
                 // A failed publish can drop staged documents; queued
@@ -589,6 +610,12 @@ impl TantivyIndex {
                 1_024,
                 64,
             );
+            #[cfg(test)]
+            if region_commit_failpoint_enabled("delete_stale") {
+                anyhow::bail!(
+                    "deleting staged search-region stale identities: injected test failure"
+                );
+            }
             self.inner
                 .delete_cass_document_ids(&stale_ids)
                 .context("deleting staged search-region stale identities")?;

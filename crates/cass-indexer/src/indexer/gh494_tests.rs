@@ -1289,6 +1289,21 @@ fn gh523_killed_staged_rebuild_resumes_from_its_last_commit_not_its_heartbeat() 
     );
 }
 
+fn gh494_insert_cass026_region_mark(db_path: &Path) {
+    let storage = FrankenStorage::open(db_path).unwrap();
+    cass_viewer_extensions::viewer_extensions::schema::ensure_schema(storage.raw()).unwrap();
+    storage
+        .raw()
+        .execute_compat(
+            "INSERT INTO viewer_search_region_marks \
+             (conversation_id, region_version, source_revision, pending_doc_deletes) \
+             VALUES (1, 1, 0, ?1)",
+            &[ParamValue::from("[\"cass026-stale-region-doc\"]")],
+        )
+        .unwrap();
+    storage.close().unwrap();
+}
+
 fn gh494_region_mark_state(db_path: &Path, conversation_id: i64) -> (String, String) {
     let storage = FrankenStorage::open_strict_readonly(db_path).unwrap();
     let row = storage
@@ -1306,20 +1321,9 @@ fn gh494_region_mark_state(db_path: &Path, conversation_id: i64) -> (String, Str
 
 #[test]
 #[serial_test::serial]
-fn cass026_failed_rebuild_keeps_region_marks_pending_until_successful_publication() {
-    let (_tmp, data_dir, db_path, _index_path) = gh494_publication_receipt_fixture();
-    let storage = FrankenStorage::open(&db_path).unwrap();
-    cass_viewer_extensions::viewer_extensions::schema::ensure_schema(storage.raw()).unwrap();
-    storage
-        .raw()
-        .execute_compat(
-            "INSERT INTO viewer_search_region_marks \
-             (conversation_id, region_version, source_revision, pending_doc_deletes) \
-             VALUES (1, 1, 0, ?1)",
-            &[ParamValue::from("[\"cass026-stale-region-doc\"]")],
-        )
-        .unwrap();
-    storage.close().unwrap();
+fn cass026_staged_rebuild_failure_keeps_region_marks_pending_until_successful_publication() {
+    let (_tmp, data_dir, db_path, index_path) = gh494_publication_receipt_fixture();
+    gh494_insert_cass026_region_mark(&db_path);
     assert_eq!(
         gh494_region_mark_state(&db_path, 1),
         ("pending".into(), "[\"cass026-stale-region-doc\"]".into())
@@ -1346,11 +1350,57 @@ fn cass026_failed_rebuild_keeps_region_marks_pending_until_successful_publicatio
         ("pending".into(), "[\"cass026-stale-region-doc\"]".into()),
         "candidate validation failure must not stamp or wipe live SQLite deletion debt"
     );
+    let interrupted = load_lexical_rebuild_state(&index_path).unwrap().unwrap();
+    assert_eq!(
+        interrupted.execution_mode,
+        Some(LexicalRebuildExecutionMode::StagedSingleIndex),
+        "this regression exercises the off-live staged rebuild lane, not in-place mutation"
+    );
 
     rebuild_tantivy_from_db(&db_path, &data_dir, 2, None).unwrap();
     assert_eq!(
         gh494_region_mark_state(&db_path, 1),
         ("published".into(), "[]".into()),
         "the successful post-validation publication stamps the exact retained batch"
+    );
+}
+
+#[test]
+#[serial_test::serial]
+fn cass026_live_rebuild_validation_failure_keeps_region_marks_pending_until_success() {
+    let (_tmp, data_dir, db_path, index_path) = gh494_publication_receipt_fixture();
+    gh494_insert_cass026_region_mark(&db_path);
+
+    let mut checkpoint = load_lexical_rebuild_state(&index_path).unwrap().unwrap();
+    checkpoint.completed = false;
+    checkpoint.set_execution_mode(LexicalRebuildExecutionMode::LiveSingleIndex);
+    let live_fingerprint = index_meta_fingerprint(&index_path).unwrap();
+    checkpoint.record_pending_commit(Some(999), 999, 999, live_fingerprint);
+    persist_lexical_rebuild_state(&index_path, &checkpoint).unwrap();
+
+    LEXICAL_TERMINAL_FAILPOINT.with(|armed| armed.set(Some("candidate_validation")));
+    let error = rebuild_tantivy_from_db(&db_path, &data_dir, 2, None)
+        .expect_err("the injected live-candidate validation failure must fail the rebuild");
+    assert!(
+        error.to_string().contains("candidate_validation"),
+        "{error:#}"
+    );
+    assert_eq!(
+        gh494_region_mark_state(&db_path, 1),
+        ("pending".into(), "[\"cass026-stale-region-doc\"]".into()),
+        "live candidate validation failure must not stamp or wipe SQLite deletion debt"
+    );
+    let interrupted = load_lexical_rebuild_state(&index_path).unwrap().unwrap();
+    assert_eq!(
+        interrupted.execution_mode,
+        Some(LexicalRebuildExecutionMode::LiveSingleIndex),
+        "this regression exercises the direct live rebuild lane"
+    );
+
+    rebuild_tantivy_from_db(&db_path, &data_dir, 2, None).unwrap();
+    assert_eq!(
+        gh494_region_mark_state(&db_path, 1),
+        ("published".into(), "[]".into()),
+        "the successful live publish must stamp and clear the preserved deletion debt"
     );
 }
