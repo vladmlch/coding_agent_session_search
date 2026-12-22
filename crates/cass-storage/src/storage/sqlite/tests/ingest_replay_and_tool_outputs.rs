@@ -3,6 +3,68 @@ use crate::franken_sync::compat::{ConnectionExt as FrankenConnectionExt, RowExt 
 use tempfile::TempDir;
 
 #[test]
+fn native_id_fallback_skips_every_non_string_and_blank_json_candidate() {
+    for invalid in [
+        serde_json::Value::Null,
+        serde_json::json!(true),
+        serde_json::json!(42),
+        serde_json::json!(""),
+        serde_json::json!(" \t\n"),
+        serde_json::json!([]),
+        serde_json::json!({}),
+    ] {
+        let extra = serde_json::json!({
+            "payload": {
+                "call_id": invalid,
+                "id": "payload-fallback"
+            }
+        });
+        assert_eq!(
+            native_id_from_extra(&extra).as_deref(),
+            Some("payload-fallback")
+        );
+    }
+}
+
+#[test]
+fn native_id_fallback_validates_each_chain_link_before_choosing_it() {
+    let cases = [
+        (
+            serde_json::json!({
+                "payload": {"call_id": null, "id": "payload-id"}
+            }),
+            "payload-id",
+        ),
+        (
+            serde_json::json!({
+                "payload": {"id": " "},
+                "tool_call_id": "tool-id"
+            }),
+            "tool-id",
+        ),
+        (
+            serde_json::json!({
+                "tool_call_id": 7,
+                "cass": {"invocations": [{"call_id": "cass-id"}]}
+            }),
+            "cass-id",
+        ),
+    ];
+
+    for (extra, expected) in cases {
+        assert_eq!(native_id_from_extra(&extra).as_deref(), Some(expected));
+    }
+
+    let whitespace_padded = serde_json::json!({
+        "payload": {"call_id": "  call-id  "}
+    });
+    assert_eq!(
+        native_id_from_extra(&whitespace_padded).as_deref(),
+        Some("call-id")
+    );
+}
+
+#[test]
 fn insert_conversation_tree_merges_replay_equivalent_messages_with_shifted_idx() {
     use crate::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
     use std::path::PathBuf;

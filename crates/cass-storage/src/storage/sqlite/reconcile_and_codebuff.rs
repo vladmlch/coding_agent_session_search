@@ -698,14 +698,22 @@ pub(super) fn message_native_id(msg: &Message) -> Option<String> {
 }
 
 pub(super) fn native_id_from_extra(extra: &serde_json::Value) -> Option<String> {
-    extra
-        .pointer("/payload/call_id")
-        .or_else(|| extra.pointer("/payload/id"))
-        .or_else(|| extra.get("tool_call_id"))
-        .or_else(|| extra.pointer("/cass/invocations/0/call_id"))
-        .and_then(serde_json::Value::as_str)
-        .filter(|native_id| !native_id.is_empty())
-        .map(str::to_owned)
+    fn non_blank_candidate(value: Option<&serde_json::Value>) -> Option<&str> {
+        value
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|native_id| !native_id.is_empty())
+    }
+
+    [
+        extra.pointer("/payload/call_id"),
+        extra.pointer("/payload/id"),
+        extra.get("tool_call_id"),
+        extra.pointer("/cass/invocations/0/call_id"),
+    ]
+    .into_iter()
+    .find_map(non_blank_candidate)
+    .map(str::to_owned)
 }
 
 /// The replay core plus the native record identity of one message.

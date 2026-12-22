@@ -44,7 +44,7 @@ pub(in crate::storage::sqlite::tests) use super::orphan_fk_cleanup::{
 pub(in crate::storage::sqlite::tests) use super::reconcile_and_codebuff::{
     InsertConversationTreePerfProfile, conversation_external_lookup_key,
     conversation_tail_ended_at_candidate, franken_reconcile_provider_workspace,
-    provider_workspace_is_authoritative, replay_owns_provider_workspace,
+    native_id_from_extra, provider_workspace_is_authoritative, replay_owns_provider_workspace,
 };
 pub(in crate::storage::sqlite::tests) use super::source_and_historical_import::{
     historical_raw_json, historical_table_exists, json_value_size_hint,
