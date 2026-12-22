@@ -30,6 +30,85 @@ fn schema_hash_matches_current_hash() {
     assert!(!schema_hash_matches("invalid"));
 }
 
+fn lexical_tree_snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+    walkdir::WalkDir::new(root)
+        .into_iter()
+        .map(|entry| {
+            let entry = entry.expect("walk lexical tree");
+            let relative = entry
+                .path()
+                .strip_prefix(root)
+                .expect("lexical tree prefix")
+                .to_path_buf();
+            let bytes = entry
+                .file_type()
+                .is_file()
+                .then(|| fs::read(entry.path()).expect("read lexical artifact"));
+            (relative, bytes)
+        })
+        .collect()
+}
+
+#[test]
+fn gh586_live_write_admission_allows_fresh_and_current_indexes_without_opening() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("index");
+    admit_live_lexical_index_write(&path).expect("absent path is fresh");
+    assert!(!path.exists(), "admission must not create the index");
+    fs::create_dir(&path).expect("empty directory");
+    admit_live_lexical_index_write(&path).expect("empty directory is fresh");
+
+    let index = TantivyIndex::open_or_create(&path).expect("create current index");
+    drop(index);
+    let before = lexical_tree_snapshot(&path);
+    let opens = crate::search::quill_bridge::reader_open_count();
+    admit_live_lexical_index_write(&path).expect("current schema is admitted");
+    assert_eq!(crate::search::quill_bridge::reader_open_count(), opens);
+    assert_eq!(lexical_tree_snapshot(&path), before);
+}
+
+#[test]
+fn gh586_live_write_admission_preserves_stale_invalid_and_markerless_indexes() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("index");
+    {
+        let mut index = TantivyIndex::open_or_create(&path).expect("create index");
+        index
+            .add_messages_from_packet(&gh423_lexical_packet(2), None, Some(7), |_| Ok(()))
+            .expect("add messages");
+        index.commit().expect("commit");
+    }
+    let checkpoint = path.join(".lexical-rebuild-state.json");
+    fs::write(&checkpoint, b"retained rebuild checkpoint").expect("checkpoint");
+    let schema_path = path.join("schema_hash.json");
+    for schema in [
+        br#"{"schema_hash":"quill-fslx-schema-v9-hyphen-cjk-bigrams-bounded-content-prefix-preview-stored-content-external"}"#.as_slice(),
+        b"{".as_slice(),
+        b"{}".as_slice(),
+    ] {
+        fs::write(&schema_path, schema).expect("old or invalid schema marker");
+        let stale_before = lexical_tree_snapshot(&path);
+        let error = admit_live_lexical_index_write(&path).expect_err("repair required");
+        assert!(error.to_string().contains("cass index --full --json"));
+        assert_eq!(fs::read(&schema_path).unwrap(), schema);
+        assert_eq!(lexical_tree_snapshot(&path), stale_before);
+    }
+
+    fs::rename(&schema_path, dir.path().join("saved-schema.json")).expect("park marker");
+    let markerless_before = lexical_tree_snapshot(&path);
+    let error = admit_live_lexical_index_write(&path).expect_err("not a fresh index");
+    assert!(format!("{error:#}").contains("nonempty index directory"));
+    assert!(!schema_path.exists());
+    assert_eq!(lexical_tree_snapshot(&path), markerless_before);
+
+    let recovery = dir.path().join("recovery-artifact");
+    fs::create_dir(&recovery).expect("recovery directory");
+    let artifact = recovery.join("active.wal");
+    fs::write(&artifact, b"retained recovery evidence").expect("recovery artifact");
+    assert!(admit_live_lexical_index_write(&recovery).is_err());
+    assert_eq!(fs::read(artifact).unwrap(), b"retained recovery evidence");
+}
+
 #[test]
 fn default_tantivy_writer_cap_scales_with_memory() -> Result<(), &'static str> {
     const GIB: u64 = 1024 * 1024 * 1024;
@@ -532,9 +611,9 @@ fn index_dir_creates_versioned_path() {
     let dir = TempDir::new().expect("temp dir");
     let result = index_dir(dir.path()).expect("index dir");
     // The schema-generation sentinel now comes from Quill: the CASS->Quill
-    // flip bumped it to v9-quill, a SIBLING of the Tantivy-era v8, so the
-    // new index never reads foreign segments.
-    assert!(result.ends_with("index/v9-quill"));
+    // Unicode fencing bumped the Quill generation to v11-quill, a SIBLING of
+    // earlier schema generations, so the new index never reads foreign segments.
+    assert!(result.ends_with("index/v11-quill"));
 }
 
 #[test]

@@ -525,6 +525,7 @@ pub(in crate::indexer) fn open_lexical_index_with_heartbeat(
     index_path: &Path,
     progress: Option<&Arc<IndexingProgress>>,
 ) -> Result<TantivyIndex> {
+    cass_search::search::tantivy::admit_live_lexical_index_write(index_path)?;
     let mut t_index = TantivyIndex::open_or_create(index_path)?;
     install_lexical_index_heartbeat(&mut t_index, progress);
     Ok(t_index)
@@ -863,10 +864,39 @@ pub(in crate::indexer) fn matching_lexical_rebuild_state_status_if_present(
     let Some(state) = load_lexical_rebuild_state(index_path)? else {
         return Ok(MatchingLexicalRebuildStateStatus::default());
     };
+    let resumable_current_schema_staged_candidate = state.is_incomplete()
+        && state.schema_hash == cass_search::search::tantivy::SCHEMA_HASH
+        && state.effective_execution_mode() == LexicalRebuildExecutionMode::StagedSingleIndex;
+    if live_lexical_schema_disproves_completed_checkpoint(index_path)
+        && !resumable_current_schema_staged_candidate
+    {
+        return Ok(MatchingLexicalRebuildStateStatus::default());
+    }
     let db_state = load_current_db_state()?;
     Ok(matching_lexical_rebuild_state_status_for_loaded_state(
         state, &db_state,
     ))
+}
+
+fn live_lexical_schema_disproves_completed_checkpoint(index_path: &Path) -> bool {
+    let schema_hash_path = index_path.join("schema_hash.json");
+    if schema_hash_path.exists() {
+        let schema_matches = std::fs::read_to_string(&schema_hash_path)
+            .ok()
+            .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
+            .and_then(|json| {
+                json.get("schema_hash")
+                    .and_then(serde_json::Value::as_str)
+                    .map(cass_search::search::tantivy::schema_hash_matches)
+            })
+            .unwrap_or(false);
+        return !schema_matches;
+    }
+
+    // A real Quill generation without its schema sentinel is not a fresh or
+    // checkpoint-only test directory. Its completed checkpoint cannot prove
+    // that the markerless artifacts belong to the current Unicode schema.
+    index_path.join("MANIFEST").is_file() || index_path.join("MANIFEST.prev").is_file()
 }
 
 pub(in crate::indexer) fn matching_completed_lexical_rebuild_state_status_without_fingerprint(
@@ -884,7 +914,8 @@ pub(in crate::indexer) fn matching_completed_lexical_rebuild_state_status_withou
     let normalized_db_path = cass_model::model::paths::normalize_path_identity(db_path)
         .to_string_lossy()
         .into_owned();
-    if state.version != LEXICAL_REBUILD_STATE_VERSION
+    if live_lexical_schema_disproves_completed_checkpoint(index_path)
+        || state.version != LEXICAL_REBUILD_STATE_VERSION
         || state.schema_hash != cass_search::search::tantivy::SCHEMA_HASH
         || state.db.total_conversations != total_conversations
         || !lexical_rebuild_db_paths_match(&state.db.db_path, &normalized_db_path)
