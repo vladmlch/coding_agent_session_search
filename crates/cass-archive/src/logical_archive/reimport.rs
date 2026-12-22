@@ -5,7 +5,7 @@ use std::io::{self, BufRead};
 use std::path::Path;
 
 use anyhow::{Result, anyhow, ensure};
-use coding_agent_search::franken_sync::{Connection, FileIdentity};
+use cass_storage::franken_sync::{Connection, FileIdentity};
 
 use super::codec::{self, Completion, Header, Validator};
 use super::{export, import};
@@ -117,8 +117,8 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use coding_agent_search::franken_sync::compat::RowExt;
-    use coding_agent_search::storage::sqlite::SqliteStorage;
+    use cass_storage::franken_sync::compat::RowExt;
+    use cass_storage::storage::sqlite::SqliteStorage;
 
     fn database_files(path: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         ["", "-wal", "-shm", "-journal"]

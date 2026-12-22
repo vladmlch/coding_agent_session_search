@@ -375,7 +375,7 @@ fn canonical_empty_archive_schema_has_an_exportable_snapshot() {
     let source = tempfile::tempdir().unwrap();
     let destination = tempfile::tempdir().unwrap();
     let database = source.path().join("agent_search.db");
-    let storage = coding_agent_search::storage::sqlite::SqliteStorage::open(&database).unwrap();
+    let storage = cass_storage::storage::sqlite::SqliteStorage::open(&database).unwrap();
     drop(storage);
     let before = contents(source.path());
     let output = destination.path().join("archive.jsonl");
@@ -1190,7 +1190,7 @@ fn buffered_snapshot_propagates_underlying_flush_errors() -> Result<()> {
 
 #[test]
 fn engine_cancellation_after_emitted_rows_retains_source_cause_and_progress() -> Result<()> {
-    use coding_agent_search::franken_sync::CancellationHandle;
+    use cass_storage::franken_sync::CancellationHandle;
     use std::cell::Cell as Counter;
 
     let connection = Connection::open(":memory:")?;

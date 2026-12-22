@@ -497,6 +497,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
+name = "cass-archive"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "cass-model",
+ "cass-search",
+ "cass-storage",
+ "chrono",
+ "clap",
+ "dotenvy",
+ "hex",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "cass-connectors"
 version = "0.11.0"
 dependencies = [
@@ -1006,6 +1028,7 @@ dependencies = [
  "blake3",
  "bloomfilter",
  "bytemuck",
+ "cass-archive",
  "cass-connectors",
  "cass-export",
  "cass-indexer",

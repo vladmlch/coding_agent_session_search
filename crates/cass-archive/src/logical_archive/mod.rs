@@ -18,9 +18,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use coding_agent_search::franken_sync::FrankenError;
-use coding_agent_search::search::archive_rebuild::ArchiveIndexPlan;
-use coding_agent_search::storage::run_lock::IndexRunBusy;
+use cass_storage::franken_sync::FrankenError;
+use cass_search::search::archive_rebuild::ArchiveIndexPlan;
+use cass_storage::storage::run_lock::IndexRunBusy;
 
 #[derive(Parser)]
 #[command(name = "cass", disable_version_flag = true)]

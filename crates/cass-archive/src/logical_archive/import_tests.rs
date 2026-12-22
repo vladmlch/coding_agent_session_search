@@ -339,7 +339,7 @@ fn late_constraint_failure_keeps_safe_row_coordinates_and_engine_cause() -> Resu
 
 #[test]
 fn cancellation_after_reading_a_late_row_retains_the_insert_failure() -> Result<()> {
-    use coding_agent_search::franken_sync::CancellationHandle;
+    use cass_storage::franken_sync::CancellationHandle;
 
     struct CancelAtRow<'a> {
         inner: Cursor<&'a [u8]>,
@@ -437,7 +437,7 @@ fn cancellation_after_reading_a_late_row_retains_the_insert_failure() -> Result<
 
 #[test]
 fn cancelled_database_verification_reports_a_probe_failure_without_private_payload() -> Result<()> {
-    use coding_agent_search::franken_sync::CancellationHandle;
+    use cass_storage::franken_sync::CancellationHandle;
 
     let connection = fixture();
     let cancellation = CancellationHandle::new();
@@ -590,7 +590,7 @@ fn input_and_destination_symlinks_are_refused() {
 
 #[test]
 fn populated_canonical_archive_preserves_provider_messages_and_provenance() {
-    use coding_agent_search::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
+    use cass_model::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source.db");
     let storage = SqliteStorage::open(&source).unwrap();

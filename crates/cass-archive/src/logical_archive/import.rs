@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use coding_agent_search::franken_sync::compat::RowExt;
-use coding_agent_search::franken_sync::{Connection, FrankenError, SqliteValue};
-use coding_agent_search::storage::sqlite::{CURRENT_SCHEMA_VERSION, SqliteStorage};
+use cass_storage::franken_sync::compat::RowExt;
+use cass_storage::franken_sync::{Connection, FrankenError, SqliteValue};
+use cass_storage::storage::sqlite::{CURRENT_SCHEMA_VERSION, SqliteStorage};
 
 use super::codec::{self, Cell, Completion, Header, Record, Table, Validator};
 use super::export::{self, DestinationLock};
@@ -1269,7 +1269,7 @@ mod publication_tests {
 
     #[test]
     fn unreadable_schema_authority_keeps_typed_private_engine_failures() -> Result<()> {
-        use coding_agent_search::franken_sync::CancellationHandle;
+        use cass_storage::franken_sync::CancellationHandle;
 
         let connection = Connection::open(":memory:")?;
         connection.execute_batch(&format!(

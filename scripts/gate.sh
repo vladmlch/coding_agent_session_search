@@ -919,9 +919,10 @@ read -r -a lib_filter_words <<< "$LIB_FILTER"
 for fw in "${lib_filter_words[@]}"; do
     lib_filter_checks+=(--filter "$fw")
 done
-# The cass bin is `test = false`, so the unit tests of its own modules
-# (logical_archive's backup/restore codec, the CLI modules) ran in no gate;
-# one hung for hours unseen (m5cob). search_service's share runs as
+# The cass bin is `test = false`. After WS-L6A, logical_archive's 191
+# unit tests execute under lib:cass-archive; bin:cass retains 11 direct
+# non-skipped CLI binary tests plus 9 nested lexical-quarantine tests
+# already present in the frozen base. search_service's share runs as
 # --test search_service. Every other skip names the bead whose fix
 # removes it.
 BIN_SKIPS=(

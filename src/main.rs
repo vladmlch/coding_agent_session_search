@@ -4,9 +4,10 @@
 
 mod codex_layout_cli;
 mod lexical_quarantine_cli;
-mod logical_archive;
 mod search_service;
 pub mod semantic_reclaim_cli;
+
+use cass_archive::logical_archive;
 
 fn env_requests_robot_output() -> bool {
     let cass_output_format = dotenvy::var("CASS_OUTPUT_FORMAT")

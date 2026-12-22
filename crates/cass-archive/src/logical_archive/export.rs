@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, ensure};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use coding_agent_search::franken_sync::compat::{OpenFlags, RowExt, open_with_flags};
-use coding_agent_search::franken_sync::{Connection, FrankenError, SqliteValue};
+use cass_storage::franken_sync::compat::{OpenFlags, RowExt, open_with_flags};
+use cass_storage::franken_sync::{Connection, FrankenError, SqliteValue};
 
 use super::codec::{self, Cell, Completion, Header, Record, Sequence, Table, Validator};
 
