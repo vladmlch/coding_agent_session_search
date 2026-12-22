@@ -1354,8 +1354,9 @@ fn codex_paginated_enrichment_covers_continuation_bytes() {
 
 /// R2/CASS-044: a later segment pass must not discard positions established
 /// for earlier segments. The first segment's second message has no timestamp,
-/// and the continuation's message carries an earlier timestamp than both;
-/// only retained `(segment, line)` evidence keeps the transcript in raw order.
+/// and the continuation appends an `agent_message` (recovered by enrichment,
+/// not the primary parse) with an earlier timestamp; only retained
+/// `(segment, line)` evidence keeps the transcript in raw order.
 #[test]
 fn codex_paginated_enrichment_retains_prior_segment_positions() {
     let dir = TempDir::new().unwrap();
@@ -1390,7 +1391,7 @@ fn codex_paginated_enrichment_retains_prior_segment_positions() {
         format!(
             "{}\n{}\n",
             session_meta("2026-11-12T21:47:12Z"),
-            r#"{"type":"response_item","timestamp":"2026-11-12T21:39:00Z","payload":{"type":"message","role":"user","content":"segment-two appended despite earlier timestamp"}}"#
+            r#"{"type":"event_msg","timestamp":"2026-11-12T21:39:00Z","payload":{"type":"agent_message","message":"segment-two appended despite earlier timestamp"}}"#
         ),
     )
     .unwrap();
