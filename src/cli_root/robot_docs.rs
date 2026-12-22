@@ -148,32 +148,8 @@ pub(crate) fn is_robot_mode(command: &Commands, cli: &Cli) -> bool {
     }
 }
 
-pub(crate) fn apply_wrap(line: &str, wrap: WrapConfig) -> String {
-    let width = wrap.effective_width();
-    if line.trim().is_empty() || width.is_none() {
-        return line.trim_end().to_string();
-    }
-    let width = width.unwrap_or(usize::MAX);
-    if line.len() <= width {
-        return line.trim_end().to_string();
-    }
-
-    let mut out = String::new();
-    let mut current = String::new();
-    for word in line.split_whitespace() {
-        if current.len() + word.len() + 1 > width && !current.is_empty() {
-            out.push_str(current.trim_end());
-            out.push('\n');
-            current.clear();
-        }
-        current.push_str(word);
-        current.push(' ');
-    }
-    if !current.is_empty() {
-        out.push_str(current.trim_end());
-    }
-    out
-}
+#[allow(unused_imports)]
+pub(crate) use crate::lib_doctor::robot_output::apply_wrap;
 
 pub(crate) fn lowercase_with_map(text: &str) -> (String, Vec<usize>, Vec<(usize, usize)>) {
     let mut lower = String::with_capacity(text.len());

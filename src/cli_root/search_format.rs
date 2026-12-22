@@ -627,6 +627,11 @@ pub(crate) fn apply_content_truncation(
 }
 
 /// Clamp hits to an approximate token budget (4 chars ≈ 1 token). Returns (hits, `est_tokens`, clamped?)
+#[allow(unused_imports)]
+pub(crate) use crate::lib_doctor::robot_output::{
+    encode_structured_value, output_structured_value, robot_format_from_env,
+};
+
 pub(crate) fn clamp_hits_to_budget(
     hits: Vec<serde_json::Value>,
     max_tokens: Option<usize>,
@@ -665,28 +670,6 @@ pub(crate) fn clamp_hits_to_budget(
         .ok();
     let clamped = kept.len() < input_len || est.is_some_and(|e| e > tokens);
     (kept, est, clamped)
-}
-
-pub(crate) fn robot_format_from_env() -> Option<RobotFormat> {
-    dotenvy::var("CASS_OUTPUT_FORMAT")
-        .ok()
-        .and_then(|val| match val.trim().to_ascii_lowercase().as_str() {
-            "json" => Some(RobotFormat::Json),
-            "jsonl" => Some(RobotFormat::Jsonl),
-            "compact" => Some(RobotFormat::Compact),
-            "sessions" => Some(RobotFormat::Sessions),
-            "toon" => Some(RobotFormat::Toon),
-            _ => None,
-        })
-        .or_else(|| {
-            dotenvy::var("TOON_DEFAULT_FORMAT").ok().and_then(|val| {
-                match val.trim().to_ascii_lowercase().as_str() {
-                    "toon" => Some(RobotFormat::Toon),
-                    "json" => Some(RobotFormat::Json),
-                    _ => None,
-                }
-            })
-        })
 }
 
 #[derive(Debug, Clone)]
@@ -971,98 +954,6 @@ mod ann_fallback_human_warning_tests {
         assert!(sharded.contains("cass health --json"));
         assert!(!sharded.contains("build-hnsw"));
     }
-}
-
-pub(crate) fn toon_encode_options_from_env() -> toon::EncodeOptions {
-    let indent = match dotenvy::var("TOON_INDENT") {
-        Ok(v) if !v.trim().is_empty() => match v.parse::<usize>() {
-            Ok(n) => Some(n),
-            Err(e) => {
-                warn!("invalid TOON_INDENT={v}: {e} (ignoring)");
-                None
-            }
-        },
-        _ => None,
-    };
-
-    let key_folding = match dotenvy::var("TOON_KEY_FOLDING") {
-        Ok(v) => match v.trim().to_ascii_lowercase().as_str() {
-            "" | "off" | "0" | "false" => Some(toon::options::KeyFoldingMode::Off),
-            "safe" => Some(toon::options::KeyFoldingMode::Safe),
-            other => {
-                warn!("invalid TOON_KEY_FOLDING={other} (expected off|safe); ignoring");
-                None
-            }
-        },
-        Err(_) => None,
-    };
-
-    toon::EncodeOptions {
-        indent,
-        delimiter: None,
-        key_folding,
-        flatten_depth: None,
-        replacer: None,
-    }
-}
-
-pub(crate) fn encode_structured_value(
-    payload: serde_json::Value,
-    format: RobotFormat,
-) -> CliResult<String> {
-    match format {
-        RobotFormat::Json => serde_json::to_string_pretty(&payload),
-        RobotFormat::Jsonl | RobotFormat::Compact | RobotFormat::Sessions => {
-            serde_json::to_string(&payload)
-        }
-        RobotFormat::Toon => {
-            return Ok(toon::encode(payload, Some(toon_encode_options_from_env())));
-        }
-    }
-    .map_err(|error| CliError {
-        code: 9,
-        kind: CliErrorKind::EncodeJson.kind_str(),
-        message: format!("failed to encode structured output: {error}"),
-        hint: None,
-        retryable: false,
-    })
-}
-
-pub(crate) fn output_structured_value(
-    payload: serde_json::Value,
-    format: RobotFormat,
-) -> CliResult<()> {
-    let output_error = |action: &str, error: &dyn std::fmt::Display| CliError {
-        code: 9,
-        kind: CliErrorKind::EncodeJson.kind_str(),
-        message: format!("failed to {action} structured output: {error}"),
-        hint: None,
-        retryable: false,
-    };
-    let stdout = std::io::stdout();
-    let mut out = std::io::BufWriter::new(stdout.lock());
-
-    match format {
-        RobotFormat::Json => {
-            serde_json::to_writer_pretty(&mut out, &payload)
-                .map_err(|error| output_error("encode JSON", &error))?;
-            writeln!(&mut out).map_err(|error| output_error("write JSON newline", &error))?;
-        }
-        RobotFormat::Jsonl | RobotFormat::Compact | RobotFormat::Sessions => {
-            serde_json::to_writer(&mut out, &payload)
-                .map_err(|error| output_error("encode compact JSON", &error))?;
-            writeln!(&mut out)
-                .map_err(|error| output_error("write compact JSON newline", &error))?;
-        }
-        RobotFormat::Toon => {
-            let toon_str = toon::encode(payload, Some(toon_encode_options_from_env()));
-            out.write_all(toon_str.as_bytes())
-                .map_err(|error| output_error("write TOON", &error))?;
-        }
-    }
-
-    out.flush().map_err(|error| output_error("flush", &error))?;
-    Ok(())
 }
 
 pub(crate) fn encode_search_cursor(offset: usize, limit: usize) -> Option<String> {

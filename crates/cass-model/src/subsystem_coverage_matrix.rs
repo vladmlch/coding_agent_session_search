@@ -33,6 +33,7 @@
 
 use serde::Serialize;
 
+pub mod source_scanners;
 pub mod workspace_paths;
 
 /// Stable schema version for the subsystem-coverage wire format.

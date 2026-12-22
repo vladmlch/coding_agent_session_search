@@ -819,6 +819,7 @@ impl DoctorBackupCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cass_model::subsystem_coverage_matrix::source_scanners::lib_split_production_concat_source;
 
     #[test]
     fn legacy_read_only_flags_map_to_typed_check_mode() {
@@ -1526,7 +1527,7 @@ mod tests {
 
     #[test]
     fn legacy_cli_dispatch_routes_through_typed_doctor_module() {
-        let lib_source = crate::lib_split_production_concat_source();
+        let lib_source = lib_split_production_concat_source();
         assert!(
             lib_source.contains("doctor::DoctorCommandRequest::from_cli_flags"),
             "Commands::Doctor should build the typed doctor request before execution"
