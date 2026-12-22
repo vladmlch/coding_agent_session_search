@@ -21,7 +21,10 @@ use super::fusion::{
     should_skip_automatic_wildcard_fallback_for_long_zero_hit_query, should_try_wildcard_fallback,
 };
 use super::parsing::{QuerySuggestion, ensure_query_nesting_depth};
-use super::sqlite_hydration::{nfc_sanitize_query, open_search_hydration_sqlite};
+use super::sqlite_hydration::{
+    filter_hits_to_existing_canonical_messages, nfc_sanitize_query, open_search_hydration_sqlite,
+    search_forget_derived_rebuild_pending,
+};
 use super::types::{
     FieldMask, MatchType, SearchFilters, SearchHit, SearchResult, SemanticTierMode,
     automatic_wildcard_fallback_max_docs, effective_field_mask, hybrid_candidate_budget,
@@ -249,6 +252,16 @@ impl SearchClient {
         Ok(guard)
     }
 
+    pub(in crate::search::query) fn forget_derived_rebuild_pending_for_search(
+        &self,
+    ) -> Result<bool> {
+        let guard = self.sqlite_guard()?;
+        match guard.as_ref() {
+            Some(conn) => search_forget_derived_rebuild_pending(conn),
+            None => Ok(false),
+        }
+    }
+
     pub fn search(
         &self,
         query: &str,
@@ -276,9 +289,11 @@ impl SearchClient {
         // Only lexical readers provide a publication generation with which to
         // invalidate results. A SQLite-only client can observe new canonical
         // rows between calls and must query its archive again.
+        let forget_derived_rebuild_pending = self.forget_derived_rebuild_pending_for_search()?;
         let can_use_cache = self.has_tantivy()
             && field_mask.allows_cache()
-            && (field_mask.needs_content() || field_mask.wants_snippet());
+            && (field_mask.needs_content() || field_mask.wants_snippet())
+            && !forget_derived_rebuild_pending;
 
         // Admit the current generation before using either its cached results
         // or its document count to size this request.
@@ -348,13 +363,23 @@ impl SearchClient {
         // discard most of a page, so their retry fetch must reach deep.
         let session_path_filter_active = !filters.session_paths.is_empty()
             || remote_source_filter_is_post_applied(&filters.source_filter);
+        // Geometric refill is explicit and bounded: 3x, 9x, 27x, ... never
+        // beyond the archive/cap ceiling. Session-path and remote postfilters
+        // may legitimately need the whole bounded archive; ordinary dedup uses
+        // the 27x/no-limit ceiling instead of one unbounded scan.
+        let no_limit_cap = no_limit_result_cap();
+        let minimum_deep_fetch = target_hits.saturating_mul(3).min(no_limit_cap);
         let fallback_fetch_limit = if session_path_filter_active {
             self.total_docs()
-                .min(no_limit_result_cap())
-                .max(target_hits.saturating_mul(3))
+                .min(no_limit_cap)
+                .max(minimum_deep_fetch)
                 .max(1)
         } else {
-            target_hits.saturating_mul(3)
+            target_hits
+                .saturating_mul(27)
+                .min(no_limit_cap)
+                .max(minimum_deep_fetch)
+                .max(1)
         };
 
         // Quill is the primary high-performance engine.
@@ -386,23 +411,35 @@ impl SearchClient {
                     self.postprocess_hits_page(raw_hits, &sanitized, &filters, limit, offset)
                 };
 
-                let (mut deduped_len, mut paged_hits) = page_hits(hits);
+                let (mut deduped_len, mut paged_hits) = page_hits(hits)?;
 
-                let needs_retry = deduped_len < target_hits
-                    && initial_hit_count == initial_fetch_limit
-                    && initial_fetch_limit < fallback_fetch_limit;
+                let mut current_fetch_limit = initial_fetch_limit;
+                let mut shard_has_more = initial_hit_count == current_fetch_limit;
                 let mut retry_budget_exhausted = false;
 
-                if needs_retry {
+                while deduped_len < target_hits
+                    && shard_has_more
+                    && current_fetch_limit < fallback_fetch_limit
+                    && !retry_budget_exhausted
+                {
+                    let next_fetch_limit = super::types::next_iterative_refill_fetch_limit(
+                        current_fetch_limit,
+                        target_hits,
+                        fallback_fetch_limit,
+                    );
+                    if next_fetch_limit == current_fetch_limit {
+                        break;
+                    }
                     tracing::debug!(
                         target: "coding_agent_search::search::query::dispatch",
                         query = sanitized,
                         target_hits,
                         deduped_len,
-                        initial_fetch_limit,
+                        current_fetch_limit,
+                        next_fetch_limit,
                         fallback_fetch_limit,
                         session_path_filter_active,
-                        "retrying lexical fetch due to dedup or session-path shortfall"
+                        "refilling lexical fetch due to dedup or post-filter shortfall"
                     );
                     let attempt = self.search_tantivy(
                         &reader,
@@ -410,7 +447,7 @@ impl SearchClient {
                         query,
                         &sanitized,
                         filters.clone(),
-                        fallback_fetch_limit,
+                        next_fetch_limit,
                         0,
                         field_mask,
                     );
@@ -419,13 +456,17 @@ impl SearchClient {
                             if let Ok(mut tc) = self.last_tantivy_total_count.lock() {
                                 *tc = retry_total_count;
                             }
+                            shard_has_more = retry_hits.len() == next_fetch_limit;
                             if !retry_hits.is_empty() {
-                                (deduped_len, paged_hits) = page_hits(retry_hits);
+                                (deduped_len, paged_hits) = page_hits(retry_hits)?;
                             }
+                            current_fetch_limit = next_fetch_limit;
                         }
                         None => retry_budget_exhausted = true,
                     }
                 }
+                let refill_incomplete =
+                    deduped_len < target_hits && shard_has_more && !retry_budget_exhausted;
 
                 tracing::trace!(
                     target: "coding_agent_search::search::query::dispatch",
@@ -437,7 +478,7 @@ impl SearchClient {
                 );
 
                 // Never promote a budget-shortened page into a complete cache hit.
-                if can_use_cache && offset == 0 && !retry_budget_exhausted {
+                if can_use_cache && offset == 0 && !retry_budget_exhausted && !refill_incomplete {
                     self.put_cache(query, &filters, field_mask, cache_epoch, &paged_hits);
                 }
                 return Ok(paged_hits);
@@ -458,7 +499,7 @@ impl SearchClient {
                 shards = readers.len(),
                 "search_start"
             );
-            let (hits, tantivy_total_count) = self.search_tantivy_federated(
+            let initial_page = self.search_tantivy_federated(
                 readers.as_ref(),
                 query,
                 &sanitized,
@@ -467,58 +508,69 @@ impl SearchClient {
                 field_mask,
             )?;
             if let Ok(mut tc) = self.last_tantivy_total_count.lock() {
-                *tc = tantivy_total_count;
+                *tc = initial_page.total_count;
             }
-            if !hits.is_empty() {
-                let initial_hit_count = hits.len();
+            if !initial_page.hits.is_empty() {
+                let initial_saturated_shards = initial_page.saturated_shards;
+                let hits = initial_page.hits;
                 let page_hits = |raw_hits: Vec<SearchHit>| {
                     self.postprocess_hits_page(raw_hits, &sanitized, &filters, limit, offset)
                 };
 
-                let (mut deduped_len, mut paged_hits) = page_hits(hits);
-                let expected_federated_capacity = initial_fetch_limit.saturating_mul(readers.len());
-                let federated_initial_capacity_reached = if session_path_filter_active {
-                    initial_hit_count >= initial_fetch_limit.min(expected_federated_capacity)
-                } else {
-                    initial_hit_count == expected_federated_capacity
-                };
-                let needs_retry = deduped_len < target_hits
-                    && federated_initial_capacity_reached
-                    && initial_fetch_limit < fallback_fetch_limit;
+                let (mut deduped_len, mut paged_hits) = page_hits(hits)?;
+                let mut current_fetch_limit = initial_fetch_limit;
+                let mut any_shard_has_more = initial_saturated_shards > 0;
                 let mut retry_budget_exhausted = false;
 
-                if needs_retry {
+                while deduped_len < target_hits
+                    && any_shard_has_more
+                    && current_fetch_limit < fallback_fetch_limit
+                    && !retry_budget_exhausted
+                {
+                    let next_fetch_limit = super::types::next_iterative_refill_fetch_limit(
+                        current_fetch_limit,
+                        target_hits,
+                        fallback_fetch_limit,
+                    );
+                    if next_fetch_limit == current_fetch_limit {
+                        break;
+                    }
                     tracing::debug!(
                         target: "coding_agent_search::search::query::dispatch",
                         query = sanitized,
                         target_hits,
                         deduped_len,
-                        initial_fetch_limit,
+                        current_fetch_limit,
+                        next_fetch_limit,
                         fallback_fetch_limit,
                         shards = readers.len(),
                         session_path_filter_active,
-                        "retrying federated lexical fetch due to dedup or session-path shortfall"
+                        "refilling federated lexical fetch while any shard remains unexhausted"
                     );
                     let attempt = self.search_tantivy_federated(
                         readers.as_ref(),
                         query,
                         &sanitized,
                         filters.clone(),
-                        fallback_fetch_limit,
+                        next_fetch_limit,
                         field_mask,
                     );
                     match self.settle_lexical_retry(attempt, paged_hits.len())? {
-                        Some((retry_hits, retry_total_count)) => {
+                        Some(retry_page) => {
                             if let Ok(mut tc) = self.last_tantivy_total_count.lock() {
-                                *tc = retry_total_count;
+                                *tc = retry_page.total_count;
                             }
-                            if !retry_hits.is_empty() {
-                                (deduped_len, paged_hits) = page_hits(retry_hits);
+                            any_shard_has_more = retry_page.saturated_shards > 0;
+                            if !retry_page.hits.is_empty() {
+                                (deduped_len, paged_hits) = page_hits(retry_page.hits)?;
                             }
+                            current_fetch_limit = next_fetch_limit;
                         }
                         None => retry_budget_exhausted = true,
                     }
                 }
+                let refill_incomplete =
+                    deduped_len < target_hits && any_shard_has_more && !retry_budget_exhausted;
 
                 tracing::trace!(
                     target: "coding_agent_search::search::query::dispatch",
@@ -530,7 +582,7 @@ impl SearchClient {
                     "federated lexical fetch complete"
                 );
 
-                if can_use_cache && offset == 0 && !retry_budget_exhausted {
+                if can_use_cache && offset == 0 && !retry_budget_exhausted && !refill_incomplete {
                     self.put_cache(query, &filters, field_mask, cache_epoch, &paged_hits);
                 }
                 return Ok(paged_hits);
@@ -580,7 +632,7 @@ impl SearchClient {
                 field_mask,
             )?;
             let (_, paged_hits) =
-                self.postprocess_hits_page(hits, &sanitized, &filters, limit, offset);
+                self.postprocess_hits_page(hits, &sanitized, &filters, limit, offset)?;
 
             if can_use_cache && offset == 0 {
                 self.put_cache(query, &filters, field_mask, cache_epoch, &paged_hits);
@@ -601,11 +653,25 @@ impl SearchClient {
         filters: &SearchFilters,
         limit: usize,
         offset: usize,
-    ) -> (usize, Vec<SearchHit>) {
+    ) -> Result<(usize, Vec<SearchHit>)> {
+        {
+            let sqlite_guard = self.sqlite_guard()?;
+            if let Some(conn) = sqlite_guard.as_ref()
+                && search_forget_derived_rebuild_pending(conn)?
+            {
+                hits = filter_hits_to_existing_canonical_messages(conn, hits)?;
+            }
+        }
         if remote_source_filter_is_post_applied(&filters.source_filter) {
             hits.retain(|hit| hit.origin_kind != crate::sources::provenance::LOCAL_SOURCE_ID);
         }
-        postprocess_hits_page_core(hits, query, &filters.session_paths, limit, offset)
+        Ok(postprocess_hits_page_core(
+            hits,
+            query,
+            &filters.session_paths,
+            limit,
+            offset,
+        ))
     }
 
     /// Search with automatic wildcard fallback for sparse results.

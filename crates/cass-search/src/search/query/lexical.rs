@@ -47,6 +47,12 @@ use super::types::{
 };
 use super::types::{FieldMask, SearchFilters, SearchHit, execute_query_with_bounded_exact_count};
 
+pub(in crate::search::query) struct FederatedTantivyPage {
+    pub(in crate::search::query) hits: Vec<SearchHit>,
+    pub(in crate::search::query) total_count: Option<usize>,
+    pub(in crate::search::query) saturated_shards: usize,
+}
+
 impl SearchClient {
     /// Project an engine-ranked candidate stream through the production CASS
     /// SQLite hydrator and result reducer.
@@ -919,9 +925,10 @@ impl SearchClient {
         filters: SearchFilters,
         limit: usize,
         field_mask: FieldMask,
-    ) -> Result<(Vec<SearchHit>, Option<usize>)> {
+    ) -> Result<FederatedTantivyPage> {
         let mut ranked_hits = Vec::new();
         let mut total_count = Some(0usize);
+        let mut saturated_shards = 0usize;
 
         for (shard_index, shard) in readers.iter().enumerate() {
             let (shard_hits, shard_total_count) = self.search_tantivy(
@@ -934,6 +941,9 @@ impl SearchClient {
                 0,
                 field_mask,
             )?;
+            if shard_hits.len() == limit {
+                saturated_shards = saturated_shards.saturating_add(1);
+            }
             total_count = match (total_count, shard_total_count) {
                 (Some(total), Some(shard_total)) => Some(total.saturating_add(shard_total)),
                 _ => None,
@@ -959,10 +969,15 @@ impl SearchClient {
             total_count,
             raw_hit_count,
             returned_hit_count = combined_hits.len(),
+            saturated_shards,
             merge_policy = "rrf_rank_then_stable_hit_key",
             "federated lexical search merged shard results"
         );
 
-        Ok((combined_hits, total_count))
+        Ok(FederatedTantivyPage {
+            hits: combined_hits,
+            total_count,
+            saturated_shards,
+        })
     }
 }

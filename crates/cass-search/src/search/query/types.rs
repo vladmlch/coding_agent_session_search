@@ -272,6 +272,24 @@ pub(in crate::search::query) fn no_limit_result_cap() -> usize {
 /// would race with every other parallel test that reads env, including
 /// the search-query pipeline tests that transitively hit
 /// `no_limit_result_cap()`).
+/// Next geometric refill window shared by the lexical and semantic lanes.
+/// The first deep fetch is exactly `3 * target_hits`; later attempts triple
+/// again (`9x`, `27x`, ...) and are clamped by the caller-selected hard
+/// ceiling. A return equal to `current_fetch_limit` means the ceiling has
+/// been reached and no further scan is useful.
+pub(in crate::search::query) fn next_iterative_refill_fetch_limit(
+    current_fetch_limit: usize,
+    target_hits: usize,
+    hard_fetch_limit: usize,
+) -> usize {
+    let first_deep_fetch = target_hits.saturating_mul(3).min(hard_fetch_limit);
+    if current_fetch_limit < first_deep_fetch {
+        first_deep_fetch
+    } else {
+        current_fetch_limit.saturating_mul(3).min(hard_fetch_limit)
+    }
+}
+
 pub(in crate::search::query) fn compute_no_limit_result_cap_from(
     cap_env: Option<String>,
     bytes_env: Option<String>,

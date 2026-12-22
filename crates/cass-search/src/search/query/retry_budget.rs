@@ -6,13 +6,11 @@
 
 use anyhow::Result;
 
-use super::{SearchClient, SearchHit};
+use super::SearchClient;
 
 /// A native lexical page is incomplete because its larger deduplication fetch
 /// exhausted fuel. Unlike `query_fuel_exhausted`, the lexical leg was not lost.
 pub const LEXICAL_RETRY_QUERY_FUEL_EXHAUSTED: &str = "dedup_retry_query_fuel_exhausted";
-
-type FetchedPage = (Vec<SearchHit>, Option<usize>);
 
 fn admit_retry<T>(attempt: Result<T>, retained_hits: usize) -> Result<Option<T>> {
     match attempt {
@@ -35,11 +33,11 @@ fn admit_retry<T>(attempt: Result<T>, retained_hits: usize) -> Result<Option<T>>
 }
 
 impl SearchClient {
-    pub(super) fn settle_lexical_retry(
+    pub(super) fn settle_lexical_retry<T>(
         &self,
-        attempt: Result<FetchedPage>,
+        attempt: Result<T>,
         retained_hits: usize,
-    ) -> Result<Option<FetchedPage>> {
+    ) -> Result<Option<T>> {
         let retry = admit_retry(attempt, retained_hits)?;
         if retry.is_none() {
             self.record_lexical_degrade_reason(Some(LEXICAL_RETRY_QUERY_FUEL_EXHAUSTED));
@@ -173,7 +171,10 @@ mod tests {
             *client.last_tantivy_total_count.lock().unwrap() = Some(206);
             assert!(
                 client
-                    .settle_lexical_retry(Err(error), hits.len())?
+                    .settle_lexical_retry::<(Vec<crate::search::query::SearchHit>, Option<usize>)>(
+                        Err(error),
+                        hits.len(),
+                    )?
                     .is_none()
             );
             assert_eq!(serde_json::to_value(&hits)?, before);

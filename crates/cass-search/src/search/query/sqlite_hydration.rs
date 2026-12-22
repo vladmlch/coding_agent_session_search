@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::SearchSqliteConnection;
+use super::types::SearchHit;
 use crate::franken_sync::compat::{ParamValue, RowExt};
 
 #[cfg(test)]
@@ -176,6 +177,126 @@ pub(in crate::search::query) const SQLITE_FTS5_POST_FILTER_SCAN_LIMIT: usize = 3
 pub(in crate::search::query) const SQLITE_MESSAGE_SCAN_FALLBACK_PAGE_ROWS: usize = 1_024;
 pub(in crate::search::query) const SEARCH_SQLITE_HYDRATION_CACHE_KIB: i64 = 4_096;
 pub(in crate::search::query) const SEMANTIC_EXACT_CHUNK_OVERFETCH_MULTIPLIER: usize = 4;
+
+/// Read the forget-derived debt marker through the search lane's own
+/// read-only connection. The canonical writer commits deletions before any
+/// Tantivy/vector rebuild, so search must treat this flag as a correctness
+/// input rather than as rebuild telemetry.
+pub(in crate::search::query) fn search_forget_derived_rebuild_pending(
+    conn: &SearchSqliteConnection,
+) -> Result<bool> {
+    let meta_tables = franken_query_map_collect_retry(
+        conn,
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta' LIMIT 1",
+        &[],
+        |row| row.get_typed::<i64>(0),
+    )?;
+    if meta_tables.is_empty() {
+        return Ok(false);
+    }
+    let rows = franken_query_map_collect_retry(
+        conn,
+        "SELECT value FROM meta WHERE key = 'forget_derived_rebuild_pending' LIMIT 1",
+        &[],
+        |row| row.get_typed::<String>(0),
+    )?;
+    Ok(!rows.is_empty())
+}
+
+/// Keep only hits whose `(conversation_id, message idx)` still exists in
+/// canonical SQLite. Derived indexes can lag a committed `cass forget`; while
+/// the rebuild marker is set, an unverifiable hit is not admissible evidence.
+pub(in crate::search::query) fn filter_hits_to_existing_canonical_messages(
+    conn: &SearchSqliteConnection,
+    hits: Vec<SearchHit>,
+) -> Result<Vec<SearchHit>> {
+    const PAIRS_PER_QUERY: usize = 512;
+    const CONVERSATIONS_PER_QUERY: usize = 768;
+    const REGION_DOC_BASE_I64: i64 =
+        crate::viewer_extensions::search_regions::REGION_DOC_BASE as i64;
+
+    let hit_message_idx = |hit: &SearchHit| {
+        hit.line_number
+            .and_then(|line| line.checked_sub(1))
+            .and_then(|line| i64::try_from(line).ok())
+    };
+    let needed: HashSet<(i64, i64)> = hits
+        .iter()
+        .filter_map(|hit| {
+            let conversation_id = hit.conversation_id?;
+            let message_idx = hit_message_idx(hit)?;
+            (message_idx < REGION_DOC_BASE_I64).then_some((conversation_id, message_idx))
+        })
+        .collect();
+    let synthetic_conversations: HashSet<i64> = hits
+        .iter()
+        .filter_map(|hit| {
+            let conversation_id = hit.conversation_id?;
+            let message_idx = hit_message_idx(hit)?;
+            (message_idx >= REGION_DOC_BASE_I64).then_some(conversation_id)
+        })
+        .collect();
+    if needed.is_empty() && synthetic_conversations.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let needed_vec: Vec<(i64, i64)> = needed.into_iter().collect();
+    let mut existing = HashSet::with_capacity(needed_vec.len());
+    for chunk in needed_vec.chunks(PAIRS_PER_QUERY) {
+        let mut sql = String::from("SELECT conversation_id, idx FROM messages WHERE ");
+        let mut params = Vec::with_capacity(chunk.len() * 2);
+        for (index, (conversation_id, message_idx)) in chunk.iter().enumerate() {
+            if index > 0 {
+                sql.push_str(" OR ");
+            }
+            sql.push_str("(conversation_id = ? AND idx = ?)");
+            params.push(ParamValue::from(*conversation_id));
+            params.push(ParamValue::from(*message_idx));
+        }
+        for pair in franken_query_map_collect_retry(conn, &sql, &params, |row| {
+            Ok((row.get_typed::<i64>(0)?, row.get_typed::<i64>(1)?))
+        })? {
+            existing.insert(pair);
+        }
+    }
+
+    let synthetic_vec: Vec<i64> = synthetic_conversations.into_iter().collect();
+    let mut existing_synthetic_conversations = HashSet::with_capacity(synthetic_vec.len());
+    for chunk in synthetic_vec.chunks(CONVERSATIONS_PER_QUERY) {
+        let mut sql = String::from("SELECT id FROM conversations WHERE id IN (");
+        let mut params = Vec::with_capacity(chunk.len());
+        for (index, conversation_id) in chunk.iter().enumerate() {
+            if index > 0 {
+                sql.push(',');
+            }
+            sql.push('?');
+            params.push(ParamValue::from(*conversation_id));
+        }
+        sql.push(')');
+        for conversation_id in
+            franken_query_map_collect_retry(conn, &sql, &params, |row| row.get_typed::<i64>(0))?
+        {
+            existing_synthetic_conversations.insert(conversation_id);
+        }
+    }
+
+    Ok(hits
+        .into_iter()
+        .filter(|hit| {
+            let Some(conversation_id) = hit.conversation_id else {
+                return false;
+            };
+            let Some(message_idx) = hit_message_idx(hit) else {
+                return false;
+            };
+            if message_idx >= REGION_DOC_BASE_I64 {
+                existing_synthetic_conversations.contains(&conversation_id)
+            } else {
+                existing.contains(&(conversation_id, message_idx))
+            }
+        })
+        .collect())
+}
 
 pub(in crate::search::query) fn open_search_hydration_sqlite(
     path: &Path,

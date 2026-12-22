@@ -1268,7 +1268,7 @@ impl SearchClient {
         if canonical.trim().is_empty() {
             return Ok((Vec::new(), None));
         }
-        loop {
+        'semantic_attempt: loop {
             let (
                 embedding,
                 candidate_context,
@@ -1363,11 +1363,17 @@ impl SearchClient {
             };
             let target_hits = limit.saturating_add(offset);
             let initial_fetch_limit = target_hits;
-            let fallback_fetch_limit = target_hits.saturating_mul(3);
+            let no_limit_cap = no_limit_result_cap();
+            let minimum_deep_fetch = target_hits.saturating_mul(3).min(no_limit_cap);
+            let hard_fetch_limit = target_hits
+                .saturating_mul(27)
+                .min(no_limit_cap)
+                .max(minimum_deep_fetch)
+                .max(1);
             let finalize_hits =
                 |results: &[VectorSearchResult]| -> Result<(usize, Vec<SearchHit>)> {
                     let hits = self.hydrate_semantic_hits(results, field_mask)?;
-                    Ok(self.postprocess_hits_page(hits, query, &filters, limit, offset))
+                    self.postprocess_hits_page(hits, query, &filters, limit, offset)
                 };
 
             let (results, retry_state, mut ann_stats) = self.search_semantic_candidates(
@@ -1384,42 +1390,55 @@ impl SearchClient {
             )?;
             if !self.semantic_context_matches(&context_token)? {
                 tracing::debug!(target: "coding_agent_search::search::query::semantic", "semantic context changed during candidate search; retrying");
-                continue;
+                continue 'semantic_attempt;
             }
             let (mut available_hits, mut paged_hits) = finalize_hits(&results)?;
 
-            let needs_retry = initial_fetch_limit < fallback_fetch_limit
-                && ((available_hits < target_hits && retry_state.has_more_candidates)
-                    || retry_state.exact_window_may_omit_competitor);
-
-            if needs_retry {
+            let mut retry_state = retry_state;
+            let mut current_fetch_limit = initial_fetch_limit;
+            while ((available_hits < target_hits && retry_state.has_more_candidates)
+                || retry_state.exact_window_may_omit_competitor)
+                && current_fetch_limit < hard_fetch_limit
+            {
+                let next_fetch_limit = super::types::next_iterative_refill_fetch_limit(
+                    current_fetch_limit,
+                    target_hits,
+                    hard_fetch_limit,
+                );
+                if next_fetch_limit == current_fetch_limit {
+                    break;
+                }
                 tracing::debug!(
                     target: "coding_agent_search::search::query::semantic",
                     query = canonical,
                     target_hits,
                     available_hits,
-                    initial_fetch_limit,
-                    fallback_fetch_limit,
-                    "retrying semantic fetch due to candidate-window shortfall"
+                    current_fetch_limit,
+                    next_fetch_limit,
+                    hard_fetch_limit,
+                    "refilling semantic fetch due to candidate-window shortfall"
                 );
-                let (retry_results, _, retry_ann_stats) = self.search_semantic_candidates(
-                    &candidate_context,
-                    &embedding,
-                    &filters,
-                    SemanticCandidateSearchRequest {
-                        fetch_limit: fallback_fetch_limit,
-                        approximate: effective_approximate,
-                        tier_mode: effective_tier_mode,
-                        in_memory_two_tier_index: in_memory_two_tier_index.as_ref(),
-                        ann_index: ann_index.as_ref(),
-                    },
-                )?;
+                let (retry_results, next_retry_state, retry_ann_stats) = self
+                    .search_semantic_candidates(
+                        &candidate_context,
+                        &embedding,
+                        &filters,
+                        SemanticCandidateSearchRequest {
+                            fetch_limit: next_fetch_limit,
+                            approximate: effective_approximate,
+                            tier_mode: effective_tier_mode,
+                            in_memory_two_tier_index: in_memory_two_tier_index.as_ref(),
+                            ann_index: ann_index.as_ref(),
+                        },
+                    )?;
                 if !self.semantic_context_matches(&context_token)? {
-                    tracing::debug!(target: "coding_agent_search::search::query::semantic", "semantic context changed during retry fetch; retrying");
-                    continue;
+                    tracing::debug!(target: "coding_agent_search::search::query::semantic", "semantic context changed during refill fetch; retrying");
+                    continue 'semantic_attempt;
                 }
                 (available_hits, paged_hits) = finalize_hits(&retry_results)?;
+                retry_state = next_retry_state;
                 ann_stats = retry_ann_stats;
+                current_fetch_limit = next_fetch_limit;
             }
 
             tracing::trace!(

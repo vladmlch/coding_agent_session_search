@@ -955,3 +955,148 @@ pub(super) fn make_test_hit(id: &str, score: f32) -> SearchHit {
         conversation_id: None,
     }
 }
+
+/// Semantic refill fixture whose highest-ranked vector rows are committed
+/// canonical ghosts. The vector artifact intentionally retains them, matching
+/// the interrupted post-forget rebuild shape CASS-051/CASS-050 must handle.
+pub(super) fn build_semantic_forget_refill_fixture(
+    ghost_count: usize,
+    survivor_count: usize,
+) -> Result<SemanticTestFixture> {
+    let dir = TempDir::new()?;
+    let db_path = dir.path().join("cass.db");
+    let storage = FrankenStorage::open(&db_path)?;
+
+    let agent = Agent {
+        id: None,
+        slug: "codex".into(),
+        name: "Codex".into(),
+        version: None,
+        kind: AgentKind::Cli,
+    };
+    let agent_id = storage.ensure_agent(&agent)?;
+    let workspace_path = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace_path)?;
+    let workspace_id = storage.ensure_workspace(&workspace_path, None)?;
+
+    let total_count = ghost_count + survivor_count;
+    let base_ts = 1_700_000_400_000_i64;
+    let mut source_paths = Vec::with_capacity(total_count);
+    let mut ghost_paths = Vec::with_capacity(ghost_count);
+    for idx in 0..total_count {
+        let ghost = idx < ghost_count;
+        let name = if ghost {
+            format!("ghost-{idx:03}.jsonl")
+        } else {
+            format!("survivor-{idx:03}.jsonl")
+        };
+        let source_path = dir.path().join(name);
+        let source_path_string = source_path.to_string_lossy().to_string();
+        source_paths.push(source_path_string.clone());
+        if ghost {
+            ghost_paths.push(source_path_string);
+        }
+        let content = if ghost {
+            format!("semantic refill ghost {idx}")
+        } else {
+            format!("semantic refill survivor {idx}")
+        };
+        let conversation = Conversation {
+            id: None,
+            agent_slug: agent.slug.clone(),
+            workspace: Some(workspace_path.clone()),
+            external_id: Some(format!("semantic-refill-{idx}")),
+            title: Some(format!("semantic refill {idx}")),
+            source_path,
+            started_at: Some(base_ts + idx as i64),
+            ended_at: Some(base_ts + idx as i64),
+            approx_tokens: Some(16),
+            metadata_json: json!({"fixture": "semantic_forget_refill"}),
+            messages: vec![Message {
+                id: None,
+                idx: 0,
+                role: MessageRole::User,
+                author: Some("user".into()),
+                created_at: Some(base_ts + idx as i64),
+                content,
+                extra_json: json!({}),
+                snippets: Vec::new(),
+            }],
+            source_id: crate::sources::provenance::LOCAL_SOURCE_ID.to_string(),
+            origin_host: None,
+        };
+        storage.insert_conversation_tree(agent_id, Some(workspace_id), &conversation)?;
+    }
+
+    let message_rows: Vec<(u64, i64)> = storage.raw().query_map_collect(
+        "SELECT m.id, COALESCE(m.created_at, c.started_at, 0)
+         FROM messages m
+         JOIN conversations c ON m.conversation_id = c.id
+         ORDER BY c.id",
+        &[],
+        |row: &crate::franken_sync::Row| {
+            let message_id: i64 = row.get_typed(0)?;
+            let created_at: i64 = row.get_typed(1)?;
+            Ok((u64::try_from(message_id).unwrap_or(u64::MAX), created_at))
+        },
+    )?;
+    assert_eq!(message_rows.len(), total_count);
+
+    let filter_maps = SemanticFilterMaps::from_storage(&storage)?;
+    let embedder = Arc::new(FixedTestEmbedder::new("test-fixed-2d", &[1.0, 0.0]));
+    let source_hash = crc32fast::hash(crate::sources::provenance::LOCAL_SOURCE_ID.as_bytes());
+    let vector_dir = dir.path().join("vector_index");
+    std::fs::create_dir_all(&vector_dir)?;
+    let vector_path = vector_dir.join("index-test-fixed-2d.fsvi");
+    let mut writer = VectorIndex::create_with_revision(
+        &vector_path,
+        embedder.id(),
+        "rev-1",
+        embedder.dimension(),
+        frankensearch::index::Quantization::F16,
+    )?;
+    let mut doc_ids = Vec::with_capacity(total_count);
+    for (idx, (message_id, created_at_ms)) in message_rows.iter().enumerate() {
+        let doc_id = SemanticDocId {
+            message_id: *message_id,
+            chunk_idx: 0,
+            agent_id: u32::try_from(agent_id)?,
+            workspace_id: u32::try_from(workspace_id)?,
+            source_id: source_hash,
+            role: ROLE_USER,
+            created_at_ms: *created_at_ms,
+            content_hash: None,
+        }
+        .to_doc_id_string();
+        doc_ids.push(doc_id.clone());
+        let vector = if idx < ghost_count {
+            [1.0_f32, 0.0_f32]
+        } else {
+            [0.5_f32, 0.5_f32]
+        };
+        writer.write_record(&doc_id, &vector)?;
+    }
+    writer.finish()?;
+    let artifact = SemanticIndexArtifact::open(&vector_path, None)?;
+
+    let ghost_glob = dir
+        .path()
+        .join("ghost-*.jsonl")
+        .to_string_lossy()
+        .to_string();
+    let deleted = storage.forget_conversations_by_source_glob(&ghost_glob, false)?;
+    assert_eq!(deleted.conversations_deleted, ghost_count);
+    assert!(storage.forget_derived_rebuild_pending()?);
+    storage.close()?;
+
+    let client = SearchClient::open(dir.path(), Some(&db_path))?.expect("db-backed client");
+    client.set_semantic_artifacts_context(embedder, vec![artifact], None, filter_maps, None)?;
+
+    Ok(SemanticTestFixture {
+        _dir: dir,
+        client,
+        doc_ids,
+        source_paths,
+        vector_dir,
+    })
+}

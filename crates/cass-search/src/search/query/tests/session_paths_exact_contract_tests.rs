@@ -1483,3 +1483,227 @@ fn compute_no_limit_result_cap_ignores_malformed_env() {
         assert!(cap <= NO_LIMIT_RESULT_MAX, "bad={bad:?} cap={cap}");
     }
 }
+
+#[test]
+fn iterative_refill_window_grows_geometrically_and_stops_at_hard_ceiling() {
+    let next = super::super::types::next_iterative_refill_fetch_limit;
+    assert_eq!(next(2, 1, 27), 3);
+    assert_eq!(next(3, 1, 27), 9);
+    assert_eq!(next(9, 1, 27), 27);
+    assert_eq!(next(27, 1, 27), 27);
+    assert_eq!(next(2, 1, 8), 3);
+    assert_eq!(next(3, 1, 8), 8);
+    assert_eq!(next(8, 1, 8), 8);
+    assert_eq!(next(usize::MAX / 2, 1, usize::MAX), usize::MAX);
+}
+
+#[test]
+fn federated_postfilter_refill_uses_per_shard_saturation_not_global_capacity() -> Result<()> {
+    use crate::franken_sync::compat::ConnectionExt;
+
+    fn seed_canonical_hit(
+        storage: &crate::storage::sqlite::FrankenStorage,
+        conversation_id: i64,
+        source_path: &Path,
+        content: &str,
+        timestamp: i64,
+    ) -> Result<()> {
+        let source_path = source_path.to_string_lossy().into_owned();
+        storage.raw().execute_compat(
+            "INSERT INTO conversations(                 id, agent_id, source_id, title, source_path, started_at, ended_at, metadata_json             ) VALUES (?1, 1, 'local', ?2, ?3, ?4, ?4, '{}')",
+            &[
+                ParamValue::from(conversation_id),
+                ParamValue::from(format!("federated refill {conversation_id}")),
+                ParamValue::from(source_path),
+                ParamValue::from(timestamp),
+            ],
+        )?;
+        storage.raw().execute_compat(
+            "INSERT INTO messages(conversation_id, idx, role, created_at, content, extra_json)              VALUES (?1, 0, 'user', ?2, ?3, '{}')",
+            &[
+                ParamValue::from(conversation_id),
+                ParamValue::from(timestamp),
+                ParamValue::from(content),
+            ],
+        )?;
+        Ok(())
+    }
+
+    let root = TempDir::new()?;
+    let db_path = root.path().join("cass.db");
+    let shard_a_path = root.path().join("shard-a-index");
+    let shard_b_path = root.path().join("shard-b-index");
+    let storage = crate::storage::sqlite::FrankenStorage::open(&db_path)?;
+    storage.ensure_agent(&crate::model::types::Agent {
+        id: None,
+        slug: "codex".into(),
+        name: "Codex".into(),
+        version: None,
+        kind: crate::model::types::AgentKind::Cli,
+    })?;
+
+    let conversation = |external_id: &str,
+                        source_path: std::path::PathBuf,
+                        content: String,
+                        timestamp: i64| NormalizedConversation {
+        agent_slug: "codex".into(),
+        external_id: Some(external_id.into()),
+        title: Some(format!("federated refill {external_id}")),
+        workspace: Some(std::path::PathBuf::from("/ws")),
+        source_path,
+        started_at: Some(timestamp),
+        ended_at: Some(timestamp),
+        metadata: json!({}),
+        messages: vec![NormalizedMessage {
+            idx: 0,
+            role: "user".into(),
+            author: None,
+            created_at: Some(timestamp),
+            content,
+            extra: json!({}),
+            snippets: vec![],
+            invocations: Vec::new(),
+        }],
+    };
+
+    let mut shard_a = TantivyIndex::open_or_create(&shard_a_path)?;
+    let ghost_content =
+        "fedrefillneedle fedrefillneedle fedrefillneedle heavily ranked forgotten".to_string();
+    let mut next_conversation_id = 1_i64;
+    for index in 0..9 {
+        let source_path = root
+            .path()
+            .join(format!("federated-distractor-{index}.jsonl"));
+        let timestamp = 1_700_000_300_000 + index;
+        seed_canonical_hit(
+            &storage,
+            next_conversation_id,
+            &source_path,
+            &ghost_content,
+            timestamp,
+        )?;
+        shard_a.add_conversation_with_id(
+            &conversation(
+                &format!("distractor-{index}"),
+                source_path,
+                ghost_content.clone(),
+                timestamp,
+            ),
+            Some(next_conversation_id),
+        )?;
+        next_conversation_id += 1;
+    }
+    for index in 0..3 {
+        let source_path = root
+            .path()
+            .join(format!("federated-deep-survivor-{index}.jsonl"));
+        let timestamp = 1_700_000_300_100 + index;
+        let content = format!(
+            "fedrefillneedle deep shard survivor {index} {}",
+            "lengthnormalizer ".repeat(500)
+        );
+        seed_canonical_hit(
+            &storage,
+            next_conversation_id,
+            &source_path,
+            &content,
+            timestamp,
+        )?;
+        shard_a.add_conversation_with_id(
+            &conversation(
+                &format!("deep-survivor-{index}"),
+                source_path,
+                content,
+                timestamp,
+            ),
+            Some(next_conversation_id),
+        )?;
+        next_conversation_id += 1;
+    }
+    shard_a.commit()?;
+    drop(shard_a);
+
+    let sparse_path = root.path().join("federated-sparse-shard-survivor.jsonl");
+    let sparse_timestamp = 1_700_000_300_200_i64;
+    let sparse_content = "fedrefillneedle sparse shard survivor".to_string();
+    seed_canonical_hit(
+        &storage,
+        next_conversation_id,
+        &sparse_path,
+        &sparse_content,
+        sparse_timestamp,
+    )?;
+    let mut shard_b = TantivyIndex::open_or_create(&shard_b_path)?;
+    shard_b.add_conversation_with_id(
+        &conversation(
+            "sparse-shard-survivor",
+            sparse_path,
+            sparse_content,
+            sparse_timestamp,
+        ),
+        Some(next_conversation_id),
+    )?;
+    shard_b.commit()?;
+    drop(shard_b);
+
+    let forgotten_glob = root
+        .path()
+        .join("federated-distractor-*.jsonl")
+        .to_string_lossy()
+        .into_owned();
+    let forgotten = storage.forget_conversations_by_source_glob(&forgotten_glob, false)?;
+    assert_eq!(forgotten.conversations_deleted, 9);
+    assert!(storage.forget_derived_rebuild_pending()?);
+
+    let reader_a = crate::search::quill_bridge::open_cass_reader(&shard_a_path)?;
+    let reader_b = crate::search::quill_bridge::open_cass_reader(&shard_b_path)?;
+    let fields = crate::search::quill_bridge::QuillCassFields::compiled();
+    let client = SearchClient::from_opened_lexical_index(
+        crate::search::tantivy::OpenedLexicalIndex {
+            path: root.path().join("federated-in-memory-bundle"),
+            reader: None,
+            federated_readers: Some(vec![(reader_a, fields), (reader_b, fields)]),
+        },
+        Some(&db_path),
+        SearchClientOptions {
+            enable_reload: false,
+            enable_warm: false,
+            strict_read_only: false,
+        },
+    )?
+    .expect("federated client");
+    assert!(client.has_tantivy());
+
+    // No session/remote-source filter is active: this is the CASS-049 shape.
+    // Shard A saturates the initial 6-row window with canonical forget ghosts
+    // while sparse shard B contributes one hit. Even the first 9-row refill
+    // is all ghosts, so success requires the iterative 27-row window. The old
+    // global `returned == limit * shards` heuristic sees only the sparse hit
+    // and stops; per-shard saturation must scan deeper and find A's
+    // lower-ranked canonical survivors.
+    let hits = client.search(
+        "fedrefillneedle",
+        SearchFilters::default(),
+        3,
+        0,
+        FieldMask::FULL,
+    )?;
+
+    assert_eq!(hits.len(), 3, "{hits:#?}");
+    assert!(
+        hits.iter()
+            .any(|hit| hit.content.contains("deep shard survivor")),
+        "the refill must reach the saturated shard's deeper canonical survivors: {hits:#?}"
+    );
+    assert!(
+        hits.iter()
+            .any(|hit| hit.content.contains("sparse shard survivor")),
+        "the sparse shard's hit must remain in the merged page: {hits:#?}"
+    );
+    assert!(
+        hits.iter().all(|hit| !hit.content.contains("forgotten")),
+        "forgotten rows must be stripped before pagination: {hits:#?}"
+    );
+    storage.close()?;
+    Ok(())
+}

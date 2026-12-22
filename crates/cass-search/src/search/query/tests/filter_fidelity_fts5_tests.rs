@@ -1432,3 +1432,139 @@ fn search_sqlite_fts5_returns_empty_when_sqlite_is_unavailable() {
         .expect("an absent optional SQLite backend stays non-fatal");
     assert!(browse.is_empty());
 }
+
+#[test]
+fn forget_derived_pending_strips_stale_lexical_ghosts_until_marker_clears() -> Result<()> {
+    let dir = TempDir::new()?;
+    let db_path = dir.path().join("cass.db");
+    let storage = FrankenStorage::open(&db_path)?;
+    let workspace_id = storage.ensure_workspace(dir.path(), None)?;
+    let agent = Agent {
+        id: None,
+        slug: "codex".into(),
+        name: "Codex".into(),
+        version: None,
+        kind: AgentKind::Cli,
+    };
+    let agent_id = storage.ensure_agent(&agent)?;
+
+    let make_conversation = |external_id: &str, name: &str, content: &str| Conversation {
+        id: None,
+        agent_slug: "codex".into(),
+        workspace: Some(dir.path().to_path_buf()),
+        external_id: Some(external_id.into()),
+        title: Some(format!("forget filter {external_id}")),
+        source_path: dir.path().join(name),
+        started_at: Some(1_700_000_200_000),
+        ended_at: Some(1_700_000_200_000),
+        approx_tokens: Some(8),
+        metadata_json: json!({}),
+        messages: vec![Message {
+            id: None,
+            idx: 0,
+            role: MessageRole::User,
+            author: Some("user".into()),
+            created_at: Some(1_700_000_200_000),
+            content: content.into(),
+            extra_json: json!({}),
+            snippets: Vec::new(),
+        }],
+        source_id: crate::sources::provenance::LOCAL_SOURCE_ID.to_string(),
+        origin_host: None,
+    };
+    let survivor = make_conversation(
+        "survivor",
+        "survivor.jsonl",
+        "sharedforgetneedle canonical survivor",
+    );
+    let forgotten = make_conversation(
+        "forgotten",
+        "forgotten.jsonl",
+        "sharedforgetneedle forgotten ghost",
+    );
+    let survivor_outcome =
+        storage.insert_conversation_tree(agent_id, Some(workspace_id), &survivor)?;
+    let forgotten_outcome =
+        storage.insert_conversation_tree(agent_id, Some(workspace_id), &forgotten)?;
+
+    let index_path = dir.path().join("search-index");
+    let mut index = TantivyIndex::open_or_create(&index_path)?;
+    let normalized = |conversation: &Conversation| NormalizedConversation {
+        agent_slug: conversation.agent_slug.clone(),
+        external_id: conversation.external_id.clone(),
+        title: conversation.title.clone(),
+        workspace: conversation.workspace.clone(),
+        source_path: conversation.source_path.clone(),
+        started_at: conversation.started_at,
+        ended_at: conversation.ended_at,
+        metadata: json!({}),
+        messages: conversation
+            .messages
+            .iter()
+            .map(|message| NormalizedMessage {
+                idx: message.idx,
+                role: "user".into(),
+                author: message.author.clone(),
+                created_at: message.created_at,
+                content: message.content.clone(),
+                extra: json!({}),
+                snippets: vec![],
+                invocations: Vec::new(),
+            })
+            .collect(),
+    };
+    index.add_conversation_with_id(
+        &normalized(&survivor),
+        Some(survivor_outcome.conversation_id),
+    )?;
+    index.add_conversation_with_id(
+        &normalized(&forgotten),
+        Some(forgotten_outcome.conversation_id),
+    )?;
+    index.commit()?;
+    drop(index);
+
+    let client = SearchClient::open(&index_path, Some(&db_path))?.expect("search client");
+    let baseline = client.search(
+        "sharedforgetneedle",
+        SearchFilters::default(),
+        10,
+        0,
+        FieldMask::FULL,
+    )?;
+    assert_eq!(baseline.len(), 2);
+
+    let forgotten_source = forgotten.source_path.to_string_lossy().to_string();
+    let forgotten_delete = storage.forget_conversations_by_source_glob(&forgotten_source, false)?;
+    assert_eq!(forgotten_delete.conversations_deleted, 1);
+    assert!(storage.forget_derived_rebuild_pending()?);
+
+    let filtered = client.search(
+        "sharedforgetneedle",
+        SearchFilters::default(),
+        10,
+        0,
+        FieldMask::FULL,
+    )?;
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(
+        filtered[0].conversation_id,
+        Some(survivor_outcome.conversation_id)
+    );
+    assert!(filtered[0].content.contains("canonical survivor"));
+
+    // Production clears this marker only after the derived rebuild publishes.
+    // Clearing it here without rebuilding intentionally proves the inverse of
+    // the admission guard: the legacy fast path is exactly what resumes.
+    storage.clear_forget_derived_rebuild_pending()?;
+    let fast_path = client.search(
+        "sharedforgetneedle",
+        SearchFilters::default(),
+        10,
+        0,
+        FieldMask::FULL,
+    )?;
+    assert_eq!(fast_path.len(), 2);
+    storage.close()?;
+    Ok(())
+}

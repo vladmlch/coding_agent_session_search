@@ -1379,3 +1379,31 @@ fn gh395_browse_by_date_snippet_only_uses_full_content_for_hit_identity() -> Res
 
     Ok(())
 }
+
+#[test]
+fn semantic_forget_ghosts_are_suppressed_and_refill_passes_three_x() -> Result<()> {
+    let fixture = build_semantic_forget_refill_fixture(20, 2)?;
+    let (hits, ann_stats) = fixture.client.search_semantic(
+        "semantic refill query",
+        SearchFilters::default(),
+        2,
+        0,
+        FieldMask::FULL,
+        false,
+    )?;
+
+    assert!(ann_stats.is_none(), "exact semantic refill uses no ANN");
+    assert_eq!(hits.len(), 2);
+    assert!(
+        hits.iter().all(
+            |hit| hit.content.contains("canonical semantic refill survivor")
+                || hit.content.contains("semantic refill survivor")
+        ),
+        "every returned hit must be a canonical survivor: {hits:#?}"
+    );
+    assert!(
+        hits.iter().all(|hit| !hit.content.contains("ghost")),
+        "forgotten vector rows must never survive canonical filtering: {hits:#?}"
+    );
+    Ok(())
+}
