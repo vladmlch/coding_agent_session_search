@@ -649,10 +649,12 @@ pub(in crate::indexer) use lexical_policy::{
     BOOTSTRAP_LARGE_INCREMENTAL_MISSING_WATERMARK_REASON,
     DEFERRED_LARGE_INCREMENTAL_LEXICAL_REPAIR_REASON, matching_lexical_rebuild_state_status,
     nonresumable_pending_lexical_rebuild_status_from_readonly_db, parse_process_index_write_bytes,
-    process_index_write_bytes, producer_state_transition_is_work,
+    producer_state_transition_is_work,
     readonly_rebuild_needs_archive_recovery, select_lexical_population_strategy,
     should_probe_live_tantivy_docs_for_post_full_scan_skip,
 };
+#[cfg(all(test, target_os = "linux"))]
+pub(in crate::indexer) use lexical_policy::process_index_write_bytes;
 #[cfg(test)]
 pub(in crate::indexer) use lexical_publish_ops::{
     LEXICAL_TERMINAL_FAILPOINT, LexicalPublishRenameSite, RESUME_RECONCILE_SLACK_DOCS,
