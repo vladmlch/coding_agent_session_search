@@ -143,7 +143,7 @@ connection (see [`RESILIENCE_TEST_MATRIX.md`](RESILIENCE_TEST_MATRIX.md)).
 
 - **Home:** `src/sources/config.rs`, `src/sources/config_validation.rs`,
   `src/sources/provenance.rs`, `src/source_onboarding.rs`, and the source
-  checks in `src/doctor.rs`.
+  checks in `crates/cass-doctor/src/doctor.rs`.
 - **Happy:** configured local source → healthy; consistent mirror → no gap;
   a legacy `type = "ssh"` entry reports `kind: legacy-remote`,
   `supported: false`.

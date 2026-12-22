@@ -13,6 +13,10 @@ pub(crate) mod view_export;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use cass_doctor::test_support::*;
+
 #[allow(unused_imports)]
 pub(crate) use {
     admin_cmds::*, diagnostics::*, doctor_run::*, followup_view::*, index_cmd::*, introspect::*,

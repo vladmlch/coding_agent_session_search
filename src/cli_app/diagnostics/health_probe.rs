@@ -542,7 +542,7 @@ pub(crate) fn run_health(
 }
 
 #[allow(unused_imports)]
-pub(crate) use crate::lib_doctor::health_probe::{
+pub(crate) use crate::lib_doctor::{
     DoctorFtsTableState, is_fsqlite_runtime_lock_sidecar, probe_doctor_fts_table,
     rebuild_tantivy_from_db, wait_with_progress,
 };

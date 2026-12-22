@@ -149,7 +149,7 @@ pub(crate) fn is_robot_mode(command: &Commands, cli: &Cli) -> bool {
 }
 
 #[allow(unused_imports)]
-pub(crate) use crate::lib_doctor::robot_output::apply_wrap;
+pub(crate) use crate::lib_doctor::apply_wrap;
 
 pub(crate) fn lowercase_with_map(text: &str) -> (String, Vec<usize>, Vec<(usize, usize)>) {
     let mut lower = String::with_capacity(text.len());
@@ -903,7 +903,7 @@ pub(crate) fn print_robot_docs(topic: RobotTopic, wrap: WrapConfig) -> CliResult
             "`--keep-indexed-data` if you only want to block future indexing.".to_string(),
             "Exclusions apply to future local scans, archive mirror scans, and watch mode.".to_string(),
         ],
-        RobotTopic::Doctor => crate::doctor_robot_docs::doctor_robot_docs_body()
+        RobotTopic::Doctor => cass_doctor::doctor_robot_docs_body()
             .lines()
             .map(|s| s.to_string())
             .collect(),

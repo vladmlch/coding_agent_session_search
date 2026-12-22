@@ -39,7 +39,7 @@ use tracing::{info, warn};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 #[allow(unused_imports)]
-pub(crate) use crate::lib_doctor::state_meta::DEFAULT_STALE_THRESHOLD_SECS;
+pub(crate) use crate::lib_doctor::DEFAULT_STALE_THRESHOLD_SECS;
 
 pub(crate) const CONTRACT_VERSION: &str = "2";
 pub(crate) const DEFAULT_PACK_FRESHNESS_WINDOW_SECONDS: i64 = 30 * 24 * 60 * 60;

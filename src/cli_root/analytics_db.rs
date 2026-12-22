@@ -61,7 +61,7 @@ pub(crate) fn analytics_db_path(
 }
 
 #[allow(unused_imports)]
-pub(crate) use crate::lib_doctor::read_db::{
+pub(crate) use crate::lib_doctor::{
     close_franken_cli_owner_read_db, close_franken_cli_read_db,
     close_franken_cli_read_db_without_checkpoint, fts_messages_integrity_cli_error,
     open_franken_cli_owner_read_db, open_franken_cli_read_db,

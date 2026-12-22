@@ -138,6 +138,12 @@ def source_identity(path):
         return "viewer_bridge", "canonical"
     if normalized.endswith("crates/cass-indexer/src/lib.rs"):
         return "indexer", "canonical"
+    if normalized.endswith("crates/cass-archive/src/lib.rs"):
+        return "archive", "canonical"
+    if normalized.endswith("crates/cass-daemon/src/lib.rs"):
+        return "daemon", "canonical"
+    if normalized.endswith("crates/cass-doctor/src/lib.rs"):
+        return "doctor", "canonical"
     if normalized == "src/lib.rs":
         return None, "ambiguous"
     if re.search(r"(?:^|/)crates/[^/]+/src/lib\.rs$", normalized):
@@ -170,6 +176,12 @@ def exe_identity(exe):
         return "viewer_bridge"
     if base.startswith("cass_indexer-"):
         return "indexer"
+    if base.startswith("cass_archive-"):
+        return "archive"
+    if base.startswith("cass_daemon-"):
+        return "daemon"
+    if base.startswith("cass_doctor-"):
+        return "doctor"
     return None
 
 try:
@@ -227,7 +239,7 @@ for line in lines:
 if current is not None:
     blocks.append(current)
 
-required = ["root", "model", "connectors", "storage", "support", "viewer_extensions", "search", "pages", "export", "viewer_bridge", "indexer"]
+required = ["root", "model", "connectors", "storage", "support", "viewer_extensions", "search", "pages", "export", "viewer_bridge", "indexer", "archive", "daemon", "doctor"]
 seen = {name: [] for name in required}
 for block in blocks:
     if block["identity"] in seen:
@@ -248,7 +260,7 @@ if errors:
     for error in errors:
         print(f"gate: {error}", file=sys.stderr)
     sys.exit(1)
-print("WORKSPACE_LIBS=root,model,connectors,storage,support,viewer_extensions,search,pages,export,viewer_bridge,indexer")
+print("WORKSPACE_LIBS=root,model,connectors,storage,support,viewer_extensions,search,pages,export,viewer_bridge,indexer,archive,daemon,doctor")
 PY
 }
 
@@ -622,6 +634,16 @@ collect_ubs_default_filesets() {
     local path
     local -a raw_src=() raw_prod=() raw_info=()
     local -A pure_test_src=(
+        ["crates/cass-archive/src/logical_archive/chunked_tests.rs"]=1
+        ["crates/cass-archive/src/logical_archive/codec_tests.rs"]=1
+        ["crates/cass-archive/src/logical_archive/conversation_extract_cli_tests.rs"]=1
+        ["crates/cass-archive/src/logical_archive/conversation_extract_tests.rs"]=1
+        ["crates/cass-archive/src/logical_archive/export_tests.rs"]=1
+        ["crates/cass-archive/src/logical_archive/extract_tests.rs"]=1
+        ["crates/cass-archive/src/logical_archive/import_tests.rs"]=1
+        ["crates/cass-archive/src/logical_archive/pinned_import_tests.rs"]=1
+        ["crates/cass-archive/src/logical_archive/streaming_tests.rs"]=1
+        ["crates/cass-archive/src/logical_archive/v2_export_tests.rs"]=1
         ["crates/cass-connectors/src/connectors/codex/source_budget/coverage_tests.rs"]=1
         ["crates/cass-connectors/src/connectors/codex/source_budget/empty_source/tests.rs"]=1
         ["crates/cass-connectors/src/connectors/codex/source_budget/limit_tests.rs"]=1
@@ -629,6 +651,20 @@ collect_ubs_default_filesets() {
         ["crates/cass-connectors/src/connectors/codex/source_budget/recovery/resume_tests.rs"]=1
         ["crates/cass-connectors/src/connectors/codex/source_budget/recovery/tests.rs"]=1
         ["crates/cass-connectors/src/connectors/codex/source_budget/tests.rs"]=1
+        ["crates/cass-daemon/src/daemon/client/exchange/tests.rs"]=1
+        ["crates/cass-daemon/src/daemon/core/inference/ownership_tests.rs"]=1
+        ["crates/cass-daemon/src/daemon/core/startup_integration.rs"]=1
+        ["crates/cass-daemon/src/daemon/models/slot/acquisition_tests.rs"]=1
+        ["crates/cass-daemon/src/daemon/models/test_support.rs"]=1
+        ["crates/cass-daemon/src/daemon/worker/existing_index/main_coverage/tests.rs"]=1
+        ["crates/cass-daemon/src/daemon/worker/existing_index/tests.rs"]=1
+        ["crates/cass-doctor/src/doctor_backup_restore_tests.rs"]=1
+        ["crates/cass-doctor/src/doctor_candidate_wal_tests.rs"]=1
+        ["crates/cass-doctor/src/doctor_chokepoint/tests.rs"]=1
+        ["crates/cass-doctor/src/doctor_recover/tests.rs"]=1
+        ["crates/cass-doctor/src/lib_doctor/backups/doc1_tests.rs"]=1
+        ["crates/cass-doctor/src/lib_doctor/cleanup_target_safety_tests.rs"]=1
+        ["crates/cass-doctor/src/lib_doctor/path_safety_tests.rs"]=1
         ["crates/cass-indexer/src/indexer/gh473_tests.rs"]=1
         ["crates/cass-indexer/src/indexer/gh494_tests.rs"]=1
         ["crates/cass-indexer/src/indexer/lexical_generation/cleanup_tests.rs"]=1

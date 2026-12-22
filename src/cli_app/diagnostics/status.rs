@@ -39,7 +39,7 @@ use tracing::{info, warn};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 #[allow(unused_imports)]
-pub(crate) use crate::lib_doctor::diagnostics_status::{
+pub(crate) use crate::lib_doctor::{
     diagnostics_connector_paths, gather_projection_signals_from_state,
     probe_daemon_runtime_for_diagnostics,
 };

@@ -70,7 +70,7 @@ pub(crate) fn conversation_view_to_raw_messages(
 }
 
 #[allow(unused_imports)]
-pub(crate) use crate::lib_doctor::provenance::{
+pub(crate) use crate::lib_doctor::{
     canonical_followup_source_id, followup_source_is_local, normalized_provenance_origin_host,
     normalized_provenance_origin_kind, normalized_provenance_source_id,
 };

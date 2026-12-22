@@ -251,7 +251,7 @@ fn pass4_lib_dispatch_routes_through_doctor_chokepoint_apis() {
         "crate::doctor_runs::find_latest_run",
         "crate::doctor_runs::RunId",
         "crate::doctor_undo::undo_run",
-        "crate::doctor_robot_docs::doctor_robot_docs_body",
+        "cass_doctor::doctor_robot_docs_body",
         "RobotTopic::Doctor",
     ] {
         assert!(

@@ -452,7 +452,7 @@ pub enum RobotTopic {
     Wrap,
     Sources,
     /// `cass doctor` agent handbook (added in world-class-doctor pass-2).
-    /// Body lives in `src/doctor_robot_docs.rs`.
+    /// Body lives in `crates/cass-doctor/src/doctor_robot_docs.rs`.
     Doctor,
     /// Canonical recovery + workflow recipes from the 2026-06-08 fleet report
     /// (bead .11.3). Body lives in `src/recipes_robot_docs.rs`.

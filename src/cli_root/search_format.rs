@@ -628,7 +628,7 @@ pub(crate) fn apply_content_truncation(
 
 /// Clamp hits to an approximate token budget (4 chars ≈ 1 token). Returns (hits, `est_tokens`, clamped?)
 #[allow(unused_imports)]
-pub(crate) use crate::lib_doctor::robot_output::{
+pub(crate) use crate::lib_doctor::{
     encode_structured_value, output_structured_value, robot_format_from_env,
 };
 

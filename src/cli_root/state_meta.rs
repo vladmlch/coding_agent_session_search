@@ -1,3 +1,4 @@
+use cass_storage::storage::sqlite::open_and_locks::StateDbIntegrity;
 #[allow(unused_imports)]
 use crate::franken_sync::compat::{
     ConnectionExt, OpenFlags as FrankenOpenFlags, RowExt,
@@ -39,7 +40,7 @@ use tracing::{info, warn};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 #[allow(unused_imports)]
-pub(crate) use crate::lib_doctor::state_meta::{
+pub(crate) use crate::lib_doctor::{
     cass_not_initialized, cass_not_initialized_explanation,
     cass_not_initialized_recommended_action, lexical_manifest_indexed_doc_count,
     state_db_count_json, state_meta_json, state_meta_json_for_health, state_meta_json_for_status,

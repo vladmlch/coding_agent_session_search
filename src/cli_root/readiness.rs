@@ -39,7 +39,14 @@ use tracing::{info, warn};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 #[allow(unused_imports)]
-pub(crate) use crate::lib_doctor::readiness::*;
+pub(crate) use crate::lib_doctor::{
+    ReadinessCommandRecommendation, build_truth_table_for_data_dir, build_truth_table_from_state,
+    cass_dataset_command, print_human_readiness_section, readiness_command_recommendation,
+    readiness_recommended_commands, semantic_recommended_action, shell_quote_arg,
+};
+
+#[cfg(test)]
+use cass_doctor::test_support::{lexical_readiness_from_state, semantic_readiness_from_state};
 
 #[cfg(test)]
 mod readiness_projection_tests {

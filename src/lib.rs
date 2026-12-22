@@ -29,18 +29,10 @@ pub use cass_viewer_extensions::viewer_extensions;
 
 #[cfg(unix)]
 pub use cass_daemon::daemon;
-pub mod doctor;
-#[cfg(test)]
-mod doctor_candidate_wal_tests;
-pub(crate) mod doctor_chokepoint;
-pub mod doctor_recover;
-pub(crate) mod doctor_robot_docs;
-pub(crate) mod doctor_runs;
-pub(crate) mod doctor_undo;
+pub use cass_doctor::{doctor, doctor_recover};
 mod followup_coordinates;
 mod index_result;
 pub(crate) mod recipes_robot_docs;
-pub(crate) mod recovery_support_bundle;
 mod timeline_json;
 
 /// Shut down synchronous bridge runtimes cached on the calling thread.
@@ -69,7 +61,8 @@ pub fn ensure_runtime_hooks_registered() {
 
 pub(crate) mod cli_app;
 pub(crate) mod cli_root;
-pub(crate) mod lib_doctor;
+#[allow(unused_imports)]
+pub(crate) use cass_doctor::lib_doctor;
 
 #[allow(unused_imports)]
 use crate::franken_sync::compat::{

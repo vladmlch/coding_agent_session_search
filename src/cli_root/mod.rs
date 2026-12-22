@@ -4,12 +4,8 @@ pub(crate) mod cli_types;
 pub(crate) mod commands;
 pub(crate) mod dispatch;
 pub(crate) mod dispatch_pages_doctor;
-pub(crate) mod doctor_contracts;
 pub(crate) mod doctor_forensics;
 pub(crate) mod doctor_inventory_types;
-pub(crate) mod doctor_policy;
-pub(crate) mod doctor_storage_pressure;
-pub(crate) mod doctor_taxonomy;
 pub(crate) mod entry;
 pub(crate) mod maintenance_cmds;
 pub(crate) mod normalize_args;
@@ -41,8 +37,7 @@ mod search_self_heal_tests;
 #[allow(unused_imports)]
 pub(crate) use self::{
     analytics_db::*, chatgpt_import::*, cli_types::*, commands::*, dispatch::*,
-    dispatch_pages_doctor::*, doctor_contracts::*, doctor_forensics::*, doctor_inventory_types::*,
-    doctor_policy::*, doctor_storage_pressure::*, doctor_taxonomy::*, entry::*,
+    dispatch_pages_doctor::*, doctor_forensics::*, doctor_inventory_types::*, entry::*,
     maintenance_cmds::*, normalize_args::*, normalize_prepasses::*, pack_cmd::*, pack_fields::*,
     parse_recovery::*, readiness::*, robot_docs::*, search_exec::*, search_exec_present::*,
     search_filters::*, search_format::*, search_robot_output::*, search_self_heal::*,

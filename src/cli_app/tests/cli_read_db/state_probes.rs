@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
+use cass_storage::storage::sqlite::open_and_locks::StateDbIntegrity;
 
 #[test]
 fn state_meta_surfaces_pending_fallback_fts_repair_additively() {

@@ -339,7 +339,7 @@ name.
 ### Robot-docs topic modules
 
 - `src/recipes_robot_docs.rs` — recipes naming removed commands/flags.
-- `src/doctor_robot_docs.rs` — doctor topic text for removed surfaces.
+- `crates/cass-doctor/src/doctor_robot_docs.rs` — doctor topic text for removed surfaces.
 
 ### TUI
 

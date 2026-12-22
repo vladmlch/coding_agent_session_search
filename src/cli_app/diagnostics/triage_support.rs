@@ -645,7 +645,7 @@ pub(crate) fn run_triage(
 /// `coding_agent_session_search-6f1lm`; the `.13.3` contract). Composes the
 /// canonical readiness, next-command, source-doctor, quarantine, and
 /// root-cause contracts — verbatim — into one share-safe
-/// bundle via [`crate::recovery_support_bundle::build_support_bundle`], so the
+/// bundle via [`cass_doctor::build_support_bundle`], so the
 /// bundle can never contradict the matching robot JSON.
 ///
 /// Redaction is share-safe by default (raw payloads suppressed, content
@@ -662,7 +662,10 @@ pub(crate) fn run_support_bundle(
     include_full_paths: bool,
     include_raw_evidence: bool,
 ) -> CliResult<()> {
-    use crate::recovery_support_bundle as rsb;
+    use cass_doctor::{
+        ExecutionMode, SourceProvenance, SupportBundleInputs, build_support_bundle,
+        default_redaction_policy,
+    };
 
     let data_dir = resolve_data_dir(data_dir_override, db_override.as_ref());
     let db_path = db_override.unwrap_or_else(|| data_dir.join("agent_search.db"));
@@ -689,7 +692,7 @@ pub(crate) fn run_support_bundle(
     // Local source provenance: a single read-only "local" observation derived
     // from the live truth table — this surface performs no remote probe, so it
     // only records local facts the bundle gathered.
-    let source_provenance = rsb::SourceProvenance {
+    let source_provenance = SourceProvenance {
         source_id: "local".to_string(),
         cass_present: true,
         cass_current: true,
@@ -704,7 +707,7 @@ pub(crate) fn run_support_bundle(
 
     // Share-safe default; the opt-in flags relax it and are recorded in the
     // bundle's redaction report.
-    let mut policy = rsb::default_redaction_policy();
+    let mut policy = default_redaction_policy();
     if include_full_paths {
         policy.allow_full_paths = true;
     }
@@ -712,7 +715,7 @@ pub(crate) fn run_support_bundle(
         policy.private_text = crate::search::incident_redaction::PrivateTextPolicy::RawOptIn;
     }
 
-    let inputs = rsb::SupportBundleInputs {
+    let inputs = SupportBundleInputs {
         bundle_id: format!("support-bundle-{generated_at_ms}"),
         cass_version: env!("CARGO_PKG_VERSION").to_string(),
         // Single local host/source: identity fields are multi-source
@@ -733,7 +736,7 @@ pub(crate) fn run_support_bundle(
         proof_logs: Vec::new(),
     };
 
-    let bundle = rsb::build_support_bundle(inputs, policy, rsb::ExecutionMode::Live);
+    let bundle = build_support_bundle(inputs, policy, ExecutionMode::Live);
 
     let structured_format = output_format.or_else(robot_format_from_env).map(|fmt| {
         if matches!(fmt, RobotFormat::Sessions) {
