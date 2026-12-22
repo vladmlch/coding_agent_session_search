@@ -238,6 +238,13 @@ fn augment_modern_codex_reader(
         .enumerate()
         .map(|(index, message)| (modern_codex_raw_signature(&message.extra), index))
         .collect();
+    // `idx` is a compacted transcript position, not evidence about this raw
+    // rollout. Keep a parallel raw-line position for every message the second
+    // pass can tie to a record. Recovered messages receive their line number
+    // before ordering, so a synthetic zero can never beat an existing record
+    // on a timestamp tie; when both records belong to this rollout their raw
+    // order is authoritative even if one timestamp is absent.
+    let mut raw_record_positions = vec![None::<usize>; conversation.messages.len()];
     let mut added = false;
     let mut line = String::new();
     let mut bytes_read = 0_u64;
@@ -296,6 +303,8 @@ fn augment_modern_codex_reader(
             continue;
         };
         let message_signature = modern_codex_message_signature(&message);
+        let mut message = message;
+        message.idx = i64::try_from(line_no).unwrap_or(i64::MAX);
         let existing_index = message_indices_by_raw_entry
             .get(&raw_signature)
             .copied()
@@ -323,11 +332,17 @@ fn augment_modern_codex_reader(
                 );
             }
             message_indices_by_raw_entry.insert(raw_signature, existing_index);
+            if let Some(position) = raw_record_positions.get_mut(existing_index)
+                && position.is_none_or(|position| line_no < position)
+            {
+                *position = Some(line_no);
+            }
             continue;
         }
 
         let message_index = conversation.messages.len();
         conversation.messages.push(message);
+        raw_record_positions.push(Some(line_no));
         let stored = &conversation.messages[message_index];
         message_indices_by_signature.insert(message_signature, message_index);
         message_indices_by_call_id
@@ -337,11 +352,31 @@ fn augment_modern_codex_reader(
     }
 
     if added {
-        conversation.messages.sort_by(|left, right| {
+        let mut order = (0..conversation.messages.len()).collect::<Vec<_>>();
+        order.sort_by(|left_index, right_index| {
+            let left = &conversation.messages[*left_index];
+            let right = &conversation.messages[*right_index];
+            if let (Some(left_position), Some(right_position)) = (
+                raw_record_positions[*left_index],
+                raw_record_positions[*right_index],
+            ) {
+                return left_position.cmp(&right_position);
+            }
             left.created_at
                 .cmp(&right.created_at)
                 .then_with(|| left.idx.cmp(&right.idx))
+                .then_with(|| left_index.cmp(right_index))
         });
+        let mut message_slots = conversation
+            .messages
+            .drain(..)
+            .map(Some)
+            .collect::<Vec<_>>();
+        conversation.messages.extend(order.into_iter().map(|index| {
+            message_slots[index]
+                .take()
+                .expect("each message permutation index is consumed once")
+        }));
         reindex_messages(&mut conversation.messages);
     }
     Ok(bytes_read)
@@ -939,6 +974,17 @@ mod tests {
         }))
     }
 
+    fn transcript_message_record(content: &str, timestamp: Option<&str>) -> Value {
+        let mut record = serde_json::json!({
+            "type": "response_item",
+            "payload": {"type": "message", "role": "user", "content": content}
+        });
+        if let Some(timestamp) = timestamp {
+            record["timestamp"] = Value::String(timestamp.to_string());
+        }
+        record
+    }
+
     fn conversation_at(path: &std::path::Path) -> NormalizedConversation {
         NormalizedConversation {
             agent_slug: "codex".to_string(),
@@ -1159,6 +1205,78 @@ mod tests {
         assert_eq!(canonical.extra, serde_json::json!({"compacted": true}));
         assert_eq!(canonical.created_at, candidate.created_at);
         assert!(!merge_modern_codex_tool_call(&mut canonical, &candidate));
+    }
+
+    #[test]
+    fn augmentation_preserves_raw_order_for_equal_timestamps_and_insertions() -> Result<()> {
+        let first = transcript_message_record("first", Some("2026-06-28T10:00:05.000Z"));
+        let inserted = transcript_message_record("inserted", Some("2026-06-28T10:00:05.000Z"));
+        let third = transcript_message_record("third", Some("2026-06-28T10:00:05.000Z"));
+        let mut conversation = conversation_at(std::path::Path::new("rollout-order.jsonl"));
+        for (idx, raw) in [(1, &first), (2, &third)] {
+            let mut existing = modern_codex_message(raw).expect("fixture message");
+            existing.idx = idx;
+            conversation.messages.push(existing);
+        }
+        let bytes = [&first, &inserted, &third]
+            .into_iter()
+            .map(|record| serde_json::to_string(record).expect("fixture JSON"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        augment_modern_codex_reader(
+            &mut conversation,
+            None,
+            &mut io::Cursor::new(format!("{bytes}\n")),
+        )?;
+        assert_eq!(
+            conversation
+                .messages
+                .iter()
+                .map(|message| message.content.as_str())
+                .collect::<Vec<_>>(),
+            vec!["first", "inserted", "third"],
+            "a recovered equal-timestamp record must keep its raw stream position"
+        );
+        assert_eq!(
+            conversation
+                .messages
+                .iter()
+                .map(|message| message.idx)
+                .collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn augmentation_keeps_none_timestamp_in_raw_stream_position() -> Result<()> {
+        let first = transcript_message_record("timestamped-first", Some("2026-06-28T10:00:05.000Z"));
+        let without_timestamp = transcript_message_record("raw-second-without-timestamp", None);
+        let mut conversation = conversation_at(std::path::Path::new("rollout-none-order.jsonl"));
+        let mut existing = modern_codex_message(&first).expect("fixture message");
+        existing.idx = 7;
+        conversation.messages.push(existing);
+        let bytes = [&first, &without_timestamp]
+            .into_iter()
+            .map(|record| serde_json::to_string(record).expect("fixture JSON"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        augment_modern_codex_reader(
+            &mut conversation,
+            None,
+            &mut io::Cursor::new(format!("{bytes}\n")),
+        )?;
+        assert_eq!(
+            conversation
+                .messages
+                .iter()
+                .map(|message| message.content.as_str())
+                .collect::<Vec<_>>(),
+            vec!["timestamped-first", "raw-second-without-timestamp"],
+            "a missing timestamp must not jump ahead of the raw record that precedes it"
+        );
+        assert_eq!(conversation.messages[1].created_at, None);
+        Ok(())
     }
 
     #[test]
