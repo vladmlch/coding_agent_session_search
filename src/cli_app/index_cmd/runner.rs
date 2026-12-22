@@ -269,6 +269,57 @@ pub(crate) fn store_index_idempotency_result(
     Ok(())
 }
 
+fn watch_once_idempotency_scope(paths: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
+    let mut scope: Vec<(PathBuf, PathBuf)> = paths
+        .iter()
+        .map(|requested| {
+            (
+                crate::normalize_path_identity(requested),
+                requested.clone(),
+            )
+        })
+        .collect();
+    scope.sort();
+    scope.dedup();
+    scope
+}
+
+#[allow(clippy::too_many_arguments)]
+fn index_idempotency_params_hash(
+    full: bool,
+    force_rebuild: bool,
+    watch: bool,
+    watch_once_paths: Option<&[PathBuf]>,
+    semantic: bool,
+    build_hnsw: bool,
+    embedder: &str,
+    robot_trace_ingest: bool,
+    data_dir: &Path,
+    rebuild_profile: indexer::LexicalRebuildProfile,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    full.hash(&mut hasher);
+    force_rebuild.hash(&mut hasher);
+    watch.hash(&mut hasher);
+    semantic.hash(&mut hasher);
+    build_hnsw.hash(&mut hasher);
+    embedder.hash(&mut hasher);
+    robot_trace_ingest.hash(&mut hasher);
+    format!("{}", data_dir.display()).hash(&mut hasher);
+    // Only a non-default profile enters the hash, so keys cached before
+    // --rebuild-profile existed keep matching their default-profile runs.
+    if rebuild_profile != indexer::LexicalRebuildProfile::Default {
+        rebuild_profile.as_str().hash(&mut hasher);
+    }
+    if let Some(paths) = watch_once_paths {
+        true.hash(&mut hasher);
+        watch_once_idempotency_scope(paths).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_index_with_data(
     db_override: Option<PathBuf>,
@@ -349,26 +400,20 @@ pub(crate) fn run_index_with_data(
     let indexing_exclusion_notice = active_indexing_exclusion_notice();
     let legacy_remote_notice = legacy_remote_source_notice();
 
+    let watch_once_paths = resolve_watch_once_paths(watch, watch_once);
     // Generate params hash for idempotency validation
-    let params_hash = {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        full.hash(&mut hasher);
-        force_rebuild.hash(&mut hasher);
-        watch.hash(&mut hasher);
-        semantic.hash(&mut hasher);
-        build_hnsw.hash(&mut hasher);
-        embedder.hash(&mut hasher);
-        robot_trace_ingest.hash(&mut hasher);
-        format!("{}", data_dir.display()).hash(&mut hasher);
-        // Only a non-default profile enters the hash, so keys cached before
-        // --rebuild-profile existed keep matching their default-profile runs.
-        let rebuild_profile = indexer::lexical_rebuild_profile();
-        if rebuild_profile != indexer::LexicalRebuildProfile::Default {
-            rebuild_profile.as_str().hash(&mut hasher);
-        }
-        hasher.finish()
-    };
+    let params_hash = index_idempotency_params_hash(
+        full,
+        force_rebuild,
+        watch,
+        watch_once_paths.as_deref(),
+        semantic,
+        build_hnsw,
+        &embedder,
+        robot_trace_ingest,
+        &data_dir,
+        indexer::lexical_rebuild_profile(),
+    );
 
     // Check for cached idempotency result
     if let Some(key) = &idempotency_key {
@@ -408,7 +453,6 @@ pub(crate) fn run_index_with_data(
         }
     }
 
-    let watch_once_paths = resolve_watch_once_paths(watch, watch_once);
     let entrypoint = index_entrypoint_diagnostics(
         full,
         force_rebuild,
@@ -1413,5 +1457,90 @@ pub(crate) fn emit_indexing_exclusion_notice(
         for command in &notice.reenable_commands {
             eprintln!("  {command}");
         }
+    }
+}
+
+#[cfg(test)]
+mod idempotency_params_tests {
+    use super::*;
+
+    fn hash_for(watch_once_paths: Option<&[PathBuf]>) -> u64 {
+        index_idempotency_params_hash(
+            false,
+            false,
+            false,
+            watch_once_paths,
+            false,
+            false,
+            "hash",
+            false,
+            Path::new("/tmp/cass-idempotency-test"),
+            crate::indexer::LexicalRebuildProfile::Default,
+        )
+    }
+
+    #[test]
+    fn idempotency_hash_preserves_legacy_unscoped_keys() {
+        use std::hash::{Hash, Hasher};
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        false.hash(&mut hasher);
+        false.hash(&mut hasher);
+        false.hash(&mut hasher);
+        false.hash(&mut hasher);
+        false.hash(&mut hasher);
+        "hash".hash(&mut hasher);
+        false.hash(&mut hasher);
+        format!("{}", Path::new("/tmp/cass-idempotency-test").display()).hash(&mut hasher);
+
+        assert_eq!(hasher.finish(), hash_for(None));
+    }
+
+    #[test]
+    fn idempotency_hash_separates_watch_once_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.jsonl");
+        let second = dir.path().join("second.jsonl");
+        std::fs::write(&first, "first").unwrap();
+        std::fs::write(&second, "second").unwrap();
+
+        let unscoped = hash_for(None);
+        let first_hash = hash_for(Some(std::slice::from_ref(&first)));
+        let second_hash = hash_for(Some(std::slice::from_ref(&second)));
+
+        assert_ne!(unscoped, first_hash);
+        assert_ne!(unscoped, second_hash);
+        assert_ne!(first_hash, second_hash);
+    }
+
+    #[test]
+    fn idempotency_hash_normalizes_watch_once_order_and_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.jsonl");
+        let second = dir.path().join("second.jsonl");
+        std::fs::write(&first, "first").unwrap();
+        std::fs::write(&second, "second").unwrap();
+
+        let forward = [first.clone(), second.clone()];
+        let reordered = [second, first.clone(), first];
+        assert_eq!(
+            hash_for(Some(&forward)),
+            hash_for(Some(&reordered)),
+            "the effective targeted path set, not request ordering or duplicates, determines the hash"
+        );
+    }
+
+    #[test]
+    fn watch_once_scope_records_normalized_effective_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.jsonl");
+        std::fs::write(&target, "target").unwrap();
+        let nested_alias = dir.path().join("nested").join("..").join("target.jsonl");
+
+        let scope = watch_once_idempotency_scope(std::slice::from_ref(&nested_alias));
+
+        assert_eq!(scope.len(), 1);
+        assert_eq!(scope[0].0, crate::normalize_path_identity(&target));
+        assert_eq!(scope[0].1, nested_alias);
     }
 }
