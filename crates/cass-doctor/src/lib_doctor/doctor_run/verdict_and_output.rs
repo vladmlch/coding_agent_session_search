@@ -74,7 +74,7 @@ pub(crate) fn finalize_and_render_doctor_report(
         override_available,
         override_used,
         _doctor_lock_guard,
-        _doctor_db_open_bypass_guard,
+        _ordered_mutation_guards,
         operation_state,
         fix_can_mutate,
         not_initialized,

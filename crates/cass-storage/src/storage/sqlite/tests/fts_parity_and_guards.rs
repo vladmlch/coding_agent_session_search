@@ -2,6 +2,7 @@ use super::*;
 use crate::franken_sync::compat::{ConnectionExt as FrankenConnectionExt, RowExt as FrankenRowExt};
 use std::collections::HashSet;
 use std::fs;
+use std::path::Path;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
@@ -859,16 +860,41 @@ fn populated_fts_shadow_without_rowid_reload_errors_are_classified() {
 }
 
 #[test]
-fn doctor_mutation_open_guard_only_targets_canonical_archive_db() {
+fn doctor_mutation_open_guard_targets_every_archive_with_per_archive_paths() {
     let dir = TempDir::new().unwrap();
     let canonical = dir.path().join("agent_search.db");
     let scratch = dir.path().join("scratch.db");
+    let other = dir.path().join("other.db");
 
     assert_eq!(
         doctor_mutation_lock_path_for_db_open(&canonical),
         Some(dir.path().join("doctor/locks/doctor-repair.lock"))
     );
-    assert_eq!(doctor_mutation_lock_path_for_db_open(&scratch), None);
+    assert_eq!(
+        doctor_mutation_lock_path_for_db_open(Path::new(":memory:")),
+        None,
+        "in-memory SQLite archives have no filesystem lock domain"
+    );
+    let scratch_lock = doctor_mutation_lock_path_for_db_open(&scratch).unwrap();
+    let other_lock = doctor_mutation_lock_path_for_db_open(&other).unwrap();
+    assert_eq!(
+        doctor_mutation_lock_path_for_db_open(&scratch).as_ref(),
+        Some(&scratch_lock),
+        "custom archive lock paths are deterministic"
+    );
+    assert_ne!(
+        scratch_lock,
+        dir.path().join("doctor/locks/doctor-repair.lock")
+    );
+    assert_ne!(scratch_lock, other_lock);
+    assert!(
+        scratch_lock
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("doctor-repair-scratch-")),
+        "custom lock name should identify the archive stem: {}",
+        scratch_lock.display()
+    );
 }
 
 #[test]
@@ -957,8 +983,7 @@ fn doctor_storage_open_allows_current_doctor_process_probe() {
     write!(lock_file, "schema_version=1\npid={}\n", std::process::id()).unwrap();
     lock_file.sync_all().unwrap();
 
-    #[cfg(windows)]
-    let _bypass = enter_doctor_mutation_db_open_bypass();
+    let _bypass = enter_doctor_mutation_db_open_bypass(&db_path);
 
     let conn =
         open_franken_raw_readonly_connection_with_timeout(&db_path, Duration::from_millis(25))

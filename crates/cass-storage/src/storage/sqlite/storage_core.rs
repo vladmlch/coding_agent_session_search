@@ -8,10 +8,11 @@ use super::open::{
     initialize_schema_v1,
 };
 use super::open_and_locks::{
-    DOCTOR_MUTATION_DB_OPEN_LOCK_TIMEOUT, SchemaCheck, acquire_doctor_mutation_db_open_guard,
-    acquire_existing_doctor_mutation_db_open_guard, check_schema_compatibility,
-    open_archive_writer_connection_with_guard, retry_transient_storage_op, retryable_franken_error,
-    schema_check_error_requires_rebuild, sleep_with_franken_retry_backoff,
+    DOCTOR_MUTATION_DB_OPEN_LOCK_TIMEOUT, DoctorMutationDbOpenGuard, SchemaCheck,
+    acquire_doctor_mutation_db_open_guard, acquire_existing_doctor_mutation_db_open_guard,
+    check_schema_compatibility, open_archive_writer_connection_with_guard,
+    retry_transient_storage_op, retryable_franken_error, schema_check_error_requires_rebuild,
+    sleep_with_franken_retry_backoff,
 };
 use super::orphan_fk_cleanup::{
     ORPHAN_DIRECT_CHILD_TABLES, OrphanFkCleanupReport, collect_direct_orphan_id_page,
@@ -160,6 +161,13 @@ pub struct FrankenStorage {
     /// shared with every pool writer this connection spawns (see
     /// [`FtsShadowRunState`]).
     pub(super) fts_shadow_run: Arc<FtsShadowRunState>,
+    /// Shared doctor-mutation admission retained for the whole lifetime of a
+    /// write-capable archive handle. Declared after `conn` so struct drop order
+    /// closes SQLite before releasing the lock; explicit close methods likewise
+    /// finish rollback, checkpoint and connection teardown before this field is
+    /// dropped. Read-only handles leave it absent so ordinary readers do not
+    /// block an exclusive repair after their open-time admission check.
+    pub(super) _doctor_mutation_guard: Option<DoctorMutationDbOpenGuard>,
 }
 
 /// GH #413 follow-up (iify0): per-process state of the derived `fts_messages`
@@ -421,7 +429,13 @@ impl FrankenStorage {
             fts_messages_present_cache: AtomicI8::new(FTS_MESSAGES_PRESENT_UNKNOWN),
             fts_maintenance_heartbeat: parking_lot::Mutex::new(None),
             fts_shadow_run,
+            _doctor_mutation_guard: None,
         }
+    }
+
+    pub(super) fn retain_doctor_mutation_guard(mut self, guard: DoctorMutationDbOpenGuard) -> Self {
+        self._doctor_mutation_guard = Some(guard);
+        self
     }
 
     pub(super) fn apply_open_stage_busy_timeout(&self) {
@@ -463,7 +477,8 @@ impl FrankenStorage {
                     .with_context(|| "enabling foreign_keys before schema-v1 bootstrap")?;
                 #[cfg(debug_assertions)]
                 index_storage_open_rendezvous_for_test(path)?;
-                let storage = Self::new(conn, path.to_path_buf());
+                let storage =
+                    Self::new(conn, path.to_path_buf()).retain_doctor_mutation_guard(_doctor_guard);
                 storage.apply_open_stage_busy_timeout();
                 retry_transient_storage_op("run_migrations", || storage.run_migrations())?;
                 storage.apply_config()?;
@@ -474,7 +489,8 @@ impl FrankenStorage {
                     .with_context(|| format!("opening existing sqlite db at {}", path.display()))?;
                 #[cfg(debug_assertions)]
                 index_storage_open_rendezvous_for_test(path)?;
-                let storage = Self::new(conn, path.to_path_buf());
+                let storage =
+                    Self::new(conn, path.to_path_buf()).retain_doctor_mutation_guard(_doctor_guard);
                 storage.apply_open_stage_busy_timeout();
                 let version = storage.schema_version()?;
                 if version != CURRENT_SCHEMA_VERSION {
@@ -516,7 +532,8 @@ impl FrankenStorage {
                 path.display()
             )
         })?;
-        let storage = Self::new(conn, path.to_path_buf());
+        let storage =
+            Self::new(conn, path.to_path_buf()).retain_doctor_mutation_guard(_doctor_guard);
         storage.apply_open_stage_busy_timeout();
         storage.apply_config()?;
         Ok(storage)
@@ -547,7 +564,8 @@ impl FrankenStorage {
                     )
                 },
             )?;
-        let storage = Self::new(conn, path.to_path_buf());
+        let storage =
+            Self::new(conn, path.to_path_buf()).retain_doctor_mutation_guard(_doctor_guard);
         storage.apply_open_stage_busy_timeout();
         storage.apply_config()?;
         Ok(storage)
@@ -591,7 +609,8 @@ impl FrankenStorage {
             ensured_conversation_sources,
             ensured_daily_stats_keys,
             fts_shadow_run,
-        );
+        )
+        .retain_doctor_mutation_guard(_doctor_guard);
         storage.apply_config()?;
         // Canonical schema readiness does not imply an FTS shadow exists.
         Ok(storage)
@@ -898,7 +917,8 @@ impl FrankenStorage {
                     path.display()
                 )
             })?;
-        let storage = Self::new(conn, path.to_path_buf());
+        let storage =
+            Self::new(conn, path.to_path_buf()).retain_doctor_mutation_guard(_doctor_guard);
         storage.apply_readonly_config()?;
         Ok(storage)
     }

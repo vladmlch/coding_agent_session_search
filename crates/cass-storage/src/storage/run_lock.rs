@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -154,6 +155,89 @@ pub struct IndexRunBusy {
     pub lock_path: PathBuf,
 }
 
+fn reentrant_index_run_lock_depths() -> &'static Mutex<HashMap<(PathBuf, thread::ThreadId), usize>>
+{
+    static DEPTHS: OnceLock<Mutex<HashMap<(PathBuf, thread::ThreadId), usize>>> = OnceLock::new();
+    DEPTHS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn canonical_index_run_lock_path(lock_path: &Path) -> PathBuf {
+    crate::model::paths::normalize_path_identity(lock_path)
+}
+
+/// Thread-local proof that the current logical maintenance owner already
+/// holds this data directory's index-run lock. Doctor activates this scope
+/// only inside the real guard lifetime so a nested indexer rebuild can reuse
+/// the ownership instead of deadlocking against itself. The exemption is keyed
+/// by the entering thread as well as the lock path: unrelated threads in the
+/// same process still contend on the OS lock, and cross-process admission is
+/// unchanged.
+pub struct IndexRunLockReentrantScope {
+    lock_path: PathBuf,
+    thread_id: thread::ThreadId,
+}
+
+impl IndexRunLockReentrantScope {
+    fn enter_canonical(lock_path: PathBuf, thread_id: thread::ThreadId) -> Self {
+        let mut depths = reentrant_index_run_lock_depths()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *depths.entry((lock_path.clone(), thread_id)).or_insert(0) += 1;
+        Self {
+            lock_path,
+            thread_id,
+        }
+    }
+
+    pub fn enter(data_dir: &Path) -> Self {
+        let lock_path = canonical_index_run_lock_path(&index_run_lock_path(data_dir));
+        Self::enter_canonical(lock_path, thread::current().id())
+    }
+
+    /// Admit one worker thread that the owning operation deliberately spawned.
+    /// The returned registration is retained by the spawning thread until the
+    /// worker has joined, so the nested admission cannot outlive the logical
+    /// maintenance operation.
+    pub fn enter_thread(&self, thread_id: thread::ThreadId) -> Self {
+        Self::enter_canonical(self.lock_path.clone(), thread_id)
+    }
+}
+
+impl Drop for IndexRunLockReentrantScope {
+    fn drop(&mut self) {
+        let mut depths = reentrant_index_run_lock_depths()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let key = (self.lock_path.clone(), self.thread_id);
+        if let Some(depth) = depths.get_mut(&key) {
+            *depth = depth.saturating_sub(1);
+            if *depth == 0 {
+                depths.remove(&key);
+            }
+        }
+    }
+}
+
+fn reentrant_index_run_lock_depth(lock_path: &Path) -> usize {
+    reentrant_index_run_lock_depths()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&(
+            canonical_index_run_lock_path(lock_path),
+            thread::current().id(),
+        ))
+        .copied()
+        .unwrap_or(0)
+}
+
+fn index_run_metadata_io_lock() -> std::sync::MutexGuard<'static, ()> {
+    static IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    IO_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 pub fn acquire_archive_write_lease(db_path: &Path) -> Result<archive_lease::ArchiveWriteLease> {
     match archive_lease::ArchiveWriteLease::try_acquire(db_path).with_context(|| {
         format!(
@@ -212,14 +296,17 @@ pub fn acquire_index_run_lock_with_archive_admission(
     // `cass index` there got a generic error instead of the index-busy (exit 7)
     // contract that error_chain_indicates_active_cass_index keys on
     // (2l1b0.74). Same flock/LockFileEx lock, so fs2 holders still exclude it.
-    match file.try_lock() {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => {
-            return Err(IndexRunBusy { lock_path }.into());
-        }
-        Err(std::fs::TryLockError::Error(err)) => {
-            return Err(err)
-                .with_context(|| format!("acquiring index-run lock {}", lock_path.display()));
+    let reentrant = reentrant_index_run_lock_depth(&lock_path) > 0;
+    if !reentrant {
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(IndexRunBusy { lock_path }.into());
+            }
+            Err(std::fs::TryLockError::Error(err)) => {
+                return Err(err)
+                    .with_context(|| format!("acquiring index-run lock {}", lock_path.display()));
+            }
         }
     }
 
@@ -247,6 +334,8 @@ pub fn acquire_index_run_lock_with_archive_admission(
     let now_ms = FrankenStorage::now_millis();
     let mut guard = IndexRunLockGuard {
         file,
+        owns_os_lock: !reentrant,
+        metadata_owner: !reentrant,
         archive_write_lease,
         _path: lock_path,
         started_at_ms: now_ms,
@@ -272,7 +361,9 @@ pub fn acquire_index_run_lock_with_archive_admission(
         guard.started_at_ms,
         std::process::id()
     );
-    guard.write_metadata(mode)?;
+    if guard.metadata_owner {
+        guard.write_metadata(mode)?;
+    }
     Ok(guard)
 }
 
@@ -280,6 +371,8 @@ pub fn acquire_index_run_lock_with_archive_admission(
 pub struct IndexRunLockGuard {
     // Keep the file handle alive for the lifetime of the lock.
     pub file: File,
+    owns_os_lock: bool,
+    metadata_owner: bool,
     // The data-dir lock protects derived assets; this separate pathname lease
     // excludes writers using the same archive with another --data-dir. It is
     // declared last among lock handles so data-dir metadata is cleared first.
@@ -322,6 +415,10 @@ pub struct IndexRunLockGuard {
 
 impl Drop for IndexRunLockGuard {
     fn drop(&mut self) {
+        if !self.owns_os_lock {
+            return;
+        }
+        let _metadata_io = index_run_metadata_io_lock();
         let _ = self.file.set_len(0);
         let _ = self.file.rewind();
         let _ = self.file.flush();
@@ -369,6 +466,10 @@ impl IndexRunLockGuard {
         mode: SearchMaintenanceMode,
         phase: &str,
     ) -> Result<()> {
+        if !self.metadata_owner {
+            return Ok(());
+        }
+        let _metadata_io = index_run_metadata_io_lock();
         let _write_guard = self
             .metadata_write_lock
             .lock()
@@ -1091,6 +1192,7 @@ pub fn heartbeat_index_run_lock_with_lock_and_progress(
     metadata_write_lock: Option<&Arc<Mutex<()>>>,
     last_progress_at_ms: i64,
 ) -> Result<()> {
+    let _metadata_io = index_run_metadata_io_lock();
     let _write_guard = metadata_write_lock
         .map(|lock| {
             lock.lock()

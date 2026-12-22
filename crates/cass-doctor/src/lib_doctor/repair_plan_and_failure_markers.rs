@@ -786,12 +786,25 @@ pub(crate) fn doctor_file_mtime_age_ms(path: &Path, now_ms: i64) -> Option<u64> 
 /// without crashed-owner lock evidence is a deliberate fail-closed record of
 /// a completed-but-failed repair and continues to require
 /// `--allow-repeated-repair`.
+#[cfg(test)]
 pub(crate) fn doctor_self_heal_stale_repair_state(
     data_dir: &Path,
     repair_class: &str,
 ) -> Option<DoctorStaleSelfHealSummary> {
+    doctor_self_heal_stale_repair_state_for_db(
+        data_dir,
+        &data_dir.join("agent_search.db"),
+        repair_class,
+    )
+}
+
+pub(crate) fn doctor_self_heal_stale_repair_state_for_db(
+    data_dir: &Path,
+    db_path: &Path,
+    repair_class: &str,
+) -> Option<DoctorStaleSelfHealSummary> {
     let now_ms = doctor_now_ms();
-    let lock_path = doctor_mutation_lock_path(data_dir);
+    let lock_path = doctor_mutation_lock_path_for_db(db_path);
     if !lock_path.exists() {
         return None;
     }

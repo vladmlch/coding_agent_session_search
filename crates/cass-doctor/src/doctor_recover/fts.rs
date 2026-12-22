@@ -200,26 +200,47 @@ pub fn run_doctor_rebuild_canonical_fts(
         ));
     }
 
-    // GH #495: every mutating FTS repair shares the authoritative index-run
-    // lock with index/watch. This prevents residue cleanup from racing a
-    // watcher that still has the old virtual-table shape loaded.
-    let _mutation_guard = if dry_run {
+    // GH #495 / CASS-019: every mutating FTS repair shares the authoritative
+    // archive/index maintenance admission with index/watch and then enters
+    // this archive's doctor mutation lock. Both live through the repair so
+    // residue cleanup cannot race a watcher or another doctor owner.
+    let _ordered_mutation_guards = if dry_run {
         None
     } else {
         Some(
-            cass_indexer::indexer::acquire_search_maintenance_mutation_lock(
-                &data_dir,
-                &db_path,
-                cass_search::search::asset_state::SearchMaintenanceJobKind::LexicalRefresh,
-            )
-            .map_err(|err| {
-                storage_error(
-                    format!(
-                        "acquiring exclusive index-run lock for canonical FTS5 repair: {err:#}"
-                    ),
-                    Some("Stop the active cass index/watch process, then retry the repair."),
-                )
-            })?,
+            crate::lib_doctor::doctor_acquire_ordered_mutation_locks(&data_dir, &db_path)
+                .map_err(|err| {
+                    let message = match err {
+                        crate::lib_doctor::DoctorOrderedLockError::ArchiveMaintenance(err) => {
+                            format!(
+                                "acquiring exclusive archive/index maintenance lock for canonical FTS5 repair: {err:#}"
+                            )
+                        }
+                        crate::lib_doctor::DoctorOrderedLockError::Doctor(observation) => {
+                            format!(
+                                "acquiring doctor mutation lock for canonical FTS5 repair: {}",
+                                crate::lib_doctor::doctor_operation_owner_from_doctor_lock(
+                                    &data_dir,
+                                    &db_path,
+                                    &observation,
+                                )
+                                .map(|owner| {
+                                    if owner.evidence.is_empty() {
+                                        owner.next_action
+                                    } else {
+                                        owner.evidence.join("; ")
+                                    }
+                                })
+                                .unwrap_or_else(|| "doctor mutation lock is busy or unavailable".to_string())
+                            )
+                        }
+                    };
+                    storage_error(
+                        message,
+                        Some("Stop the active cass index/watch or doctor process, then retry the repair."),
+                    )
+                })?
+                .0,
         )
     };
 

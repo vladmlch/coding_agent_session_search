@@ -8,16 +8,17 @@ use crate::franken_sync::{
 };
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::thread;
 use std::time::{Duration, Instant};
 
 pub(super) const DOCTOR_MUTATION_DB_OPEN_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
-const DOCTOR_MUTATION_LOCK_MAX_METADATA_READ: u64 = 64 * 1024;
 
 static FRANKEN_RETRY_JITTER_STATE: AtomicU64 = AtomicU64::new(0x9e37_79b9_7f4a_7c15);
-static DOCTOR_MUTATION_DB_OPEN_BYPASS_DEPTH: AtomicUsize = AtomicUsize::new(0);
 pub(super) static MESSAGE_LOOKUP_TRACE_ENABLED: AtomicBool = AtomicBool::new(false);
 static MESSAGE_LOOKUP_EXACT_IDX_PROBES: AtomicU64 = AtomicU64::new(0);
 static MESSAGE_LOOKUP_BOUNDED_QUERIES: AtomicU64 = AtomicU64::new(0);
@@ -104,21 +105,75 @@ pub(super) fn record_message_lookup_full_scan_query(rows: usize) {
     }
 }
 
-pub struct DoctorMutationDbOpenBypassGuard;
+fn doctor_mutation_db_open_bypass_depths() -> &'static Mutex<HashMap<PathBuf, usize>> {
+    static DEPTHS: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
+    DEPTHS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Archive-scoped admission for database opens performed by the doctor
+/// operation that already owns the corresponding exclusive mutation lock.
+/// Indexer rebuilds fan out into worker threads that cannot receive Rust
+/// thread-local state, so this exemption is process-local but limited to one
+/// archive lock path and to the ordered doctor guard lifetime. Cross-process
+/// writers still contend on the real lock; unrelated archive paths are never
+/// exempted.
+pub struct DoctorMutationDbOpenBypassGuard {
+    key: Option<PathBuf>,
+}
 
 impl Drop for DoctorMutationDbOpenBypassGuard {
     fn drop(&mut self) {
-        DOCTOR_MUTATION_DB_OPEN_BYPASS_DEPTH.fetch_sub(1, Ordering::SeqCst);
+        let Some(key) = self.key.take() else {
+            return;
+        };
+        let mut depths = doctor_mutation_db_open_bypass_depths()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(depth) = depths.get_mut(&key) {
+            *depth = depth.saturating_sub(1);
+            if *depth == 0 {
+                depths.remove(&key);
+            }
+        }
     }
 }
 
-pub fn enter_doctor_mutation_db_open_bypass() -> DoctorMutationDbOpenBypassGuard {
-    DOCTOR_MUTATION_DB_OPEN_BYPASS_DEPTH.fetch_add(1, Ordering::SeqCst);
-    DoctorMutationDbOpenBypassGuard
+impl DoctorMutationDbOpenBypassGuard {
+    fn activate(key: Option<PathBuf>) -> Self {
+        if let Some(key) = &key {
+            let mut depths = doctor_mutation_db_open_bypass_depths()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *depths.entry(key.clone()).or_insert(0) += 1;
+        }
+        Self { key }
+    }
+
+    /// Admit one worker thread deliberately spawned by the doctor operation
+    /// that owns this bypass. The archive-scoped exemption already covers
+    /// indexer fan-out threads; this registration keeps the same RAII shape as
+    /// the index/archive admissions and is retained until that worker joins.
+    pub fn enter_thread(&self, _thread_id: thread::ThreadId) -> Self {
+        Self::activate(self.key.clone())
+    }
 }
 
-fn doctor_mutation_db_open_bypass_active() -> bool {
-    DOCTOR_MUTATION_DB_OPEN_BYPASS_DEPTH.load(Ordering::SeqCst) > 0
+pub fn enter_doctor_mutation_db_open_bypass(db_path: &Path) -> DoctorMutationDbOpenBypassGuard {
+    DoctorMutationDbOpenBypassGuard::activate(
+        doctor_mutation_lock_path_for_archive(db_path)
+            .map(|lock_path| crate::model::paths::normalize_path_identity(&lock_path)),
+    )
+}
+
+fn doctor_mutation_db_open_bypass_active(lock_path: &Path) -> bool {
+    let key = crate::model::paths::normalize_path_identity(lock_path);
+    doctor_mutation_db_open_bypass_depths()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&key)
+        .copied()
+        .unwrap_or(0)
+        > 0
 }
 
 fn next_franken_retry_jitter_ms(max_inclusive: u64) -> u64 {
@@ -164,20 +219,60 @@ impl Drop for DoctorMutationDbOpenGuard {
     }
 }
 
-pub(super) fn doctor_mutation_lock_path_for_db_open(db_path: &Path) -> Option<PathBuf> {
-    if db_path.file_name().and_then(|name| name.to_str()) != Some("agent_search.db") {
+/// Deterministic doctor-mutation lock path for one canonical archive.
+///
+/// The historical default archive keeps the operator-visible
+/// `doctor/locks/doctor-repair.lock` spelling. Other database names in the
+/// same directory receive a stable per-archive suffix; without that suffix a
+/// scratch `custom.db` either shared the default archive's lock domain or,
+/// worse, bypassed doctor coordination entirely. The full normalized archive
+/// path is hashed so two unrelated custom names cannot collide even when
+/// their sanitized stems do.
+pub fn doctor_mutation_lock_path_for_archive(db_path: &Path) -> Option<PathBuf> {
+    let raw_path = db_path.to_string_lossy();
+    if raw_path.is_empty()
+        || raw_path == ":memory:"
+        || (raw_path.starts_with("file:")
+            && (raw_path.starts_with("file::memory:") || raw_path.contains("mode=memory")))
+    {
         return None;
     }
-
-    Some(
-        db_path
-            .parent()?
-            .join("doctor")
-            .join("locks")
-            .join("doctor-repair.lock"),
-    )
+    let archive_path = crate::model::paths::normalize_path_identity(db_path);
+    let parent = archive_path.parent()?;
+    let file_name = archive_path.file_name()?.to_string_lossy();
+    let lock_name = if file_name == "agent_search.db" {
+        "doctor-repair.lock".to_string()
+    } else {
+        let stem = archive_path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("archive");
+        let mut sanitized = stem
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .take(40)
+            .collect::<String>();
+        if sanitized.is_empty() {
+            sanitized.push_str("archive");
+        }
+        let identity = archive_path.display().to_string();
+        let digest = blake3::hash(identity.as_bytes()).to_hex();
+        format!("doctor-repair-{sanitized}-{}.lock", &digest[..16])
+    };
+    Some(parent.join("doctor").join("locks").join(lock_name))
 }
 
+pub(super) fn doctor_mutation_lock_path_for_db_open(db_path: &Path) -> Option<PathBuf> {
+    doctor_mutation_lock_path_for_archive(db_path)
+}
+
+#[cfg(test)]
 pub(super) fn doctor_lock_metadata_pid_is_current_process(raw: &str) -> bool {
     raw.lines().any(|line| {
         let Some((key, value)) = line.split_once('=') else {
@@ -189,18 +284,6 @@ pub(super) fn doctor_lock_metadata_pid_is_current_process(raw: &str) -> bool {
                 .parse::<u32>()
                 .is_ok_and(|pid| pid == std::process::id())
     })
-}
-
-fn doctor_lock_file_pid_is_current_process(file: &fs::File) -> bool {
-    use std::io::Read as _;
-
-    let Ok(mut file) = file.try_clone() else {
-        return false;
-    };
-    let mut raw = String::new();
-    let _ = std::io::Read::take(&mut file, DOCTOR_MUTATION_LOCK_MAX_METADATA_READ)
-        .read_to_string(&mut raw);
-    doctor_lock_metadata_pid_is_current_process(&raw)
 }
 
 /// fs2 reports a contended try-lock as its `lock_contended_error()`:
@@ -219,7 +302,7 @@ pub(super) fn acquire_doctor_mutation_db_open_guard(
     let Some(lock_path) = doctor_mutation_lock_path_for_db_open(db_path) else {
         return Ok(DoctorMutationDbOpenGuard(None));
     };
-    if doctor_mutation_db_open_bypass_active() {
+    if doctor_mutation_db_open_bypass_active(&lock_path) {
         return Ok(DoctorMutationDbOpenGuard(None));
     }
 
@@ -249,10 +332,6 @@ pub(super) fn acquire_doctor_mutation_db_open_guard(
                     db_path.display()
                 )
             })?;
-
-        if doctor_lock_file_pid_is_current_process(&file) {
-            return Ok(DoctorMutationDbOpenGuard(None));
-        }
 
         match fs2::FileExt::try_lock_shared(&file) {
             Ok(()) => return Ok(DoctorMutationDbOpenGuard(Some(file))),
@@ -297,7 +376,7 @@ pub(super) fn acquire_existing_doctor_mutation_db_open_guard(
     let Some(lock_path) = doctor_mutation_lock_path_for_db_open(db_path) else {
         return Ok(DoctorMutationDbOpenGuard(None));
     };
-    if doctor_mutation_db_open_bypass_active() {
+    if doctor_mutation_db_open_bypass_active(&lock_path) {
         return Ok(DoctorMutationDbOpenGuard(None));
     }
 
@@ -436,7 +515,8 @@ pub fn open_current_schema_storage_with_timeout(
     let storage = FrankenStorage::new(
         open_index_schema_connection_with_timeout_and_guard(path, timeout, &_doctor_guard)?,
         path.to_path_buf(),
-    );
+    )
+    .retain_doctor_mutation_guard(_doctor_guard);
     storage.apply_open_stage_busy_timeout();
 
     let version = storage

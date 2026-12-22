@@ -49,6 +49,32 @@ use super::{
     DoctorRunState,
 };
 
+fn spawn_nested_indexer_worker<T, F>(
+    ordered_guards: Option<&DoctorOrderedMutationGuards>,
+    worker: F,
+) -> (
+    std::thread::JoinHandle<T>,
+    Option<DoctorNestedIndexerThreadAdmission>,
+)
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let (thread_id_tx, thread_id_rx) = std::sync::mpsc::channel();
+    let (start_tx, start_rx) = std::sync::mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let _ = thread_id_tx.send(std::thread::current().id());
+        let _ = start_rx.recv();
+        worker()
+    });
+    let admission = thread_id_rx.recv().ok().and_then(|thread_id| {
+        let admission = ordered_guards.map(|guards| guards.admit_nested_indexer_thread(thread_id));
+        let _ = start_tx.send(());
+        admission
+    });
+    (handle, admission)
+}
+
 #[allow(clippy::collapsible_if, clippy::collapsible_else_if)]
 pub(crate) fn execute_doctor_repairs_and_cleanup(
     state: DoctorRunState,
@@ -77,7 +103,7 @@ pub(crate) fn execute_doctor_repairs_and_cleanup(
         db_path,
         index_path,
         mut timing_spans,
-        maintenance_snapshot,
+        mut maintenance_snapshot,
         rebuild_active,
         cleanup_apply_requested,
         safe_auto_run_requested,
@@ -88,7 +114,7 @@ pub(crate) fn execute_doctor_repairs_and_cleanup(
         override_available,
         override_used,
         mut _doctor_lock_guard,
-        mut _doctor_db_open_bypass_guard,
+        mut _ordered_mutation_guards,
         mut operation_state,
         mutating_lock_acquired,
         mut fix_can_mutate,
@@ -226,13 +252,11 @@ pub(crate) fn execute_doctor_repairs_and_cleanup(
                         fix_applied: false,
                     });
                 } else {
-                    match doctor_acquire_mutation_lock(&data_dir, &db_path) {
-                        Ok((guard, observation)) => {
-                            _doctor_lock_guard = Some(guard);
-                            _doctor_db_open_bypass_guard = Some(
-                                cass_storage::storage::sqlite::enter_doctor_mutation_db_open_bypass(
-                                ),
-                            );
+                    let ordered_acquisition =
+                        doctor_acquire_ordered_mutation_locks(&data_dir, &db_path);
+                    let (lock_acquired, lock_error_reason) = match ordered_acquisition {
+                        Ok((guards, observation)) => {
+                            _ordered_mutation_guards = Some(guards);
                             operation_state = build_doctor_operation_state_report(
                                 &data_dir,
                                 &db_path,
@@ -240,61 +264,16 @@ pub(crate) fn execute_doctor_repairs_and_cleanup(
                                 &maintenance_snapshot,
                                 &observation,
                             );
-                            let lock_acquired = matches!(
-                                observation,
-                                DoctorMutationLockObservation::Acquired { .. }
-                            );
-                            if operation_state.mutating_doctor_allowed
-                                && lock_acquired
-                                && !repeat_repair_refused
-                            {
-                                fix_can_mutate = true;
-                                plan.apply_authorized = true;
-                                plan.will_mutate = plan.planned_action_count > 0;
-                                plan.approval_status = "matched".to_string();
-                                checks.push(DoctorCheck {
-                                    name: "repair_plan_approval".to_string(),
-                                    status: "pass".to_string(),
-                                    message: format!(
-                                        "Repair plan fingerprint matched and mutation lock was acquired: {}",
-                                        plan.plan_fingerprint
-                                    ),
-                                    fix_available: plan.planned_action_count > 0,
-                                    fix_applied: false,
-                                });
-                            } else {
-                                let reason = operation_state
-                                    .mutation_blocked_reason
-                                    .clone()
-                                    .unwrap_or_else(|| {
-                                        "doctor mutation lock was not acquired after plan revalidation"
-                                            .to_string()
-                                    });
-                                plan.apply_authorized = false;
-                                plan.will_mutate = false;
-                                plan.approval_status = "lock_uncertain".to_string();
-                                if !plan
-                                    .branchable_blocker_codes
-                                    .iter()
-                                    .any(|code| code == "lock-uncertain")
-                                {
-                                    plan.branchable_blocker_codes
-                                        .push("lock-uncertain".to_string());
-                                }
-                                plan.blocked_reasons
-                                    .push(format!("lock-uncertain: {reason}"));
-                                checks.push(DoctorCheck {
-                                    name: "repair_plan_approval".to_string(),
-                                    status: "fail".to_string(),
-                                    message: format!(
-                                        "Repair plan fingerprint matched, but apply was blocked before mutation: {reason}"
-                                    ),
-                                    fix_available: false,
-                                    fix_applied: false,
-                                });
-                            }
+                            (true, None)
                         }
-                        Err(observation) => {
+                        Err(DoctorOrderedLockError::ArchiveMaintenance(error)) => {
+                            maintenance_snapshot = probe_index_run_lock(&data_dir, &db_path, true);
+                            let observation = DoctorMutationLockObservation::Unavailable {
+                                path: doctor_mutation_lock_path_for_db(&db_path),
+                                reason: format!(
+                                    "archive/index maintenance lock could not be acquired before the doctor mutation lock: {error:#}"
+                                ),
+                            };
                             operation_state = build_doctor_operation_state_report(
                                 &data_dir,
                                 &db_path,
@@ -302,36 +281,82 @@ pub(crate) fn execute_doctor_repairs_and_cleanup(
                                 &maintenance_snapshot,
                                 &observation,
                             );
-                            let reason = operation_state
+                            (
+                                false,
+                                Some(format!(
+                                    "archive/index maintenance lock could not be acquired before the doctor mutation lock: {error:#}"
+                                )),
+                            )
+                        }
+                        Err(DoctorOrderedLockError::Doctor(observation)) => {
+                            operation_state = build_doctor_operation_state_report(
+                                &data_dir,
+                                &db_path,
+                                &index_path,
+                                &maintenance_snapshot,
+                                &observation,
+                            );
+                            (
+                                false,
+                                operation_state.mutation_blocked_reason.clone().or_else(|| {
+                                    Some(
+                                        "doctor mutation lock could not be acquired after plan revalidation"
+                                            .to_string(),
+                                    )
+                                }),
+                            )
+                        }
+                    };
+                    if operation_state.mutating_doctor_allowed
+                        && lock_acquired
+                        && !repeat_repair_refused
+                    {
+                        fix_can_mutate = true;
+                        plan.apply_authorized = true;
+                        plan.will_mutate = plan.planned_action_count > 0;
+                        plan.approval_status = "matched".to_string();
+                        checks.push(DoctorCheck {
+                            name: "repair_plan_approval".to_string(),
+                            status: "pass".to_string(),
+                            message: format!(
+                                "Repair plan fingerprint matched and the ordered archive/index plus doctor mutation locks were acquired: {}",
+                                plan.plan_fingerprint
+                            ),
+                            fix_available: plan.planned_action_count > 0,
+                            fix_applied: false,
+                        });
+                    } else {
+                        let reason = lock_error_reason.unwrap_or_else(|| {
+                            operation_state
                                 .mutation_blocked_reason
                                 .clone()
                                 .unwrap_or_else(|| {
-                                    "doctor mutation lock could not be acquired after plan revalidation"
+                                    "doctor mutation lock was not acquired after plan revalidation"
                                         .to_string()
-                                });
-                            plan.apply_authorized = false;
-                            plan.will_mutate = false;
-                            plan.approval_status = "lock_uncertain".to_string();
-                            if !plan
-                                .branchable_blocker_codes
-                                .iter()
-                                .any(|code| code == "lock-uncertain")
-                            {
-                                plan.branchable_blocker_codes
-                                    .push("lock-uncertain".to_string());
-                            }
-                            plan.blocked_reasons
-                                .push(format!("lock-uncertain: {reason}"));
-                            checks.push(DoctorCheck {
-                                name: "repair_plan_approval".to_string(),
-                                status: "fail".to_string(),
-                                message: format!(
-                                    "Repair plan fingerprint matched, but apply was blocked before mutation: {reason}"
-                                ),
-                                fix_available: false,
-                                fix_applied: false,
-                            });
+                                })
+                        });
+                        plan.apply_authorized = false;
+                        plan.will_mutate = false;
+                        plan.approval_status = "lock_uncertain".to_string();
+                        if !plan
+                            .branchable_blocker_codes
+                            .iter()
+                            .any(|code| code == "lock-uncertain")
+                        {
+                            plan.branchable_blocker_codes
+                                .push("lock-uncertain".to_string());
                         }
+                        plan.blocked_reasons
+                            .push(format!("lock-uncertain: {reason}"));
+                        checks.push(DoctorCheck {
+                            name: "repair_plan_approval".to_string(),
+                            status: "fail".to_string(),
+                            message: format!(
+                                "Repair plan fingerprint matched, but apply was blocked before mutation: {reason}"
+                            ),
+                            fix_available: false,
+                            fix_applied: false,
+                        });
                     }
                 }
             } else {
@@ -720,12 +745,15 @@ pub(crate) fn execute_doctor_repairs_and_cleanup(
 
         if rebuild_from_db {
             let total_convs = db_conversations.unwrap_or(0);
-            let rebuild_handle = std::thread::spawn({
-                let progress = progress.clone();
-                let db_path = db_path.clone();
-                let data_dir = data_dir.clone();
-                move || rebuild_tantivy_from_db(&db_path, &data_dir, total_convs, Some(progress))
-            });
+            let (rebuild_handle, _nested_indexer_admission) =
+                spawn_nested_indexer_worker(_ordered_mutation_guards.as_ref(), {
+                    let progress = progress.clone();
+                    let db_path = db_path.clone();
+                    let data_dir = data_dir.clone();
+                    move || {
+                        rebuild_tantivy_from_db(&db_path, &data_dir, total_convs, Some(progress))
+                    }
+                });
 
             let rebuild_result = wait_with_progress(
                 rebuild_handle,
@@ -864,17 +892,18 @@ pub(crate) fn execute_doctor_repairs_and_cleanup(
                     watch_interval_secs: 30,
                 };
 
-                let rebuild_handle = std::thread::spawn(move || {
-                    indexer::run_index(index_opts, None)
-                        .map(|_| 0usize)
-                        .map_err(|e| CliError {
-                            code: 5,
-                            kind: CliErrorKind::Doctor.kind_str(),
-                            message: format!("index rebuild failed: {e}"),
-                            hint: None,
-                            retryable: true,
-                        })
-                });
+                let (rebuild_handle, _nested_indexer_admission) =
+                    spawn_nested_indexer_worker(_ordered_mutation_guards.as_ref(), move || {
+                        indexer::run_index(index_opts, None)
+                            .map(|_| 0usize)
+                            .map_err(|e| CliError {
+                                code: 5,
+                                kind: CliErrorKind::Doctor.kind_str(),
+                                message: format!("index rebuild failed: {e}"),
+                                hint: None,
+                                retryable: true,
+                            })
+                    });
 
                 let rebuild_result = wait_with_progress(
                     rebuild_handle,
@@ -1108,7 +1137,7 @@ pub(crate) fn execute_doctor_repairs_and_cleanup(
         override_available,
         override_used,
         _doctor_lock_guard,
-        _doctor_db_open_bypass_guard,
+        _ordered_mutation_guards,
         operation_state,
         mutating_lock_acquired,
         fix_can_mutate,

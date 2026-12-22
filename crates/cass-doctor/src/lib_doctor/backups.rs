@@ -1323,9 +1323,30 @@ pub(crate) fn run_doctor_backup_restore_apply(
             }),
         );
     }
-    let (_lock_guard, lock_observation) = match doctor_acquire_mutation_lock(data_dir, db_path) {
+    // Restore replaces the live SQLite bundle. Enter the shared archive/index
+    // maintenance domain before the per-archive doctor lock and retain both
+    // through candidate validation, bundle replacement, checkpoint cleanup
+    // and receipt publication. This is the reverse of the storage writer's
+    // shared doctor-admission lock, so concurrent writers refuse cleanly
+    // instead of replacing or reading partial bundle components.
+    let (_ordered_locks, lock_observation) = match doctor_acquire_ordered_mutation_locks(
+        data_dir, db_path,
+    ) {
         Ok(lock) => lock,
-        Err(observation) => {
+        Err(DoctorOrderedLockError::ArchiveMaintenance(error)) => {
+            return doctor_restore_apply_payload_with_receipt(
+                data_dir,
+                backup_id,
+                serde_json::json!({
+                    "schema_version": 1,
+                    "status": "refused",
+                    "reason": "archive_maintenance_lock_unavailable",
+                    "lock_error": format!("{error:#}"),
+                    "backup_deleted": false,
+                }),
+            );
+        }
+        Err(DoctorOrderedLockError::Doctor(observation)) => {
             return doctor_restore_apply_payload_with_receipt(
                 data_dir,
                 backup_id,

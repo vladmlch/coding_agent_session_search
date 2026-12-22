@@ -10,14 +10,18 @@
 //! Different hard-link names and external replacement of a symlink or the
 //! sidecar itself are outside this lease's identity contract.
 
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::thread::{self, ThreadId};
 
 #[derive(Debug)]
 pub struct ArchiveWriteLease {
     _file: File,
     database_path: PathBuf,
+    owns_os_lock: bool,
 }
 
 impl Drop for ArchiveWriteLease {
@@ -26,6 +30,9 @@ impl Drop for ArchiveWriteLease {
         // file description. Closing this descriptor alone can leave the next
         // indexer blocked after its logical owner has finished. End ownership
         // explicitly, without truncating, unlinking or replacing the sidecar.
+        if !self.owns_os_lock {
+            return;
+        }
         if let Err(error) = self._file.unlock() {
             tracing::warn!(
                 target: "coding_agent_search::storage::archive_lease",
@@ -102,6 +109,75 @@ fn lease_path(canonical_db_path: &Path) -> PathBuf {
     PathBuf::from(path)
 }
 
+fn reentrant_archive_lease_depths() -> &'static Mutex<HashMap<(PathBuf, ThreadId), usize>> {
+    static DEPTHS: OnceLock<Mutex<HashMap<(PathBuf, ThreadId), usize>>> = OnceLock::new();
+    DEPTHS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Thread-local proof that this thread's logical owner already holds the
+/// archive lease. Doctor keeps this scope strictly inside the lifetime of the
+/// real lease so nested indexer entry points can reuse that ownership instead
+/// of deadlocking on their own admission probe. The exemption is keyed by the
+/// entering thread as well as the archive path: unrelated threads in the same
+/// process still contend on the OS lease, and cross-process exclusion is
+/// unchanged.
+pub struct ArchiveWriteLeaseReentrantScope {
+    database_path: PathBuf,
+    thread_id: ThreadId,
+}
+
+impl ArchiveWriteLeaseReentrantScope {
+    fn enter_canonical(database_path: PathBuf, thread_id: ThreadId) -> Self {
+        let mut depths = reentrant_archive_lease_depths()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *depths
+            .entry((database_path.clone(), thread_id))
+            .or_insert(0) += 1;
+        Self {
+            database_path,
+            thread_id,
+        }
+    }
+
+    pub fn enter(database_path: &Path) -> io::Result<Self> {
+        let database_path = canonical_database_path(database_path)?;
+        Ok(Self::enter_canonical(database_path, thread::current().id()))
+    }
+
+    /// Admit one worker thread that the owning operation deliberately spawned.
+    /// The returned registration is retained by the spawning thread until the
+    /// worker has joined, so merely copying a thread id cannot outlive the
+    /// logical maintenance operation.
+    pub fn enter_thread(&self, thread_id: ThreadId) -> Self {
+        Self::enter_canonical(self.database_path.clone(), thread_id)
+    }
+}
+
+impl Drop for ArchiveWriteLeaseReentrantScope {
+    fn drop(&mut self) {
+        let mut depths = reentrant_archive_lease_depths()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let key = (self.database_path.clone(), self.thread_id);
+        if let Some(depth) = depths.get_mut(&key) {
+            *depth = depth.saturating_sub(1);
+            if *depth == 0 {
+                depths.remove(&key);
+            }
+        }
+    }
+}
+
+fn reentrant_archive_lease_depth(database_path: &Path) -> usize {
+    reentrant_archive_lease_depths()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&(database_path.to_path_buf(), thread::current().id()))
+        .copied()
+        .unwrap_or(0)
+}
+
 impl ArchiveWriteLease {
     #[cfg(any(test, feature = "test-support"))]
     pub fn path(db_path: &Path) -> io::Result<PathBuf> {
@@ -119,16 +195,25 @@ impl ArchiveWriteLease {
     pub fn try_acquire(db_path: &Path) -> io::Result<ArchiveLeaseAttempt> {
         let database_path = resolve_database_path(db_path, true)?;
         let path = lease_path(&database_path);
+        let reentrant = reentrant_archive_lease_depth(&database_path) > 0;
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
             .open(&path)?;
+        if reentrant {
+            return Ok(ArchiveLeaseAttempt::Acquired(Self {
+                _file: file,
+                database_path,
+                owns_os_lock: false,
+            }));
+        }
         match file.try_lock() {
             Ok(()) => Ok(ArchiveLeaseAttempt::Acquired(Self {
                 _file: file,
                 database_path,
+                owns_os_lock: true,
             })),
             Err(std::fs::TryLockError::WouldBlock) => Ok(ArchiveLeaseAttempt::Busy(path)),
             Err(std::fs::TryLockError::Error(error)) => Err(error),

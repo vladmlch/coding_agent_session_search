@@ -58,9 +58,10 @@ pub use connection_pool::{
 pub use open_and_locks::retry_transient_storage_op;
 pub use open_and_locks::{
     DeferAnalyticsUpdatesGuard, DoctorMutationDbOpenBypassGuard, MessageLookupTraceCounters,
-    defer_analytics_updates_guard, enter_doctor_mutation_db_open_bypass,
-    index_engine_migration_is_complete, message_lookup_trace_snapshot,
-    open_current_schema_storage_with_timeout, open_franken_async_readonly_connection_with_timeout,
+    defer_analytics_updates_guard, doctor_mutation_lock_path_for_archive,
+    enter_doctor_mutation_db_open_bypass, index_engine_migration_is_complete,
+    message_lookup_trace_snapshot, open_current_schema_storage_with_timeout,
+    open_franken_async_readonly_connection_with_timeout,
     open_franken_async_strict_readonly_connection_with_timeout,
     open_franken_owner_readonly_connection_with_timeout,
     open_franken_owner_strict_readonly_connection_with_timeout,

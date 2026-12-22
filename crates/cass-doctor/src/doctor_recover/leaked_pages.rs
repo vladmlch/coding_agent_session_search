@@ -495,27 +495,53 @@ pub fn run_doctor_repair_leaked_pages(
         });
     }
 
-    // Same exclusive index-run lock as every other canonical-archive mutation,
-    // held across inspection, backup, repair and re-verification so the
-    // classified image is the one repaired.
-    let _mutation_guard = if dry_run {
+    // Unified mutating-doctor admission: archive/index maintenance first,
+    // then this archive's doctor repair lock, both held across inspection,
+    // backup, repair and re-verification so the classified image is the one
+    // repaired.
+    let _ordered_mutation_guards = if dry_run {
         None
     } else {
         Some(
-            cass_indexer::indexer::acquire_search_maintenance_mutation_lock(
-                &data_dir,
-                &db_path,
-                cass_search::search::asset_state::SearchMaintenanceJobKind::LexicalRefresh,
-            )
-            .map_err(|err| CliError {
-                code: 7,
-                kind: "index-busy",
-                message: format!(
-                    "acquiring the exclusive index-run lock for the leaked-page repair: {err:#}"
-                ),
-                hint: Some("Stop the active cass index/watch process, then retry.".to_string()),
-                retryable: true,
-            })?,
+            crate::lib_doctor::doctor_acquire_ordered_mutation_locks(&data_dir, &db_path)
+                .map_err(|err| {
+                    let message = match err {
+                        crate::lib_doctor::DoctorOrderedLockError::ArchiveMaintenance(err) => {
+                            format!(
+                                "acquiring the exclusive archive/index maintenance lock for the leaked-page repair: {err:#}"
+                            )
+                        }
+                        crate::lib_doctor::DoctorOrderedLockError::Doctor(observation) => {
+                            format!(
+                                "acquiring the doctor mutation lock for the leaked-page repair: {}",
+                                crate::lib_doctor::doctor_operation_owner_from_doctor_lock(
+                                    &data_dir,
+                                    &db_path,
+                                    &observation,
+                                )
+                                .map(|owner| {
+                                    if owner.evidence.is_empty() {
+                                        owner.next_action
+                                    } else {
+                                        owner.evidence.join("; ")
+                                    }
+                                })
+                                .unwrap_or_else(|| "doctor mutation lock is busy or unavailable".to_string())
+                            )
+                        }
+                    };
+                    CliError {
+                        code: 7,
+                        kind: "index-busy",
+                        message,
+                        hint: Some(
+                            "Stop the active cass index/watch or doctor process, then retry."
+                                .to_string(),
+                        ),
+                        retryable: true,
+                    }
+                })?
+                .0,
         )
     };
 

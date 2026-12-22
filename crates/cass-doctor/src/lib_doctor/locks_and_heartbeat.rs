@@ -34,11 +34,22 @@ use std::time::{Duration, Instant};
 #[allow(unused_imports)]
 use tracing::{info, warn};
 
+#[cfg(test)]
 pub(crate) fn doctor_mutation_lock_path(data_dir: &Path) -> PathBuf {
-    data_dir
-        .join("doctor")
-        .join("locks")
-        .join("doctor-repair.lock")
+    doctor_mutation_lock_path_for_db(&data_dir.join("agent_search.db"))
+}
+
+pub(crate) fn doctor_mutation_lock_path_for_db(db_path: &Path) -> PathBuf {
+    cass_storage::storage::sqlite::doctor_mutation_lock_path_for_archive(db_path).unwrap_or_else(
+        || {
+            db_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join("doctor")
+                .join("locks")
+                .join("doctor-repair.lock")
+        },
+    )
 }
 
 pub(crate) fn doctor_parse_lock_metadata(raw: &str) -> BTreeMap<String, String> {
@@ -90,7 +101,11 @@ pub(crate) fn doctor_redact_lock_command(
 }
 
 pub(crate) fn doctor_probe_mutation_lock(data_dir: &Path) -> DoctorMutationLockObservation {
-    let path = doctor_mutation_lock_path(data_dir);
+    doctor_probe_mutation_lock_for_db(&data_dir.join("agent_search.db"))
+}
+
+pub(crate) fn doctor_probe_mutation_lock_for_db(db_path: &Path) -> DoctorMutationLockObservation {
+    let path = doctor_mutation_lock_path_for_db(db_path);
     if !path.exists() {
         return DoctorMutationLockObservation::Absent { path };
     }
@@ -159,7 +174,8 @@ pub(crate) fn doctor_acquire_mutation_lock(
     db_path: &Path,
 ) -> Result<(DoctorMutationLockGuard, DoctorMutationLockObservation), DoctorMutationLockObservation>
 {
-    let path = doctor_mutation_lock_path(data_dir);
+    let _ = data_dir;
+    let path = doctor_mutation_lock_path_for_db(db_path);
     if let Some(parent) = path.parent()
         && let Err(err) = std::fs::create_dir_all(parent)
     {
@@ -234,38 +250,78 @@ pub(crate) fn doctor_acquire_mutation_lock(
     ))
 }
 
-pub(crate) fn doctor_acquire_existing_mutation_lock_without_metadata(
-    data_dir: &Path,
-) -> Result<(DoctorMutationLockGuard, DoctorMutationLockObservation), DoctorMutationLockObservation>
-{
-    let path = doctor_mutation_lock_path(data_dir);
-    let file = match OpenOptions::new().read(true).write(true).open(&path) {
-        Ok(file) => file,
-        Err(err) => {
-            return Err(DoctorMutationLockObservation::Unavailable {
-                path,
-                reason: format!("failed to open existing doctor mutation lock: {err}"),
-            });
-        }
-    };
+pub(crate) enum DoctorOrderedLockError {
+    ArchiveMaintenance(anyhow::Error),
+    Doctor(DoctorMutationLockObservation),
+}
 
-    if let Err(err) = fs2::FileExt::try_lock_exclusive(&file) {
-        let metadata = doctor_read_lock_metadata(&file);
-        if doctor_lock_probe_error_is_active(&err) {
-            return Err(DoctorMutationLockObservation::Active { path, metadata });
+/// Guards for one mutating doctor operation in the unified lock order.
+/// The maintenance guard (index-run plus archive-writer admission) is entered
+/// first; the per-archive doctor lock is entered second. Reentrant scopes sit
+/// between them and are dropped before the real maintenance ownership so a
+/// nested indexer entry point can never outlive the ownership it reuses.
+pub(crate) struct DoctorOrderedMutationGuards {
+    _doctor_db_open_bypass: cass_storage::storage::sqlite::DoctorMutationDbOpenBypassGuard,
+    _doctor_lock: DoctorMutationLockGuard,
+    _index_reentrancy: cass_storage::storage::run_lock::IndexRunLockReentrantScope,
+    _archive_reentrancy: cass_storage::storage::archive_lease::ArchiveWriteLeaseReentrantScope,
+    _maintenance: cass_indexer::indexer::SearchMaintenanceMutationGuard,
+}
+
+/// Registrations for one worker thread deliberately spawned by the operation
+/// that owns the ordered locks. Keep this value alive in the spawning thread
+/// until the worker has joined; dropping it withdraws only that worker's
+/// reentrant admission and never releases the real OS locks.
+pub(crate) struct DoctorNestedIndexerThreadAdmission {
+    _doctor_db_open_bypass: cass_storage::storage::sqlite::DoctorMutationDbOpenBypassGuard,
+    _archive_reentrancy: cass_storage::storage::archive_lease::ArchiveWriteLeaseReentrantScope,
+    _index_reentrancy: cass_storage::storage::run_lock::IndexRunLockReentrantScope,
+}
+
+impl DoctorOrderedMutationGuards {
+    pub(crate) fn admit_nested_indexer_thread(
+        &self,
+        thread_id: std::thread::ThreadId,
+    ) -> DoctorNestedIndexerThreadAdmission {
+        DoctorNestedIndexerThreadAdmission {
+            _doctor_db_open_bypass: self._doctor_db_open_bypass.enter_thread(thread_id),
+            _archive_reentrancy: self._archive_reentrancy.enter_thread(thread_id),
+            _index_reentrancy: self._index_reentrancy.enter_thread(thread_id),
         }
-        return Err(DoctorMutationLockObservation::Unavailable {
-            path,
-            reason: format!("failed to acquire existing doctor mutation lock: {err}"),
-        });
     }
+}
 
+pub(crate) fn doctor_acquire_ordered_mutation_locks(
+    data_dir: &Path,
+    db_path: &Path,
+) -> std::result::Result<
+    (DoctorOrderedMutationGuards, DoctorMutationLockObservation),
+    DoctorOrderedLockError,
+> {
+    let maintenance = cass_indexer::indexer::acquire_search_maintenance_mutation_lock(
+        data_dir,
+        db_path,
+        cass_search::search::asset_state::SearchMaintenanceJobKind::LexicalRefresh,
+    )
+    .map_err(DoctorOrderedLockError::ArchiveMaintenance)?;
+    let index_reentrancy =
+        cass_storage::storage::run_lock::IndexRunLockReentrantScope::enter(data_dir);
+    let archive_reentrancy =
+        cass_storage::storage::archive_lease::ArchiveWriteLeaseReentrantScope::enter(db_path)
+            .map_err(|error| DoctorOrderedLockError::ArchiveMaintenance(error.into()))?;
+    let (doctor_lock, observation) =
+        doctor_acquire_mutation_lock(data_dir, db_path).map_err(DoctorOrderedLockError::Doctor)?;
+    let doctor_db_open_bypass =
+        cass_storage::storage::sqlite::enter_doctor_mutation_db_open_bypass(db_path);
     Ok((
-        DoctorMutationLockGuard { file },
-        DoctorMutationLockObservation::Acquired {
-            path,
-            metadata: BTreeMap::new(),
+        DoctorOrderedMutationGuards {
+            _doctor_db_open_bypass: doctor_db_open_bypass,
+            _doctor_lock: doctor_lock,
+            _index_reentrancy: index_reentrancy,
+            _archive_reentrancy: archive_reentrancy,
+            _maintenance: maintenance,
         },
+        observation,
     ))
 }
 

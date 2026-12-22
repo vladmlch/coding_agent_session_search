@@ -82,8 +82,7 @@ pub(crate) struct DoctorRunState {
     pub(crate) override_available: bool,
     pub(crate) override_used: bool,
     pub(crate) _doctor_lock_guard: Option<DoctorMutationLockGuard>,
-    pub(crate) _doctor_db_open_bypass_guard:
-        Option<cass_storage::storage::sqlite::DoctorMutationDbOpenBypassGuard>,
+    pub(crate) _ordered_mutation_guards: Option<DoctorOrderedMutationGuards>,
     pub(crate) operation_state: DoctorOperationStateReport,
     pub(crate) mutating_lock_acquired: bool,
     pub(crate) fix_can_mutate: bool,
@@ -194,7 +193,7 @@ pub fn run_doctor_impl(
     let lock_path = data_dir.join(".index.lock");
     let mut timing_spans: Vec<DoctorTimingSpanReport> = Vec::new();
     let lock_probe_started = Instant::now();
-    let maintenance_snapshot = probe_index_run_lock(&data_dir, &db_path, true);
+    let mut maintenance_snapshot = probe_index_run_lock(&data_dir, &db_path, true);
     let rebuild_active = maintenance_snapshot.active;
     let cleanup_apply_requested = command_surface == doctor::DoctorCommandSurface::Cleanup
         && execution_mode == doctor::DoctorExecutionMode::CleanupApply;
@@ -206,7 +205,7 @@ pub fn run_doctor_impl(
     // crashed long ago and left the mutation lock + marker blocking every
     // later repair.
     let stale_self_heal = if fix {
-        doctor_self_heal_stale_repair_state(&data_dir, &repair_class)
+        doctor_self_heal_stale_repair_state_for_db(&data_dir, &db_path, &repair_class)
     } else {
         None
     };
@@ -216,38 +215,35 @@ pub fn run_doctor_impl(
     let repeat_repair_refused = fix && initial_failure_marker.found && !allow_repeated_repair;
     let override_available = fix && initial_failure_marker.found;
     let override_used = override_available && allow_repeated_repair;
-    let mut _doctor_lock_guard: Option<DoctorMutationLockGuard> = None;
-    let mut _doctor_db_open_bypass_guard: Option<
-        cass_storage::storage::sqlite::DoctorMutationDbOpenBypassGuard,
-    > = None;
+    let _doctor_lock_guard: Option<DoctorMutationLockGuard> = None;
+    let mut _ordered_mutation_guards: Option<DoctorOrderedMutationGuards> = None;
     let fingerprint_apply_requested =
         execution_mode == doctor::DoctorExecutionMode::FingerprintApply;
     let doctor_lock_observation = if fix && !repeat_repair_refused && fingerprint_apply_requested {
-        if doctor_mutation_lock_path(&data_dir).exists() {
-            match doctor_acquire_existing_mutation_lock_without_metadata(&data_dir) {
-                Ok((guard, observation)) => {
-                    _doctor_lock_guard = Some(guard);
-                    _doctor_db_open_bypass_guard =
-                        Some(cass_storage::storage::sqlite::enter_doctor_mutation_db_open_bypass());
-                    observation
-                }
-                Err(observation) => observation,
-            }
-        } else {
-            doctor_probe_mutation_lock(&data_dir)
-        }
+        // A fingerprinted repair is read-only until its revalidated plan proves
+        // that at least one action will mutate. Delaying ordered lock acquisition
+        // preserves the no-op no-write contract and keeps the dry-run/apply
+        // fingerprint inputs identical.
+        doctor_probe_mutation_lock_for_db(&db_path)
     } else if fix && !repeat_repair_refused {
-        match doctor_acquire_mutation_lock(&data_dir, &db_path) {
-            Ok((guard, observation)) => {
-                _doctor_lock_guard = Some(guard);
-                _doctor_db_open_bypass_guard =
-                    Some(cass_storage::storage::sqlite::enter_doctor_mutation_db_open_bypass());
+        match doctor_acquire_ordered_mutation_locks(&data_dir, &db_path) {
+            Ok((guards, observation)) => {
+                _ordered_mutation_guards = Some(guards);
                 observation
             }
-            Err(observation) => observation,
+            Err(DoctorOrderedLockError::ArchiveMaintenance(error)) => {
+                maintenance_snapshot = probe_index_run_lock(&data_dir, &db_path, true);
+                DoctorMutationLockObservation::Unavailable {
+                    path: doctor_mutation_lock_path_for_db(&db_path),
+                    reason: format!(
+                        "archive/index maintenance lock could not be acquired before the doctor mutation lock: {error:#}"
+                    ),
+                }
+            }
+            Err(DoctorOrderedLockError::Doctor(observation)) => observation,
         }
     } else {
-        doctor_probe_mutation_lock(&data_dir)
+        doctor_probe_mutation_lock_for_db(&db_path)
     };
     let operation_state = build_doctor_operation_state_report(
         &data_dir,
@@ -732,7 +728,7 @@ pub fn run_doctor_impl(
         override_available,
         override_used,
         _doctor_lock_guard,
-        _doctor_db_open_bypass_guard,
+        _ordered_mutation_guards,
         operation_state,
         mutating_lock_acquired,
         fix_can_mutate,

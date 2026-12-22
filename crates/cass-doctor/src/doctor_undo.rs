@@ -171,29 +171,25 @@ pub(crate) fn undo_run(
     original_run_id: &RunId,
     target_sha: &str,
 ) -> Result<UndoReceipt, UndoError> {
-    // Undo mutates the same archive/data-dir surfaces as repair. Take the
-    // doctor repair lock first and the canonical archive writer lease second
-    // (the cross-component lock order used by doctor maintenance), before
-    // even validating the action journal; fail closed while either admission
-    // is contested.
+    // Undo mutates the same archive/data-dir surfaces as repair. The unified
+    // maintenance order is archive/index admission first and the per-archive
+    // doctor repair lock second; both guards then live through journal
+    // validation, file replacement, fsyncs and receipt publication.
     let db_path = data_dir.join("agent_search.db");
-    let (_doctor_lock, doctor_lock_observation) = crate::lib_doctor::doctor_acquire_mutation_lock(
-        data_dir, &db_path,
-    )
-    .map_err(|observation| {
-        UndoError::LockContention(doctor_lock_observation_diagnostic(&observation))
-    })?;
+    let (_ordered_locks, doctor_lock_observation) =
+        crate::lib_doctor::doctor_acquire_ordered_mutation_locks(data_dir, &db_path).map_err(
+            |error| match error {
+                crate::lib_doctor::DoctorOrderedLockError::ArchiveMaintenance(error) => {
+                    UndoError::LockContention(format!(
+                        "canonical archive writer lock at {db_path:?} is contested or unavailable: {error:#}"
+                    ))
+                }
+                crate::lib_doctor::DoctorOrderedLockError::Doctor(observation) => {
+                    UndoError::LockContention(doctor_lock_observation_diagnostic(&observation))
+                }
+            },
+        )?;
     let _ = doctor_lock_observation;
-    let _archive_lock = cass_indexer::indexer::acquire_search_maintenance_mutation_lock(
-        data_dir,
-        &db_path,
-        cass_search::search::asset_state::SearchMaintenanceJobKind::LexicalRefresh,
-    )
-    .map_err(|error| {
-        UndoError::LockContention(format!(
-            "canonical archive writer lock at {db_path:?} is contested or unavailable: {error:#}"
-        ))
-    })?;
 
     let original_run_dir = run_dir_for(data_dir, original_run_id);
     if !original_run_dir.exists() {
