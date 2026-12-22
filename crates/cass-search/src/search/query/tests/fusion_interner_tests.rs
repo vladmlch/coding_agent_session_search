@@ -159,6 +159,27 @@ fn interner_respects_lru_eviction() {
 }
 
 #[test]
+fn interner_hit_promotes_entry_before_lru_eviction() {
+    let interner = StringInterner::new(3);
+
+    let query1 = interner.intern("query1");
+    let query2 = interner.intern("query2");
+    let _query3 = interner.intern("query3");
+    assert!(Arc::ptr_eq(&query1, &interner.intern("query1")));
+
+    let _query4 = interner.intern("query4");
+
+    assert!(
+        Arc::ptr_eq(&query1, &interner.intern("query1")),
+        "the hit must promote query1 out of the LRU position"
+    );
+    assert!(
+        !Arc::ptr_eq(&query2, &interner.intern("query2")),
+        "query2 becomes the oldest untouched entry and must have been evicted"
+    );
+}
+
+#[test]
 fn interner_concurrent_access() {
     use std::thread;
 
