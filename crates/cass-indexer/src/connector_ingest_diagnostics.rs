@@ -954,7 +954,8 @@ impl ConnectorIngestRun {
             } else {
                 IngestFailureKind::MalformedJsonLine
             };
-            let mut diagnostic = classify(&self.provider, &source_path, kind).with_line(line_number);
+            let mut diagnostic =
+                classify(&self.provider, &source_path, kind).with_line(line_number);
             if raw_line.oversized {
                 diagnostic = diagnostic.with_detail(format!(
                     "line is {} bytes; inspection cap is {} bytes",

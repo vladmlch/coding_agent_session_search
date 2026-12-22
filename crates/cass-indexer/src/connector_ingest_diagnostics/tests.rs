@@ -476,7 +476,6 @@ fn live_run_quarantines_only_bad_jsonl_line_and_indexes_valid_content() -> TestR
     Ok(())
 }
 
-
 #[test]
 fn jsonl_directory_is_rejected_as_non_regular_without_indexing() -> TestResult {
     let temp = tempdir()?;
@@ -497,9 +496,7 @@ fn jsonl_directory_is_rejected_as_non_regular_without_indexing() -> TestResult {
 fn jsonl_fifo_is_rejected_without_blocking() -> TestResult {
     let temp = tempdir()?;
     let fifo = temp.path().join("stream.jsonl");
-    let status = std::process::Command::new("mkfifo")
-        .arg(&fifo)
-        .status()?;
+    let status = std::process::Command::new("mkfifo").arg(&fifo).status()?;
     verify!(status.success(), "mkfifo failed: {status}");
     let report = scan_source(temp.path(), "codex", &fifo).finish();
     verify_eq!(report.summary.skipped, 1);
@@ -523,7 +520,10 @@ fn newline_free_oversized_jsonl_line_is_bounded_and_drained_exactly() -> TestRes
     let report = scan_source(temp.path(), "codex", &file).finish();
     verify_eq!(report.diagnostics.len(), 1, "{:?}", report.diagnostics);
     let diagnostic = &report.diagnostics[0];
-    verify_eq!(diagnostic.failure_kind, IngestFailureKind::OversizedJsonLine);
+    verify_eq!(
+        diagnostic.failure_kind,
+        IngestFailureKind::OversizedJsonLine
+    );
     verify_eq!(diagnostic.line_or_row, Some(1));
     let detail = diagnostic.detail.as_deref().unwrap_or_default();
     verify!(
@@ -537,7 +537,9 @@ fn newline_free_oversized_jsonl_line_is_bounded_and_drained_exactly() -> TestRes
     if ledger_path.exists() {
         let ledger = read_ledger(temp.path())?;
         verify_eq!(
-            ledger["entries"].as_object().map_or(0, serde_json::Map::len),
+            ledger["entries"]
+                .as_object()
+                .map_or(0, serde_json::Map::len),
             0,
             "an oversized retained prefix must never be ledgered as an exact payload"
         );
@@ -546,8 +548,8 @@ fn newline_free_oversized_jsonl_line_is_bounded_and_drained_exactly() -> TestRes
 }
 
 #[test]
-fn malformed_jsonl_diagnostics_and_ledger_observations_are_capped_with_exact_counts()
--> TestResult {
+fn malformed_jsonl_diagnostics_and_ledger_observations_are_capped_with_exact_counts() -> TestResult
+{
     let temp = tempdir()?;
     let file = temp.path().join("many-malformed.jsonl");
     let malformed_lines = MAX_JSONL_LINE_DIAGNOSTICS + 9;
@@ -567,9 +569,7 @@ fn malformed_jsonl_diagnostics_and_ledger_observations_are_capped_with_exact_cou
     verify!(summary.line_or_row.is_none());
     let detail = summary.detail.as_deref().unwrap_or_default();
     verify!(
-        detail.contains(&format!(
-            "malformed_or_oversized_lines={malformed_lines}"
-        )),
+        detail.contains(&format!("malformed_or_oversized_lines={malformed_lines}")),
         "exact malformed count missing: {detail}"
     );
     verify!(detail.contains("suppressed_diagnostics=9"), "{detail}");
@@ -577,7 +577,9 @@ fn malformed_jsonl_diagnostics_and_ledger_observations_are_capped_with_exact_cou
 
     let ledger = read_ledger(temp.path())?;
     verify_eq!(
-        ledger["entries"].as_object().map_or(0, serde_json::Map::len),
+        ledger["entries"]
+            .as_object()
+            .map_or(0, serde_json::Map::len),
         MAX_JSONL_LINE_OBSERVATIONS
     );
     Ok(())
