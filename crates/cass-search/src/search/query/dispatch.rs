@@ -690,12 +690,20 @@ impl SearchClient {
         // First, try the normal search
         let hits = self.search(query, filters.clone(), limit, offset, field_mask)?;
         let baseline_stats = self.cache_stats();
-        // Capture the exact Tantivy total when the query path could collect it cheaply.
-        let tantivy_total = self
+        // Capture the exact Tantivy total when the query path could collect
+        // it cheaply. While canonical deletions await a derived rebuild, that
+        // engine count includes stale ghosts that hit filtering removed from
+        // this response; expose no aggregate rather than a false exact total.
+        let captured_tantivy_total = self
             .last_tantivy_total_count
             .lock()
             .ok()
             .and_then(|guard| *guard);
+        let tantivy_total = if self.forget_derived_rebuild_pending_for_search()? {
+            None
+        } else {
+            captured_tantivy_total
+        };
 
         if self.lexical_degrade_reason() == Some(LEXICAL_RETRY_QUERY_FUEL_EXHAUSTED) {
             // A larger native fetch already spent its budget. Do not turn its
@@ -828,7 +836,7 @@ impl SearchClient {
                     // owns the diagnostics exposed with this response.
                     self.record_lexical_degrade_reason(None);
                     if let Ok(mut total) = self.last_tantivy_total_count.lock() {
-                        *total = tantivy_total;
+                        *total = captured_tantivy_total;
                     }
                     let suggestions = if hits.is_empty() {
                         self.generate_suggestions(query, &filters)
@@ -848,12 +856,18 @@ impl SearchClient {
                 Err(error) => return Err(error),
             };
         let fallback_stats = self.cache_stats();
-        // Re-capture total_count after wildcard search (may have changed)
-        let fallback_tantivy_total = self
+        // Re-capture total_count after wildcard search (may have changed).
+        // The same pending-forget rule applies to the fallback query.
+        let captured_fallback_tantivy_total = self
             .last_tantivy_total_count
             .lock()
             .ok()
             .and_then(|guard| *guard);
+        let fallback_tantivy_total = if self.forget_derived_rebuild_pending_for_search()? {
+            None
+        } else {
+            captured_fallback_tantivy_total
+        };
 
         // Use fallback results if they're better
         if fallback_hits.len() > hits.len() {
@@ -881,7 +895,7 @@ impl SearchClient {
             // must not leave its retry-refusal metadata on the selected page.
             self.record_lexical_degrade_reason(None);
             if let Ok(mut total) = self.last_tantivy_total_count.lock() {
-                *total = tantivy_total;
+                *total = captured_tantivy_total;
             }
             // Generate suggestions if zero hits
             let suggestions = if hits.is_empty() {

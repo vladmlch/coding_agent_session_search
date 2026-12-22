@@ -1533,6 +1533,15 @@ fn forget_derived_pending_strips_stale_lexical_ghosts_until_marker_clears() -> R
         FieldMask::FULL,
     )?;
     assert_eq!(baseline.len(), 2);
+    let baseline_result = client.search_with_fallback(
+        "sharedforgetneedle",
+        SearchFilters::default(),
+        10,
+        0,
+        0,
+        FieldMask::FULL,
+    )?;
+    assert_eq!(baseline_result.total_count, Some(2));
 
     let forgotten_source = forgotten.source_path.to_string_lossy().to_string();
     let forgotten_delete = storage.forget_conversations_by_source_glob(&forgotten_source, false)?;
@@ -1552,6 +1561,19 @@ fn forget_derived_pending_strips_stale_lexical_ghosts_until_marker_clears() -> R
         Some(survivor_outcome.conversation_id)
     );
     assert!(filtered[0].content.contains("canonical survivor"));
+    let filtered_result = client.search_with_fallback(
+        "sharedforgetneedle",
+        SearchFilters::default(),
+        10,
+        0,
+        0,
+        FieldMask::FULL,
+    )?;
+    assert_eq!(filtered_result.hits.len(), 1);
+    assert_eq!(
+        filtered_result.total_count, None,
+        "a raw derived-index count includes stripped forget ghosts and must not be exposed"
+    );
 
     // Production clears this marker only after the derived rebuild publishes.
     // Clearing it here without rebuilding intentionally proves the inverse of
@@ -1565,6 +1587,15 @@ fn forget_derived_pending_strips_stale_lexical_ghosts_until_marker_clears() -> R
         FieldMask::FULL,
     )?;
     assert_eq!(fast_path.len(), 2);
+    let fast_path_result = client.search_with_fallback(
+        "sharedforgetneedle",
+        SearchFilters::default(),
+        10,
+        0,
+        0,
+        FieldMask::FULL,
+    )?;
+    assert_eq!(fast_path_result.total_count, Some(2));
     storage.close()?;
     Ok(())
 }
