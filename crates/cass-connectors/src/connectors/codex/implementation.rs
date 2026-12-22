@@ -1250,7 +1250,8 @@ mod tests {
 
     #[test]
     fn augmentation_keeps_none_timestamp_in_raw_stream_position() -> Result<()> {
-        let first = transcript_message_record("timestamped-first", Some("2026-06-28T10:00:05.000Z"));
+        let first =
+            transcript_message_record("timestamped-first", Some("2026-06-28T10:00:05.000Z"));
         let without_timestamp = transcript_message_record("raw-second-without-timestamp", None);
         let mut conversation = conversation_at(std::path::Path::new("rollout-none-order.jsonl"));
         let mut existing = modern_codex_message(&first).expect("fixture message");

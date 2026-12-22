@@ -105,8 +105,8 @@ fn generation_and_search_regions_come_from_reconciled_canonical_rows() -> Result
         message(1, MessageRole::Agent, "canonical second"),
         message(3, MessageRole::Agent, "canonical fourth"),
     ]);
-    let outcomes = storage
-        .insert_conversations_batched(&[(agent, None, &conv_a), (agent, None, &conv_b)])?;
+    let outcomes =
+        storage.insert_conversations_batched(&[(agent, None, &conv_a), (agent, None, &conv_b)])?;
     ensure!(outcomes.len() == 2, "expected two insert outcomes");
     let conversation_id = outcomes[1].conversation_id;
     ensure!(
@@ -250,7 +250,9 @@ fn seed_backfill_archive(count: i64) -> Result<(tempfile::TempDir, std::path::Pa
     Ok((temp, db))
 }
 
-fn cursor_json(connection: &coding_agent_search::franken_sync::Connection) -> Result<serde_json::Value> {
+fn cursor_json(
+    connection: &coding_agent_search::franken_sync::Connection,
+) -> Result<serde_json::Value> {
     let text: String = connection.query_row_map(
         "SELECT value FROM viewer_meta WHERE key = ?1",
         &[ParamValue::from(backfill::BACKFILL_CURSOR_KEY)],
@@ -271,7 +273,9 @@ fn bounded_backfill_cursor_covers_archive_in_three_passes_and_wraps() -> Result<
 
     let first = backfill::backfill_viewer_extensions(&connection, &options, |_| {})?;
     ensure!(
-        first.conversations_scanned == 2 && first.generations_republished == 2 && first.limit_reached,
+        first.conversations_scanned == 2
+            && first.generations_republished == 2
+            && first.limit_reached,
         "first bounded pass: {first:?}"
     );
     ensure!(cursor_json(&connection)?["after_id"].as_i64() == Some(2));

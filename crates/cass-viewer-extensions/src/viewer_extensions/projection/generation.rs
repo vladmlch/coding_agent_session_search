@@ -277,10 +277,11 @@ pub fn generation_for_canonical(
     _conv: &Conversation,
     conversation_id: i64,
 ) -> Result<IngestGeneration> {
-    let canonical = crate::viewer_extensions::canonical::canonical_conversation(db, conversation_id)?
-        .with_context(|| {
-            format!("canonical conversation {conversation_id} is missing for viewer generation")
-        })?;
+    let canonical =
+        crate::viewer_extensions::canonical::canonical_conversation(db, conversation_id)?
+            .with_context(|| {
+                format!("canonical conversation {conversation_id} is missing for viewer generation")
+            })?;
     let packet = ConversationPacket::from_canonical_replay(&canonical, provenance_of(&canonical));
     let mut facts = extract_session_facts(&packet, &canonical.agent_slug);
     crate::viewer_extensions::facts::fill_canonical_health(db, conversation_id, &mut facts)?;

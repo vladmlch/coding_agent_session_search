@@ -1464,7 +1464,10 @@ fn explicit_watch_once_freshness_counts_committed_sqlite_sidecars() {
             .raw()
             .execute_compat(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, ?2)",
-                &[ParamValue::from(key.as_str()), ParamValue::from(observation)],
+                &[
+                    ParamValue::from(key.as_str()),
+                    ParamValue::from(observation),
+                ],
             )
             .unwrap();
     };
@@ -1473,7 +1476,10 @@ fn explicit_watch_once_freshness_counts_committed_sqlite_sidecars() {
     // proof. A complete per-source receipt is required before any skip.
     assert!(!unchanged(), "a missing per-source receipt must scan");
     write_receipt();
-    assert!(unchanged(), "an unchanged database with a matching receipt must skip");
+    assert!(
+        unchanged(),
+        "an unchanged database with a matching receipt must skip"
+    );
 
     // Creating any file in an observed parent is conservative retry evidence.
     // Once that shape is receipted, rewriting -shm bytes or mtimes remains
@@ -1481,7 +1487,10 @@ fn explicit_watch_once_freshness_counts_committed_sqlite_sidecars() {
     let shm = database_path_with_suffix(&source, "-shm");
     std::fs::write(&shm, b"reader index").unwrap();
     set_mtime(&shm, indexed_at + 60_000);
-    assert!(!unchanged(), "a newly appearing parent entry must be re-read");
+    assert!(
+        !unchanged(),
+        "a newly appearing parent entry must be re-read"
+    );
     write_receipt();
     set_mtime(&shm, indexed_at + 120_000);
     assert!(

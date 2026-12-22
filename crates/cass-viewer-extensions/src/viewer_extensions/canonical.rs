@@ -294,7 +294,6 @@ pub(crate) fn hydrate_messages(db: &impl FactsDb, conversation_id: i64) -> Resul
     Ok(messages)
 }
 
-
 /// Hydrate one committed canonical conversation, including its canonical
 /// messages and snippets. `None` means the conversation id is absent (for
 /// example it was deleted between selection and replay); callers must treat
@@ -309,7 +308,8 @@ pub(crate) fn canonical_conversation(
     let Some(mut conversation) = rows.pop() else {
         return Ok(None);
     };
-    conversation.messages = hydrate_messages(db, conversation_id)
-        .with_context(|| format!("hydrating canonical messages for conversation {conversation_id}"))?;
+    conversation.messages = hydrate_messages(db, conversation_id).with_context(|| {
+        format!("hydrating canonical messages for conversation {conversation_id}")
+    })?;
     Ok(Some(conversation))
 }

@@ -576,11 +576,12 @@ pub(in crate::indexer) use source_filters::{
 pub(in crate::indexer) use storage_preflight::database_path_with_suffix;
 pub(in crate::indexer) use storage_preflight::{
     INDEX_MIN_FREE_SPACE_BYTES, LEXICAL_REBUILD_STAGING_SUFFIX, SLOW_STORAGE_OPEN_WARN_THRESHOLD,
-    canonical_archive_unhealthy_for_index_error, database_bundle_size_bytes, database_sidecar_paths,
-    ensure_authoritative_lexical_rebuild_storage_headroom, ensure_index_startup_storage_headroom,
-    ensure_lexical_rebuild_free_space, full_rebuild_existing_archive_integrity_preflight,
-    lexical_rebuild_fold_shortfall, maybe_seed_empty_canonical_from_historical_bundle,
-    open_storage_for_index, orphan_fk_cleanup_failed_index_error, storage_open_liveness_targets,
+    canonical_archive_unhealthy_for_index_error, database_bundle_size_bytes,
+    database_sidecar_paths, ensure_authoritative_lexical_rebuild_storage_headroom,
+    ensure_index_startup_storage_headroom, ensure_lexical_rebuild_free_space,
+    full_rebuild_existing_archive_integrity_preflight, lexical_rebuild_fold_shortfall,
+    maybe_seed_empty_canonical_from_historical_bundle, open_storage_for_index,
+    orphan_fk_cleanup_failed_index_error, storage_open_liveness_targets,
     targeted_watch_once_fts_parity_problem, targeted_watch_once_unhealthy_fts_error,
 };
 pub(in crate::indexer) use streaming_limiter::{

@@ -256,11 +256,8 @@ pub fn publish_structure_for_canonical_best_effort(
         .with_context(|| {
             format!("canonical conversation {conversation_id} is missing for structure projection")
         })?;
-        let outcome = publish_session_structure(
-            &tx,
-            conversation_id,
-            &structure_for_canonical(&canonical),
-        )?;
+        let outcome =
+            publish_session_structure(&tx, conversation_id, &structure_for_canonical(&canonical))?;
         tx.commit()
             .context("committing viewer structure projection transaction")?;
         Ok(outcome)

@@ -33,10 +33,10 @@
 //!   savepoint, counted in [`BackfillStats::failures`], and re-derived on
 //!   a later rotating pass (the failed receipt remains durable evidence).
 
-use anyhow::{Context, Result, bail};
 use crate::franken_sync::compat::{ParamValue, RowExt};
 use crate::franken_sync::{Connection, TransactionBehavior};
 use crate::model::types::Conversation;
+use anyhow::{Context, Result, bail};
 
 use super::canonical::{
     list_conversation_page, list_conversations_by_ids, table_exists, tail_state_present,
@@ -232,9 +232,7 @@ fn has_conversation_after(db: &impl facts::FactsDb, after_id: i64) -> Result<boo
 }
 
 fn backfill_work_units(stats: &BackfillStats) -> usize {
-    stats
-        .generations_republished
-        .saturating_add(stats.failures)
+    stats.generations_republished.saturating_add(stats.failures)
 }
 
 // ---------------------------------------------------------------------------
@@ -412,8 +410,8 @@ pub fn backfill_viewer_extensions(
     let tail_state = tail_state_present(connection)?;
 
     let mut stats = BackfillStats::default();
-    let bounded_archive_scan = matches!(options.selection, BackfillSelection::All)
-        && options.limit.is_some();
+    let bounded_archive_scan =
+        matches!(options.selection, BackfillSelection::All) && options.limit.is_some();
     let archive = archive_identity(connection)?;
     // Bounded archive scans resume at the durable cursor. Unbounded scans
     // deliberately remain a full census (their callers use them as the
@@ -451,12 +449,8 @@ pub fn backfill_viewer_extensions(
                     stats.limit_reached = true;
                     break;
                 }
-                let page = list_conversation_page(
-                    connection,
-                    after_id,
-                    batch_size as i64,
-                    tail_state,
-                )?;
+                let page =
+                    list_conversation_page(connection, after_id, batch_size as i64, tail_state)?;
                 if page.is_empty() {
                     if bounded_archive_scan {
                         write_backfill_cursor(connection, &archive, 0)?;

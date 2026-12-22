@@ -356,7 +356,10 @@ fn explicit_watch_once_skip_requires_a_matching_per_source_ledger_receipt() -> R
     .to_string();
     storage.raw().execute_compat(
         "INSERT INTO meta(key, value) VALUES(?1, ?2)",
-        &[ParamValue::from(key.as_str()), ParamValue::from(observation)],
+        &[
+            ParamValue::from(key.as_str()),
+            ParamValue::from(observation),
+        ],
     )?;
 
     assert!(
