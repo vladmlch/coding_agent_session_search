@@ -7,7 +7,7 @@ use cass_storage::storage::run_lock::{
 };
 use cass_storage::storage::sqlite::doctor_mutation_lock_path_for_archive;
 use coding_agent_search::franken_sync::Connection as FrankenConnection;
-use coding_agent_search::franken_sync::compat::ConnectionExt;
+use coding_agent_search::franken_sync::compat::{ConnectionExt, RowExt};
 use fs2::FileExt;
 use serde_json::{Value, json};
 use std::fs;
@@ -637,4 +637,499 @@ fn reentrant_maintenance_scope_never_shortens_outer_index_or_archive_lock_lifeti
         successor.is_ok(),
         "dropping the real outer owner must release the unified maintenance domain: {successor:?}"
     );
+}
+
+fn query_i64(
+    conn: &FrankenConnection,
+    sql: &str,
+    params: &[coding_agent_search::franken_sync::compat::ParamValue],
+) -> i64 {
+    conn.query_row_map(sql, params, |row| row.get_typed(0))
+        .expect(sql)
+}
+
+/// CASS-002 end-to-end acceptance: `cass dedup --apply` must remove both a
+/// `projects/`-prefixed twin and a misattributed remote-mirror twin, then make
+/// canonical SQLite, db-resident FTS, published lexical search, and all five
+/// rollup tables agree on the surviving archive.
+#[test]
+fn dedup_apply_reconciles_prefix_and_mirror_duplicates_across_search_and_analytics() {
+    use cass_storage::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
+    use cass_storage::sources::provenance::{
+        LOCAL_SOURCE_ID, Source, SourceKind, path_to_safe_dirname,
+    };
+
+    let test_home = tempfile::tempdir().expect("tempdir");
+    let data_dir = test_home.path().join("cass-data");
+    fs::create_dir_all(&data_dir).expect("create data dir");
+    let db_path = data_dir.join("agent_search.db");
+    let storage = cass_storage::storage::sqlite::FrankenStorage::open(&db_path)
+        .expect("create dedup acceptance archive");
+
+    let remote_configured_path = "~/.factory/sessions";
+    storage
+        .upsert_source(&Source {
+            id: "laptop".to_string(),
+            kind: SourceKind::Ssh,
+            host_label: Some("operator@laptop.invalid".to_string()),
+            machine_id: None,
+            platform: Some("linux".to_string()),
+            config_json: Some(json!({ "paths": [remote_configured_path] })),
+            created_at: None,
+            updated_at: None,
+        })
+        .expect("register laptop mirror source");
+    let mirror_container = data_dir
+        .join("remotes")
+        .join("laptop")
+        .join("mirror")
+        .join(path_to_safe_dirname(remote_configured_path));
+    let mirror_file = mirror_container.join("sessions/fac.jsonl");
+    fs::create_dir_all(mirror_file.parent().expect("mirror file parent"))
+        .expect("create mirror container");
+    fs::write(&mirror_file, b"archived factory mirror fixture\n").expect("write mirror file");
+
+    let agent_id = |slug: &str| {
+        storage
+            .ensure_agent(&Agent {
+                id: None,
+                slug: slug.into(),
+                name: slug.into(),
+                version: None,
+                kind: AgentKind::Cli,
+            })
+            .expect("ensure agent")
+    };
+    let claude_agent_id = agent_id("claude_code");
+    let factory_agent_id = agent_id("factory");
+    let workspace = PathBuf::from("/tmp/dedup-acceptance-workspace");
+    let workspace_id = storage
+        .ensure_workspace(&workspace, None)
+        .expect("ensure workspace");
+
+    let ts_ms = 1_770_551_400_000_i64;
+    let usage_json = json!({
+        "message": {
+            "model": "claude-opus-4-6",
+            "usage": {
+                "input_tokens": 100,
+                "output_tokens": 50,
+                "cache_read_input_tokens": 200,
+                "cache_creation_input_tokens": 30,
+                "service_tier": "standard"
+            }
+        }
+    });
+    let messages = |needle: &str, answer: &str| {
+        vec![
+            Message {
+                id: None,
+                idx: 0,
+                role: MessageRole::User,
+                author: Some("user".into()),
+                created_at: Some(ts_ms),
+                content: format!("{needle} shared user prompt"),
+                extra_json: serde_json::Value::Null,
+                snippets: Vec::new(),
+            },
+            Message {
+                id: None,
+                idx: 1,
+                role: MessageRole::Agent,
+                author: Some("assistant".into()),
+                created_at: Some(ts_ms + 1_000),
+                content: answer.to_string(),
+                extra_json: usage_json.clone(),
+                snippets: Vec::new(),
+            },
+        ]
+    };
+    let insert_conversation = |agent_slug: &str,
+                               agent_id: i64,
+                               source_id: &str,
+                               source_path: &Path,
+                               external_id: &str,
+                               conv_messages: Vec<Message>| {
+        let conversation = Conversation {
+            id: None,
+            agent_slug: agent_slug.into(),
+            workspace: Some(workspace.clone()),
+            external_id: Some(external_id.into()),
+            title: Some(format!("dedup acceptance {external_id}")),
+            source_path: source_path.to_path_buf(),
+            started_at: Some(ts_ms),
+            ended_at: Some(ts_ms + 2_000),
+            approx_tokens: None,
+            metadata_json: serde_json::Value::Null,
+            messages: conv_messages,
+            source_id: source_id.into(),
+            origin_host: None,
+        };
+        storage
+            .insert_conversations_batched_with_analytics(
+                &[(agent_id, Some(workspace_id), &conversation)],
+                false,
+            )
+            .expect("insert duplicate fixture conversation")
+            .into_iter()
+            .next()
+            .expect("batched fixture insert returns one outcome")
+            .conversation_id
+    };
+
+    let prefix_source = PathBuf::from("/home/u/.claude/projects/-proj/dedup.jsonl");
+    let prefix_messages = messages("prefixdedupneedle", "prefix dedup assistant answer");
+    let prefix_keep = insert_conversation(
+        "claude_code",
+        claude_agent_id,
+        LOCAL_SOURCE_ID,
+        &prefix_source,
+        "-proj/dedup.jsonl",
+        prefix_messages.clone(),
+    );
+    let prefix_drop = insert_conversation(
+        "claude_code",
+        claude_agent_id,
+        LOCAL_SOURCE_ID,
+        &prefix_source,
+        "projects/-proj/dedup.jsonl",
+        prefix_messages,
+    );
+
+    let mirror_messages = messages("mirrordedupneedle", "mirror dedup assistant answer");
+    let mirror_keep = insert_conversation(
+        "factory",
+        factory_agent_id,
+        "laptop",
+        &mirror_file,
+        "fac",
+        mirror_messages.clone(),
+    );
+    let mirror_drop = insert_conversation(
+        "claude_code",
+        claude_agent_id,
+        "laptop",
+        &mirror_file,
+        "fac",
+        mirror_messages,
+    );
+    assert_ne!(prefix_keep, prefix_drop);
+    assert_ne!(mirror_keep, mirror_drop);
+
+    // Start from a coherent, fully indexed state. The defect being exercised
+    // is not insertion; it is whether deletion publishes the same coherent
+    // state again across every derived surface.
+    storage.rebuild_fts().expect("seed canonical FTS");
+    storage.rebuild_analytics().expect("seed analytics rollups");
+    storage.rebuild_daily_stats().expect("seed daily stats");
+    storage
+        .rebuild_token_daily_stats()
+        .expect("seed token daily stats");
+    storage.close().expect("close seeded archive");
+    cass_indexer::indexer::rebuild_tantivy_from_db(&db_path, &data_dir, 4, None)
+        .expect("seed published lexical index");
+
+    let out = cass_cmd(test_home.path())
+        .args([
+            "dedup",
+            "--apply",
+            "--json",
+            "--data-dir",
+            &data_dir.display().to_string(),
+        ])
+        .output()
+        .expect("run cass dedup --apply");
+    assert!(
+        out.status.success(),
+        "dedup --apply failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let receipt: Value = serde_json::from_slice(&out.stdout).expect("dedup json receipt");
+    assert_eq!(
+        receipt["conversations_collapsed"].as_u64(),
+        Some(1),
+        "{receipt:#}"
+    );
+    assert_eq!(receipt["messages_removed"].as_u64(), Some(2), "{receipt:#}");
+    assert_eq!(
+        receipt["misattributed_mirror"]["conversations_removed"].as_u64(),
+        Some(1),
+        "{receipt:#}"
+    );
+    assert_eq!(
+        receipt["misattributed_mirror"]["messages_removed"].as_u64(),
+        Some(2),
+        "{receipt:#}"
+    );
+    assert_eq!(receipt["fts_rebuilt"].as_bool(), Some(true), "{receipt:#}");
+    assert_eq!(
+        receipt["lexical_rebuilt"].as_bool(),
+        Some(true),
+        "{receipt:#}"
+    );
+    assert_eq!(
+        receipt["analytics_rebuilt"].as_bool(),
+        Some(true),
+        "{receipt:#}"
+    );
+    assert_eq!(
+        receipt["daily_stats_rebuilt"].as_bool(),
+        Some(true),
+        "{receipt:#}"
+    );
+    assert_eq!(
+        receipt["token_daily_stats_rebuilt"].as_bool(),
+        Some(true),
+        "{receipt:#}"
+    );
+    assert_eq!(
+        receipt["lexical_rebuild_pending"].as_bool(),
+        Some(false),
+        "{receipt:#}"
+    );
+
+    let storage = cass_storage::storage::sqlite::FrankenStorage::open_strict_readonly(&db_path)
+        .expect("open deduplicated archive read-only");
+    let conn = storage.raw();
+    assert_eq!(
+        query_i64(conn, "SELECT COUNT(*) FROM conversations", &[]),
+        2,
+        "only the bare prefix row and owning mirror row survive"
+    );
+    assert_eq!(query_i64(conn, "SELECT COUNT(*) FROM messages", &[]), 4);
+    assert_eq!(
+        query_i64(
+            conn,
+            "SELECT COUNT(*) FROM conversations WHERE external_id IN (?1, ?2)",
+            coding_agent_search::franken_sync::params!["projects/-proj/dedup.jsonl", "fac"],
+        ),
+        1,
+        "the mirror owner keeps external id fac; the prefixed twin is gone"
+    );
+    assert_eq!(
+        query_i64(
+            conn,
+            "SELECT COUNT(*) FROM conversations WHERE external_id = 'projects/-proj/dedup.jsonl'",
+            &[],
+        ),
+        0
+    );
+    assert_eq!(
+        query_i64(
+            conn,
+            "SELECT COUNT(*) FROM conversations c JOIN agents a ON a.id = c.agent_id \
+             WHERE c.external_id = 'fac' AND a.slug = 'claude_code'",
+            &[],
+        ),
+        0,
+        "the misattributed Claude mirror twin is gone"
+    );
+    assert_eq!(
+        query_i64(
+            conn,
+            "SELECT COUNT(*) FROM conversations c JOIN agents a ON a.id = c.agent_id \
+             WHERE c.external_id = 'fac' AND a.slug = 'factory'",
+            &[],
+        ),
+        1,
+        "the owning Factory mirror row survives"
+    );
+
+    // Canonical FTS parity: exactly the surviving messages are present, and a
+    // needle query resolves to the surviving conversation id rather than either twin.
+    assert_eq!(
+        query_i64(conn, "SELECT COUNT(*) FROM fts_messages", &[]),
+        query_i64(conn, "SELECT COUNT(*) FROM messages", &[]),
+        "db-resident FTS rowids must exactly cover surviving canonical messages"
+    );
+    for (needle, survivor, dropped) in [
+        ("prefixdedupneedle", prefix_keep, prefix_drop),
+        ("mirrordedupneedle", mirror_keep, mirror_drop),
+    ] {
+        let hits: Vec<i64> = conn
+            .query_map_collect(
+                "SELECT m.conversation_id FROM messages m
+                 WHERE m.id IN (
+                   SELECT rowid FROM fts_messages WHERE fts_messages MATCH ?1
+                 )
+                 ORDER BY m.conversation_id",
+                coding_agent_search::franken_sync::params![needle],
+                |row| row.get_typed(0),
+            )
+            .expect("query canonical FTS needle");
+        assert_eq!(
+            hits,
+            vec![survivor],
+            "canonical FTS must retain only the survivor for {needle}; dropped id {dropped}"
+        );
+    }
+
+    // The three analytics rollups are keyed without all-rows permutations, so
+    // summing them is exact: every surviving message has exactly one rollup
+    // contribution and every dropped duplicate contribution must be absent.
+    for table in ["usage_hourly", "usage_daily", "usage_models_daily"] {
+        assert_eq!(
+            query_i64(
+                conn,
+                &format!("SELECT COALESCE(SUM(message_count), 0) FROM {table}"),
+                &[],
+            ),
+            4,
+            "{table} must count exactly the four surviving messages"
+        );
+        assert_eq!(
+            query_i64(
+                conn,
+                &format!(
+                    "SELECT COALESCE(SUM(message_count), 0) FROM {table} \
+                     WHERE agent_slug = 'claude_code' AND source_id = 'local'"
+                ),
+                &[],
+            ),
+            2,
+            "{table} must keep the local Claude survivor only once"
+        );
+        assert_eq!(
+            query_i64(
+                conn,
+                &format!(
+                    "SELECT COALESCE(SUM(message_count), 0) FROM {table} \
+                     WHERE agent_slug = 'claude_code' AND source_id = 'laptop'"
+                ),
+                &[],
+            ),
+            0,
+            "{table} must not retain the dropped misattributed Claude mirror row"
+        );
+        assert_eq!(
+            query_i64(
+                conn,
+                &format!(
+                    "SELECT COALESCE(SUM(message_count), 0) FROM {table} \
+                     WHERE agent_slug = 'factory' AND source_id = 'laptop'"
+                ),
+                &[],
+            ),
+            2,
+            "{table} must keep the owning Factory mirror row"
+        );
+    }
+
+    // daily_stats and token_daily_stats carry explicit global permutation rows.
+    // Compare those rows with the post-delete canonical ledgers rather than a
+    // hard-coded count alone, including byte, token, session, and cost totals.
+    let day_id = cass_storage::storage::sqlite::FrankenStorage::day_id_from_millis(ts_ms);
+    let canonical_chars = query_i64(
+        conn,
+        "SELECT COALESCE(SUM(LENGTH(CAST(content AS BLOB))), 0) FROM messages",
+        &[],
+    );
+    let daily_row: Vec<i64> = conn
+        .query_row_map(
+            "SELECT session_count, message_count, total_chars FROM daily_stats
+             WHERE day_id = ?1 AND agent_slug = 'all' AND source_id = 'all'",
+            coding_agent_search::franken_sync::params![day_id],
+            |row| {
+                Ok(vec![
+                    row.get_typed(0)?,
+                    row.get_typed(1)?,
+                    row.get_typed(2)?,
+                ])
+            },
+        )
+        .expect("global daily_stats row");
+    assert_eq!(
+        daily_row,
+        vec![2, 4, canonical_chars],
+        "daily_stats global parity"
+    );
+
+    let token_expected: Vec<i64> = conn
+        .query_row_map(
+            "SELECT COUNT(*), COALESCE(SUM(total_tokens), 0)
+             FROM token_usage",
+            &[],
+            |row| Ok(vec![row.get_typed(0)?, row.get_typed(1)?]),
+        )
+        .expect("canonical token totals");
+    let token_actual: Vec<i64> = conn
+        .query_row_map(
+            "SELECT api_call_count, grand_total_tokens, session_count FROM token_daily_stats
+             WHERE day_id = ?1 AND agent_slug = 'all' AND source_id = 'all' AND model_family = 'all'",
+            coding_agent_search::franken_sync::params![day_id],
+            |row| Ok(vec![row.get_typed(0)?, row.get_typed(1)?, row.get_typed(2)?]),
+        )
+        .expect("global token_daily_stats row");
+    assert_eq!(
+        token_actual,
+        vec![token_expected[0], token_expected[1], 2],
+        "token_daily_stats global count/token/session parity"
+    );
+    let canonical_cost: f64 = conn
+        .query_row_map(
+            "SELECT COALESCE(SUM(estimated_cost_usd), 0.0) FROM token_usage",
+            &[],
+            |row| row.get_typed(0),
+        )
+        .expect("canonical token cost");
+    let rollup_cost: f64 = conn
+        .query_row_map(
+            "SELECT estimated_cost_usd FROM token_daily_stats
+             WHERE day_id = ?1 AND agent_slug = 'all' AND source_id = 'all' AND model_family = 'all'",
+            coding_agent_search::franken_sync::params![day_id],
+            |row| row.get_typed(0),
+        )
+        .expect("global token_daily_stats cost");
+    assert!(
+        (rollup_cost - canonical_cost).abs() < 0.000_001,
+        "token cost parity: rollup={rollup_cost} canonical={canonical_cost}"
+    );
+    assert!(
+        canonical_cost > 0.0,
+        "fixture must exercise priced token rows"
+    );
+    storage
+        .close_without_checkpoint()
+        .expect("close readonly archive");
+
+    // The pre-existing published lexical index must have been replaced too:
+    // each needle returns the surviving conversation and neither dropped twin.
+    for (needle, survivor, dropped) in [
+        ("prefixdedupneedle", prefix_keep, prefix_drop),
+        ("mirrordedupneedle", mirror_keep, mirror_drop),
+    ] {
+        let out = cass_cmd(test_home.path())
+            .args([
+                "search",
+                needle,
+                "--json",
+                "--mode",
+                "lexical",
+                "--limit",
+                "10",
+                "--data-dir",
+                &data_dir.display().to_string(),
+            ])
+            .output()
+            .expect("run lexical acceptance search");
+        assert!(
+            out.status.success(),
+            "lexical search for {needle} failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let payload: Value = serde_json::from_slice(&out.stdout).expect("lexical search json");
+        let hit_ids: Vec<i64> = payload["hits"]
+            .as_array()
+            .expect("search hits array")
+            .iter()
+            .filter_map(|hit| hit["conversation_id"].as_i64())
+            .collect();
+        assert_eq!(
+            hit_ids,
+            vec![survivor],
+            "published lexical search for {needle} must retain only survivor {survivor}, not dropped twin {dropped}: {payload:#}"
+        );
+    }
 }
