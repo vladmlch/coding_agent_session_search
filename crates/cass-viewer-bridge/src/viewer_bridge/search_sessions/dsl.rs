@@ -949,8 +949,24 @@ fn literal_tokens(text: &str) -> Vec<String> {
 /// so a token is never cut the way a byte-windowed chunk would cut it,
 /// and no token vector is built.
 fn scan_region_tokens(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|ch: char| !ch.is_alphanumeric())
-        .filter(|token| !token.is_empty())
+    scan_region_token_spans(text).map(|(_, _, token)| token)
+}
+
+/// Preserve the existing non-alphanumeric token boundaries while retaining
+/// offsets into the original text, before Unicode lowercasing changes lengths.
+fn scan_region_token_spans(text: &str) -> impl Iterator<Item = (usize, usize, &str)> {
+    let mut chars = text.char_indices();
+    std::iter::from_fn(move || {
+        let (start, first) = chars.by_ref().find(|(_, ch)| ch.is_alphanumeric())?;
+        let mut end = start + first.len_utf8();
+        for (offset, ch) in chars.by_ref() {
+            if !ch.is_alphanumeric() {
+                break;
+            }
+            end = offset + ch.len_utf8();
+        }
+        Some((start, end, &text[start..end]))
+    })
 }
 
 impl LiteralMatcher {
@@ -1037,5 +1053,45 @@ impl LiteralMatcher {
             }
             false
         }
+    }
+
+    /// Earliest positive witness span, in original UTF-8 bytes. The caller has
+    /// already proved region membership: for a bare multi-term literal this
+    /// locates its earliest matching term, while an exact phrase stays whole.
+    pub(super) fn find_earliest_match_span(&self, text: &str) -> Option<(usize, usize)> {
+        if self.never || self.tokens.is_empty() {
+            return None;
+        }
+        if !self.exact {
+            for (start, end, token) in scan_region_token_spans(text) {
+                let lowered = token.to_lowercase();
+                if self
+                    .tokens
+                    .iter()
+                    .any(|word| lowered.starts_with(word.as_str()))
+                {
+                    return Some((start, end));
+                }
+            }
+            return None;
+        }
+
+        let want = self.tokens.len();
+        let mut window: Vec<(usize, usize, String)> = Vec::with_capacity(want);
+        for (start, end, token) in scan_region_token_spans(text) {
+            if window.len() == want {
+                window.remove(0);
+            }
+            window.push((start, end, token.to_lowercase()));
+            if window.len() == want
+                && window
+                    .iter()
+                    .zip(&self.tokens)
+                    .all(|((_, _, token), expected)| token == expected)
+            {
+                return Some((window[0].0, window[want - 1].1));
+            }
+        }
+        None
     }
 }

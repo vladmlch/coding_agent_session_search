@@ -343,20 +343,23 @@ impl CacheShards {
 
         self.remove_ghost(&key);
 
-        let shard = self.shard_mut(shard_name);
-        let old_val = shard.put(key, value);
-        let (old_cost, old_bytes) = old_val.as_ref().map_or((0, 0), |v| {
+        let displaced = self.shard_mut(shard_name).push(key, value);
+        let (displaced_cost, displaced_bytes) = displaced.as_ref().map_or((0, 0), |(_, v)| {
             (v.len(), v.iter().map(CachedHit::approx_bytes).sum())
         });
 
         self.total_cost = self
             .total_cost
             .saturating_add(new_cost)
-            .saturating_sub(old_cost);
+            .saturating_sub(displaced_cost);
         self.total_bytes = self
             .total_bytes
             .saturating_add(new_bytes)
-            .saturating_sub(old_bytes);
+            .saturating_sub(displaced_bytes);
+        if !replacing && let Some((evicted_key, _)) = displaced {
+            self.eviction_count += 1;
+            self.record_ghost(evicted_key);
+        }
         self.evict_until_within_cap();
     }
 
@@ -1411,11 +1414,11 @@ impl SearchClient {
         if query.is_empty() {
             return None;
         }
-        let cache = self.prefix_cache.lock().ok()?;
+        let mut cache = self.prefix_cache.lock().ok()?;
         let shard_name = self.shard_name(filters);
-        let shard = cache.shard_opt(&shard_name)?;
+        let shard = cache.shards.get_mut(shard_name.as_str())?;
         let key = self.cache_key(query, filters, field_mask);
-        shard.peek(&key).cloned()
+        shard.get(&key).cloned()
     }
 
     pub(in crate::search::query) fn put_cache(

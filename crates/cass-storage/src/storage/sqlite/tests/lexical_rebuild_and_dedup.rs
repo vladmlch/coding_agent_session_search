@@ -133,7 +133,7 @@ fn collapse_external_id_prefix_duplicates_drops_prefixed_twin_only() {
                 role: MessageRole::User,
                 author: Some("user".into()),
                 created_at: Some(1_700_000_000_010),
-                content: format!("first {external_id}"),
+                content: "first shared message".into(),
                 extra_json: serde_json::Value::Null,
                 snippets: Vec::new(),
             },
@@ -143,7 +143,7 @@ fn collapse_external_id_prefix_duplicates_drops_prefixed_twin_only() {
                 role: MessageRole::Agent,
                 author: Some("assistant".into()),
                 created_at: Some(1_700_000_000_020),
-                content: format!("second {external_id}"),
+                content: "second shared message".into(),
                 extra_json: serde_json::Value::Null,
                 snippets: Vec::new(),
             },
@@ -202,7 +202,35 @@ fn collapse_external_id_prefix_duplicates_drops_prefixed_twin_only() {
         "dry-run must not invalidate semantic assets"
     );
 
-    // Apply: drops the prefixed twin + its 2 messages; keeps canonical.
+    // A richer/different prefixed transcript must survive, even when all of
+    // its source and external identity evidence matches the bare row.
+    let drop_id = dry.pairs[0].drop_conversation_id;
+    storage.conn.execute_compat(
+        "UPDATE messages SET content = 'unique retained message' WHERE conversation_id = ?1 AND idx = 1",
+        fparams![drop_id],
+    ).unwrap();
+    assert_eq!(
+        storage
+            .collapse_external_id_prefix_duplicates(true)
+            .unwrap()
+            .conversations_affected,
+        0
+    );
+    assert_eq!(
+        storage
+            .collapse_external_id_prefix_duplicates(false)
+            .unwrap()
+            .conversations_affected,
+        0
+    );
+    assert_eq!(conv_count(&storage), 2);
+    assert_eq!(msg_count(&storage), 4);
+    storage.conn.execute_compat(
+        "UPDATE messages SET content = 'second shared message' WHERE conversation_id = ?1 AND idx = 1",
+        fparams![drop_id],
+    ).unwrap();
+
+    // Apply: drops the fully covered prefixed twin; keeps canonical.
     let applied = storage
         .collapse_external_id_prefix_duplicates(false)
         .unwrap();
@@ -290,12 +318,7 @@ fn collapse_misattributed_mirror_rows_drops_only_duplicates_of_owned_files() {
     };
     let factory_file = factory_container.join("sessions/-proj/fac.jsonl");
     let factory_row = seed("factory", "laptop", &factory_file, "fac");
-    let claude_dup = seed(
-        "claude_code",
-        "laptop",
-        &factory_file,
-        "sessions/-proj/fac.jsonl",
-    );
+    let claude_dup = seed("claude_code", "laptop", &factory_file, "fac");
     let pi_file = pi_container.join("sessions/--proj--/pi.jsonl");
     let claude_only = seed(
         "claude_code",
@@ -316,6 +339,7 @@ fn collapse_misattributed_mirror_rows_drops_only_duplicates_of_owned_files() {
         "-proj/l.jsonl",
     );
     let other_source = seed("claude_code", "server", &factory_file, "server-copy");
+    let another_session = seed("claude_code", "laptop", &factory_file, "different-session");
 
     let containers = [
         MirrorContainerOwners {
@@ -352,7 +376,7 @@ fn collapse_misattributed_mirror_rows_drops_only_duplicates_of_owned_files() {
     assert!(dry.dry_run);
     assert_eq!(dry.conversations_affected, 1);
     assert_eq!(dry.messages_affected, 2);
-    assert_eq!(dry.unmatched, 1);
+    assert_eq!(dry.unmatched, 2);
     let reported: Vec<(i64, Option<i64>)> = dry
         .rows
         .iter()
@@ -360,15 +384,45 @@ fn collapse_misattributed_mirror_rows_drops_only_duplicates_of_owned_files() {
         .collect();
     assert_eq!(
         reported,
-        [(claude_dup, Some(factory_row)), (claude_only, None)]
+        [
+            (claude_dup, Some(factory_row)),
+            (claude_only, None),
+            (another_session, None)
+        ]
     );
     assert_eq!(ids(&storage), all, "a dry run deletes nothing");
 
+    storage.conn.execute_compat(
+        "UPDATE messages SET content = 'unique mirror message' WHERE conversation_id = ?1 AND idx = 1",
+        fparams![claude_dup],
+    ).unwrap();
+    let incomplete = storage
+        .collapse_misattributed_mirror_rows(&containers, false)
+        .unwrap();
+    assert_eq!(
+        incomplete.conversations_affected, 0,
+        "identity alone cannot prove message coverage"
+    );
+    assert_eq!(ids(&storage), all);
+    storage
+        .conn
+        .execute_compat(
+            "UPDATE messages SET content = 'fac 1' WHERE conversation_id = ?1 AND idx = 1",
+            fparams![claude_dup],
+        )
+        .unwrap();
     let applied = storage
         .collapse_misattributed_mirror_rows(&containers, false)
         .unwrap();
     assert_eq!(applied.conversations_affected, 1);
-    let mut expected = vec![factory_row, claude_only, claude_ok, local, other_source];
+    let mut expected = vec![
+        factory_row,
+        claude_only,
+        claude_ok,
+        local,
+        other_source,
+        another_session,
+    ];
     expected.sort_unstable();
     assert_eq!(ids(&storage), expected, "only the duplicate is removed");
     let orphan_messages: i64 = storage
@@ -386,7 +440,7 @@ fn collapse_misattributed_mirror_rows_drops_only_duplicates_of_owned_files() {
         .unwrap();
     assert_eq!(again.conversations_affected, 0);
     assert_eq!(
-        again.unmatched, 1,
+        again.unmatched, 2,
         "the only copy is still reported, never removed"
     );
 }

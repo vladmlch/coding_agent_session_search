@@ -820,15 +820,10 @@ pub(in crate::indexer) fn run_index_lexical_and_scan(
                     let t_index = t_index
                         .as_mut()
                         .expect("tantivy index must remain open for lexical commit");
-                    // Whole-archive republish deferral: drain the pending
-                    // region documents the per-batch prelude skipped before
-                    // this run's final seal. For the streaming flavor the
-                    // consumer already drained at its own final commit, so
-                    // this pass finds nothing pending; for the batch flavor
-                    // this IS the drain. No-op when the latch was never set.
-                    if t_index.region_doc_convergence_deferred_to_final_drain() {
+                    // Also recover pending marks from an interrupted prior
+                    // run when this run did not set the deferral latch.
+                    let converged_pending_region_docs =
                         t_index.converge_pending_search_region_docs(storage.raw(), i64::MAX)?;
-                    }
                     // Seals any region documents staged during the run;
                     // their queued marks stamps land `published` only
                     // after the commit succeeds.
@@ -843,7 +838,8 @@ pub(in crate::indexer) fn run_index_lexical_and_scan(
                     // work with parked counters, so it runs under the
                     // finalize-class grace like the WAL checkpoint does.
                     if (scan_canonical_mutations.inserted_messages > 0
-                        || scan_canonical_mutations.inserted_conversations > 0)
+                        || scan_canonical_mutations.inserted_conversations > 0
+                        || converged_pending_region_docs > 0)
                         && !lexical_post_run_maintenance_skipped_for_test()
                     {
                         if let Some(progress) = ctx.opts.progress.as_ref() {

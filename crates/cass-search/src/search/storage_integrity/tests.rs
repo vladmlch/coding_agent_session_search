@@ -1,5 +1,43 @@
 use super::*;
 
+#[cfg(unix)]
+#[test]
+fn native_writer_probe_does_not_substitute_lossy_path_bytes() {
+    use std::os::unix::ffi::OsStringExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let replacement = dir.path().join("archive\u{fffd}.db");
+    let healthy = crate::franken_sync::Connection::open(replacement.to_str().unwrap()).unwrap();
+    healthy
+        .execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t(x);")
+        .unwrap();
+    healthy.close_without_checkpoint().unwrap();
+    let original = dir
+        .path()
+        .join(std::ffi::OsString::from_vec(b"archive\xff.db".to_vec()));
+    let created_invalid = match std::fs::write(&original, b"not a SQLite archive") {
+        Ok(()) => true,
+        // macOS APFS forbids invalid-UTF-8 directory entries (EILSEQ); still
+        // verify that probing the non-UTF-8 path is rejected rather than
+        // substituting the healthy `archive\u{fffd}.db` neighbor.
+        Err(err) if err.raw_os_error() == Some(libc::EILSEQ) => false,
+        Err(err) => panic!("unexpected write error for invalid UTF-8 test path: {err}"),
+    };
+    assert_eq!(
+        inspect_native_writer_lock(&original),
+        LockAdmissionProbe::Unclassified
+    );
+    assert_eq!(
+        inspect_schema_state_from_isolated_snapshot(
+            &original,
+            std::time::Duration::from_millis(200)
+        ),
+        SchemaSnapshotProbe::Unclassified
+    );
+    if created_invalid {
+        assert_eq!(std::fs::read(&original).unwrap(), b"not a SQLite archive");
+    }
+}
+
 const ALL_STATES: &[StorageState] = &[
     StorageState::Ok,
     StorageState::DerivedOnlyDrift,
@@ -737,8 +775,129 @@ fn dedicated_probe_requires_orphan_or_malformed_sidecar_evidence() -> anyhow::Re
 
     // An SHM without its source WAL is an actual orphan signal.
     std::fs::write(&shm_path, [0_u8; 32])?;
+    assert!(
+        wal_sidecars_are_structurally_suspect(&db_path),
+        "truncated SHM alongside WAL must be rejected as suspect, not contention"
+    );
+    assert_eq!(
+        inspect_native_writer_lock(&db_path),
+        LockAdmissionProbe::Unclassified,
+        "truncated SHM must never be classified as writer contention"
+    );
     let renamed_wal = dir.path().join("retained-wal-fixture");
     std::fs::rename(&wal_path, renamed_wal)?;
     assert!(wal_sidecars_are_structurally_suspect(&db_path));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn native_writer_probe_classifies_external_exclusive_wal_lock_without_timeout() -> anyhow::Result<()>
+{
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    const CHILD_ENV: &str = "CASS_TEST_WAL_LOCK_PROBE_CHILD_DB";
+    if let Some(child_db) = std::env::var_os(CHILD_ENV) {
+        let db_str = child_db.to_string_lossy().into_owned();
+        let conn = crate::franken_sync::Connection::open(&db_str)?;
+        conn.execute_batch(
+            "PRAGMA locking_mode = EXCLUSIVE;
+             BEGIN EXCLUSIVE;
+             INSERT INTO t VALUES (1);",
+        )?;
+        println!("WAL_LOCK_READY");
+        std::io::stdout().flush()?;
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+        conn.execute_batch("ROLLBACK;")?;
+        conn.close()?;
+        return Ok(());
+    }
+
+    struct KillOnDrop(Option<Child>);
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            if let Some(child) = self.0.as_mut() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    let dir = tempfile::tempdir()?;
+    let db_path = dir.path().join("locked_wal.db");
+    let db_str = db_path.to_str().expect("utf8 tempdir");
+    let seed = crate::franken_sync::Connection::open(db_str)?;
+    seed.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t(x); INSERT INTO t VALUES (0);")?;
+    seed.close_without_checkpoint()?;
+
+    let module = module_path!().split_once("::").unwrap().1;
+    let test_name = format!(
+        "{module}::native_writer_probe_classifies_external_exclusive_wal_lock_without_timeout"
+    );
+    let mut child = KillOnDrop(Some(
+        Command::new(std::env::current_exe()?)
+            .args(["--exact", &test_name, "--nocapture"])
+            .env(CHILD_ENV, &db_path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?,
+    ));
+    let stdout = child
+        .0
+        .as_mut()
+        .unwrap()
+        .stdout
+        .take()
+        .expect("piped stdout");
+    let mut reader = BufReader::new(stdout);
+    let mut ready = false;
+    let mut line = String::new();
+    while reader.read_line(&mut line)? > 0 {
+        if line.contains("WAL_LOCK_READY") {
+            ready = true;
+            break;
+        }
+        line.clear();
+    }
+    assert!(ready, "child process did not acquire exclusive WAL lock");
+    assert!(wal_sidecar_path(&db_path).is_file());
+    assert!(shm_sidecar_path(&db_path).is_file());
+
+    let started = Instant::now();
+    let direct = inspect_native_writer_lock(&db_path);
+    let elapsed = started.elapsed();
+    let probe = probe_dedicated_storage_state(&db_path, Duration::from_millis(100));
+
+    // Release child before asserting so failures clean up promptly.
+    drop(child.0.as_mut().unwrap().stdin.take());
+    let status = child.0.as_mut().unwrap().wait()?;
+    assert!(status.success(), "lock-holder child failed: {status}");
+
+    assert_eq!(
+        direct,
+        LockAdmissionProbe::BusyOrLocked,
+        "expected BusyOrLocked in <100ms, got {direct:?} after {elapsed:?}"
+    );
+    assert!(
+        probe.busy_or_locked,
+        "expected probe.busy_or_locked = true, got {probe:?}"
+    );
+    let contention_check = probe
+        .checks_attempted
+        .iter()
+        .find(|check| check.name == "contention_classification")
+        .expect("contention check recorded");
+    assert!(
+        !contention_check.timed_out,
+        "lock probe must not time out waiting on busy_timeout: {contention_check:?}"
+    );
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "zero-timeout lock probe should not block on rusqlite default 5s busy_timeout: {elapsed:?}"
+    );
     Ok(())
 }

@@ -678,10 +678,12 @@ pub(crate) fn extract(packet: &ConversationPacket) -> ProviderExtraction {
         tools.note_interrupted(&call_id);
     }
 
-    // Codex subagent evidence lives in `session_meta.payload.parent_thread_id`
-    // / `source.subagent.thread_spawn`; normalization drops `session_meta`
-    // records, so the canonical packet carries no parent evidence today
-    // (packet-contract gap — the relation stays unknown, never fabricated).
+    // Codex subagent verdicts arrive in metadata.is_subagent /
+    // metadata.parent_id (FAD feat/subagent-verdicts): the connector lifts
+    // them from session_meta.payload.parent_thread_id /
+    // source.subagent.thread_spawn during normalization. parent_id is the
+    // parent thread's UUID, retained here for the separate facts resolver.
+    // Absent metadata stays unknown, never fabricated.
     let is_subagent = packet
         .payload
         .metadata_json

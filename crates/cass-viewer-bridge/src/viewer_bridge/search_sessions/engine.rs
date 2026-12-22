@@ -840,7 +840,12 @@ pub fn search_sessions(
             };
             // Snippets hydrate exactly the regions surfaced as matches —
             // bounded by the page's witness set, never the corpus.
-            let snippet = region_text(connection, region, &mut stats)?.unwrap_or_default();
+            let raw_text = region_text(connection, region, &mut stats)?.unwrap_or_default();
+            let witness_matcher = plan
+                .positive_branches
+                .get(branch)
+                .and_then(|(literal, exact)| matchers[usize::from(*exact)].get(literal));
+            let snippet = super::snippets::format_witness_snippet(&raw_text, witness_matcher);
             session_matches.push(json!({
                 "location": region.scope,
                 "location_type": region.scope,
@@ -851,7 +856,7 @@ pub fn search_sessions(
                 "message_idx": region.message_idx,
                 "message_id": region.message_id,
                 "branch_id": branch,
-                "snippet": snippet.chars().take(160).collect::<String>(),
+                "snippet": snippet,
                 "anchor_status": if region.message_idx.is_some() { "verified" } else { "unavailable" },
                 "score": Value::Null,
             }));

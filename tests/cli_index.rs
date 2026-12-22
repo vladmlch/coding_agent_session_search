@@ -193,6 +193,100 @@ fn index_creates_db_and_index() {
 }
 
 #[test]
+fn cdzcl_index_idempotency_separates_watch_once_targets() {
+    use coding_agent_search::storage::sqlite::FrankenStorage;
+    use serde_json::{Value, json};
+    use std::io::Write;
+
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path();
+    fs::write(home.join(".env"), "").unwrap();
+    let data_dir = home.join("data");
+    let db_path = data_dir.join("agent_search.db");
+    let project = home.join(".claude/projects/-watch-once-cache");
+    fs::create_dir_all(&project).unwrap();
+    let write_session = |path: &std::path::Path, ordinal: usize| {
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({
+                "type": "user", "sessionId": format!("watch-once-cache-{ordinal}"),
+                "uuid": format!("watch-once-cache-{ordinal}-0"),
+                "timestamp": "2025-11-12T18:31:18.697Z",
+                "cwd": home.to_string_lossy(),
+                "message": {"role": "user", "content": format!("watch once cache evidence {ordinal}")}
+            })
+        )
+        .unwrap();
+    };
+    let first = project.join("first.jsonl");
+    let second = project.join("second.jsonl");
+    write_session(&first, 1);
+    write_session(&second, 2);
+
+    let command = |target: &std::path::Path| {
+        let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("cass"));
+        cmd.env_clear();
+        for key in ["PATH", "SystemRoot", "WINDIR"] {
+            if let Some(value) = std::env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
+        cmd.current_dir(home)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("XDG_DATA_HOME", home.join(".local/share"))
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
+            .env("CODEX_HOME", home.join(".codex"))
+            .env("RUST_MIN_STACK", "134217728")
+            .args(["--db"])
+            .arg(&db_path)
+            .args([
+                "index",
+                "--json",
+                "--no-progress-events",
+                "--idempotency-key",
+                "watch-once-cache-shape",
+                "--watch-once",
+            ])
+            .arg(target)
+            .arg("--data-dir")
+            .arg(&data_dir);
+        cmd
+    };
+
+    let first_run = command(&first).output().unwrap();
+    assert!(
+        first_run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first_run.stderr)
+    );
+    let first_payload: Value = serde_json::from_slice(&first_run.stdout).unwrap();
+    assert_eq!(first_payload["success"], true);
+    assert_eq!(first_payload["messages"], 1);
+    assert_eq!(first_payload["cached"], false);
+
+    let second_run = command(&second).output().unwrap();
+    assert_eq!(second_run.status.code(), Some(5));
+    assert!(
+        String::from_utf8_lossy(&second_run.stderr).contains("different parameters"),
+        "{}",
+        String::from_utf8_lossy(&second_run.stderr)
+    );
+
+    let storage = FrankenStorage::open_readonly(&db_path).unwrap();
+    assert_eq!(storage.total_conversation_count().unwrap(), 1);
+    assert_eq!(storage.total_message_count().unwrap(), 1);
+    storage.close_without_checkpoint().unwrap();
+}
+
+#[test]
 fn cdzcl_index_idempotency_rejects_invalid_cached_payloads() {
     use coding_agent_search::franken_sync::compat::ConnectionExt;
     use coding_agent_search::franken_sync::compat::RowExt;

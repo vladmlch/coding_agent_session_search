@@ -689,6 +689,7 @@ impl FrankenConnectionManager {
             storage: Some(storage),
             mgr: self,
             committed: false,
+            _doctor_guard,
         })
     }
 
@@ -733,6 +734,7 @@ impl FrankenConnectionManager {
             storage: Some(storage),
             mgr: self,
             committed: false,
+            _doctor_guard,
         })
     }
 
@@ -768,6 +770,9 @@ pub struct WriterGuard<'a> {
     storage: Option<FrankenStorage>,
     mgr: &'a FrankenConnectionManager,
     committed: bool,
+    // Must outlive rollback and connection close in Drop. Holding admission
+    // only during open allows doctor replacement beneath an active writer.
+    _doctor_guard: DoctorMutationDbOpenGuard,
 }
 
 impl<'a> WriterGuard<'a> {

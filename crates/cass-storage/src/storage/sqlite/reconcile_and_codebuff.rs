@@ -630,16 +630,23 @@ pub(super) fn conversation_tail_state(conv: &Conversation) -> (Option<i64>, Opti
     )
 }
 
-pub(super) fn conversation_tail_ended_at_candidate(conv: &Conversation) -> Option<i64> {
-    let max_message_created_at = conv.messages.iter().filter_map(|msg| msg.created_at).max();
-    max_message_created_at.max(conv.ended_at)
+pub(super) fn conversation_tail_ended_at_candidate_after_insert(
+    conv: &Conversation,
+    inserted_last_message_created_at: Option<i64>,
+) -> Option<i64> {
+    inserted_last_message_created_at.max(conv.ended_at)
 }
 
-pub(super) fn borrowed_messages_tail_state(messages: &[&Message]) -> (Option<i64>, Option<i64>) {
-    (
-        messages.iter().map(|msg| msg.idx).max(),
-        messages.iter().filter_map(|msg| msg.created_at).max(),
-    )
+pub(super) fn inserted_messages_tail_state<'a>(
+    messages: impl IntoIterator<Item = &'a Message>,
+) -> (Option<i64>, Option<i64>) {
+    let mut last_idx = None;
+    let mut last_created_at = None;
+    for msg in messages {
+        last_idx = last_idx.max(Some(msg.idx));
+        last_created_at = last_created_at.max(msg.created_at);
+    }
+    (last_idx, last_created_at)
 }
 
 pub(super) fn role_from_str(role: &str) -> MessageRole {
@@ -698,14 +705,22 @@ pub(super) fn message_native_id(msg: &Message) -> Option<String> {
 }
 
 pub(super) fn native_id_from_extra(extra: &serde_json::Value) -> Option<String> {
-    extra
-        .pointer("/payload/call_id")
-        .or_else(|| extra.pointer("/payload/id"))
-        .or_else(|| extra.get("tool_call_id"))
-        .or_else(|| extra.pointer("/cass/invocations/0/call_id"))
-        .and_then(serde_json::Value::as_str)
-        .filter(|native_id| !native_id.is_empty())
-        .map(str::to_owned)
+    fn non_blank_candidate(value: Option<&serde_json::Value>) -> Option<&str> {
+        value
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|native_id| !native_id.is_empty())
+    }
+
+    [
+        extra.pointer("/payload/call_id"),
+        extra.pointer("/payload/id"),
+        extra.get("tool_call_id"),
+        extra.pointer("/cass/invocations/0/call_id"),
+    ]
+    .into_iter()
+    .find_map(non_blank_candidate)
+    .map(str::to_owned)
 }
 
 /// The replay core plus the native record identity of one message.

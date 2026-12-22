@@ -163,6 +163,7 @@ struct State {
     pending: VecDeque<PendingJob>,
     cancellations: VecDeque<CancelScope>,
     active: Option<JobControl>,
+    processing_cancel: bool,
     stopped: bool,
     receiver_alive: bool,
 }
@@ -212,6 +213,7 @@ pub(super) fn channel() -> (Sender, Receiver) {
         pending: VecDeque::new(),
         cancellations: VecDeque::new(),
         active: None,
+        processing_cancel: false,
         stopped: false,
         receiver_alive: true,
     }));
@@ -247,6 +249,16 @@ fn validate_request(parts: &[&str]) -> Result<(), String> {
 }
 
 impl Sender {
+    pub(super) fn has_pending_or_active_work(&self) -> bool {
+        self.state.lock().map_or(true, |state| {
+            state.receiver_alive
+                && (state.active.is_some()
+                    || state.processing_cancel
+                    || !state.pending.is_empty()
+                    || !state.cancellations.is_empty())
+        })
+    }
+
     /// Admission never waits for queue space. Exact duplicate pending jobs
     /// coalesce, but an active job may have one pending rerun for freshness.
     pub(super) fn send(&self, message: WorkerMessage) -> Result<(), String> {
@@ -447,6 +459,12 @@ impl Receiver {
     }
 
     pub(super) fn recv(&self) -> Result<(WorkerMessage, Option<JobPermit>), String> {
+        // Returning to recv proves the previous durable cancellation operation
+        // has completed (or was put back on the deferred queue).
+        self.state
+            .lock()
+            .map_err(|_| "embedding queue state lock poisoned".to_string())?
+            .processing_cancel = false;
         loop {
             let retry_delay =
                 {
@@ -466,6 +484,7 @@ impl Receiver {
                         let scope = state.cancellations.remove(position).ok_or_else(|| {
                             "selected embedding cancellation disappeared".to_string()
                         })?;
+                        state.processing_cancel = true;
                         return Ok((
                             WorkerMessage::Cancel {
                                 db_path: scope.db_path,
@@ -569,6 +588,36 @@ mod tests {
                 model_id: model.map(str::to_string),
             })
             .unwrap();
+    }
+
+    #[test]
+    fn work_remains_visible_after_dequeue_until_processing_completes() {
+        let (sender, receiver) = channel();
+        assert!(!sender.has_pending_or_active_work());
+        sender.send(WorkerMessage::Submit(job(1))).unwrap();
+        assert!(sender.has_pending_or_active_work());
+        let (_, permit) = receiver.recv().unwrap();
+        assert!(
+            sender.has_pending_or_active_work(),
+            "dequeue is not completion"
+        );
+        drop(permit);
+        assert!(!sender.has_pending_or_active_work());
+        cancel(&sender, 1, None);
+        assert!(sender.has_pending_or_active_work());
+        let (message, permit) = receiver.recv().unwrap();
+        assert!(matches!(message, WorkerMessage::Cancel { .. }));
+        assert!(permit.is_none());
+        assert!(
+            sender.has_pending_or_active_work(),
+            "durable cleanup is still running"
+        );
+        sender.send(WorkerMessage::Shutdown).unwrap();
+        assert!(matches!(
+            receiver.recv().unwrap().0,
+            WorkerMessage::Shutdown
+        ));
+        assert!(!sender.has_pending_or_active_work());
     }
 
     #[test]

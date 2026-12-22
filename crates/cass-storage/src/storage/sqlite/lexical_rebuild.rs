@@ -204,6 +204,7 @@ pub(super) fn truncate_lexical_rebuild_message_content(messages: &mut [Message],
 impl FrankenStorage {
     /// Messages of one conversation, counted through `idx_messages_conv_idx`
     /// where the schema has it, avoiding a whole-table scan of `messages`.
+    #[cfg(test)]
     pub(super) fn conversation_message_count(&self, conversation_id: i64) -> Result<usize> {
         let indexed: bool = self
             .conn

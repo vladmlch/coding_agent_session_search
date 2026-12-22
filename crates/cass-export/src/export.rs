@@ -5,10 +5,12 @@
 //! - JSON - structured data for programmatic use
 //! - Plain Text - simple, copy-paste friendly format
 
+use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 
 use cass_search::search::query::SearchHit;
 
@@ -17,6 +19,140 @@ pub mod indexed;
 pub mod message_parse;
 #[doc(hidden)]
 pub mod projection;
+
+/// Append a SQLite sidecar suffix to the whole path spelling (`db` +
+/// `-wal` is `db-wal`, not an extension replacement).
+fn sqlite_sidecar_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut spelling = path.as_os_str().to_os_string();
+    spelling.push(suffix);
+    PathBuf::from(spelling)
+}
+
+/// Resolve a path's existing parent and reattach its final component. This
+/// canonicalizes `..` and symlinked directories even when the output file
+/// itself does not exist yet, without following a final-output symlink away
+/// from the entry `File::create` would open.
+fn resolve_path_through_parent(path: &Path, label: &str) -> Result<PathBuf> {
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("{label} has no file name: {}", path.display()))?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let resolved_parent = std::fs::canonicalize(parent)
+        .with_context(|| format!("Failed to resolve {label} directory {}", parent.display()))?;
+    Ok(resolved_parent.join(file_name))
+}
+
+/// Prove an export output path cannot truncate an input before
+/// `File::create` follows symlinks and truncates it.
+///
+/// The checks are deliberately dual: canonical-path comparison catches a
+/// missing SQLite sidecar spelled exactly as `archive.db-wal`, while
+/// `FileIdentity` catches hardlinks and symlinks to existing protected
+/// files whose canonical spellings differ. Both the database path as the
+/// caller spelled it (SQLite derives sidecar names from that spelling) and
+/// its canonical target are protected, together with `-wal`, `-shm` and
+/// `-journal` companions and the source session path used as the export
+/// identity key.
+#[doc(hidden)]
+pub fn ensure_export_output_does_not_alias_inputs(
+    output_path: &Path,
+    db_path: &Path,
+    source_path: &Path,
+) -> Result<()> {
+    let resolved_output = resolve_path_through_parent(output_path, "export output path")?;
+    let output_canonical = match std::fs::canonicalize(&resolved_output) {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => resolved_output.clone(),
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!(
+                    "Failed to resolve export output path {}",
+                    resolved_output.display()
+                )
+            });
+        }
+    };
+
+    let resolved_db_input = resolve_path_through_parent(db_path, "archive database path")?;
+    let db_canonical = std::fs::canonicalize(db_path).with_context(|| {
+        format!(
+            "Failed to resolve archive database path {}",
+            db_path.display()
+        )
+    })?;
+
+    let mut protected = vec![
+        (resolved_db_input.clone(), "archive database".to_string()),
+        (db_canonical.clone(), "archive database".to_string()),
+    ];
+    for db_spelling in [&resolved_db_input, &db_canonical] {
+        for (suffix, label) in [
+            ("-wal", "archive database WAL sidecar"),
+            ("-shm", "archive database SHM sidecar"),
+            ("-journal", "archive database rollback journal"),
+        ] {
+            protected.push((sqlite_sidecar_path(db_spelling, suffix), label.to_string()));
+        }
+    }
+    if let Ok(source_canonical) = std::fs::canonicalize(source_path) {
+        protected.push((source_canonical, "source session file".to_string()));
+    }
+    protected.sort();
+    protected.dedup();
+
+    for (protected_path, label) in &protected {
+        if resolved_output == *protected_path || output_canonical == *protected_path {
+            bail!(
+                "export output {} aliases the {label} {}",
+                output_path.display(),
+                protected_path.display()
+            );
+        }
+    }
+
+    let output_identity =
+        match cass_storage::franken_sync::FileIdentity::from_path(&resolved_output) {
+            Ok(identity) => identity,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!(
+                        "Failed to inspect export output identity {}",
+                        resolved_output.display()
+                    )
+                });
+            }
+        };
+    let Some(output_identity) = output_identity else {
+        return Ok(());
+    };
+    for (protected_path, label) in &protected {
+        let protected_identity =
+            match cass_storage::franken_sync::FileIdentity::from_path(protected_path) {
+                Ok(identity) => identity,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!(
+                            "Failed to inspect {label} identity {}",
+                            protected_path.display()
+                        )
+                    });
+                }
+            };
+        if protected_identity == Some(output_identity) {
+            bail!(
+                "export output {} refers to the same filesystem object as the {label} {}",
+                output_path.display(),
+                protected_path.display()
+            );
+        }
+    }
+    Ok(())
+}
 
 /// Sharing policy applied before raw or archived conversation data is rendered.
 /// Export policy is independent of index-time settings: an archive built with

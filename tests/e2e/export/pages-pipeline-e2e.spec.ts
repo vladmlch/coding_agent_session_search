@@ -2,7 +2,7 @@
  * Pages Pipeline E2E Tests
  *
  * Validates the complete pages export pipeline in browser:
- * Export → Encrypt → Bundle → Verify → Decrypt
+ * Export → Bundle → Verify → Load unencrypted archive
  *
  * Acceptance Criteria (bead 3fu1):
  * - pages bundle/verify flows exercised end-to-end with real fixtures
@@ -16,7 +16,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "fs";
 import http from "http";
 import type { AddressInfo } from "net";
-import type { Page } from "@playwright/test";
 import path from "path";
 import { collectBrowserErrors, expect, test, waitForPageReady } from "../setup/test-utils";
 
@@ -183,8 +182,10 @@ test.describe("Pages Bundle - Browser Validation", () => {
     });
 
     await test.step("Wait for JavaScript initialization", async () => {
-      // Wait for any deferred initialization
-      await page.waitForTimeout(1000);
+      await expect(page.locator("#main-content .loading-state")).toHaveCount(0);
+      await expect(page.locator("#nav-bar")).toBeVisible();
+      await expect(page.locator("#search-view")).toBeVisible();
+      await expect(page.locator("#main-content")).toHaveAttribute("aria-busy", "false");
     });
 
     // Capture errors as artifact
@@ -206,8 +207,8 @@ test.describe("Pages Bundle - Browser Validation", () => {
       }
     });
 
-    // Note: Some errors may be expected (e.g., missing config.json in test fixtures)
-    // We log them but don't fail the test for expected scenarios
+    expect(consoleErrors, "the unencrypted bundle must initialize without console errors").toEqual([]);
+    expect(networkErrors, "all bundle resources must load").toEqual([]);
     console.log(
       JSON.stringify({
         event: "viewer_load_complete",
@@ -218,40 +219,18 @@ test.describe("Pages Bundle - Browser Validation", () => {
     );
   });
 
-  test("authentication flow shows password prompt", async ({ page }, testInfo) => {
+  test("unencrypted archive opens without a password prompt", async ({ page }) => {
     test.skip(!server, "Server not started - pages preview not found");
 
     await page.goto(baseURL, { waitUntil: "domcontentloaded" });
     await waitForPageReady(page);
 
-    await test.step("Check for authentication modal", async () => {
-      // The pages viewer should show an auth modal or password prompt
-      const authElements = page.locator(
-        [
-          "#password-modal",
-          ".password-modal",
-          '[data-testid="auth-modal"]',
-          'input[type="password"]',
-          ".auth-form",
-          "#password-input",
-        ].join(", "),
-      );
-
-      const count = await authElements.count();
-
-      console.log(
-        JSON.stringify({
-          event: "auth_check",
-          authElementsFound: count,
-          ts: new Date().toISOString(),
-        }),
-      );
-
-      // At least one auth-related element should exist
-      if (count > 0) {
-        await expect(authElements.first()).toBeVisible();
-      }
-    });
+    const config = await page.request.get(`${baseURL}/config.json`);
+    expect(config.ok()).toBe(true);
+    expect((await config.json()).encrypted).toBe(false);
+    await expect(page.locator("#nav-bar")).toBeVisible();
+    await expect(page.locator("#search-view")).toBeVisible();
+    await expect(page.locator('input[type="password"]')).toHaveCount(0);
   });
 
   test("COI (Cross-Origin Isolation) headers work", async ({ page }, testInfo) => {
@@ -315,7 +294,7 @@ test.describe("Pages Bundle - Browser Validation", () => {
     });
   });
 
-  test("crypto APIs available for decryption", async ({ page }, testInfo) => {
+  test("crypto APIs available for integrity verification", async ({ page }, testInfo) => {
     test.skip(!server, "Server not started - pages preview not found");
 
     await page.goto(baseURL, { waitUntil: "domcontentloaded" });
@@ -325,7 +304,7 @@ test.describe("Pages Bundle - Browser Validation", () => {
         return {
           cryptoAvailable: typeof crypto !== "undefined",
           subtleAvailable: typeof crypto?.subtle !== "undefined",
-          algorithms: crypto?.subtle ? ["AES-GCM", "PBKDF2"] : [],
+          algorithms: crypto?.subtle ? ["SHA-256"] : [],
         };
       });
 
@@ -421,74 +400,19 @@ test.describe("Pages Bundle - Search Functionality", () => {
   });
 });
 
-// Bead browser-e2e-lane-bnueb: each unlock path of a real bundle, served by the
-// `cass pages --preview` server global-setup starts. The recovery slot and the
-// revoked password come from `cass pages key add-recovery`, `add-password` and
-// `revoke`; global-setup checks that the revoked password opened its slot
-// before the revoke. Only a missing preview server skips these tests: a slot
-// that could not be prepared fails them with global-setup's reason.
-test.describe("Pages Bundle - Key Slots", () => {
-  const archivePassword = process.env.TEST_PAGES_PREVIEW_PASSWORD || "";
-  const recoveryKey = process.env.TEST_PAGES_PREVIEW_RECOVERY_KEY || "";
-  const revokedPassword = process.env.TEST_PAGES_PREVIEW_REVOKED_PASSWORD || "";
-  const slotError = process.env.TEST_PAGES_KEY_SLOT_ERROR || "no reason recorded";
-  const unlockTimeout = 60_000;
-  // Longer than the unlock wait, so a stalled unlock fails with its diagnosis.
-  test.describe.configure({ timeout: unlockTimeout + 30_000 });
-
-  /** Waits for the unlock outcome; a miss reports what the viewer showed and logged. */
-  async function expectOutcome(
-    page: Page,
-    selector: string,
-    errors: ReturnType<typeof collectBrowserErrors>,
-  ) {
-    try {
-      await expect(page.locator(selector)).toBeVisible({ timeout: unlockTimeout });
-    } catch (error) {
-      const authText = await page
-        .locator("#auth-screen")
-        .innerText({ timeout: 1_000 })
-        .catch(() => "");
-      throw new Error(
-        `${selector} never became visible: ${String(error).split("\n")[0]}\n` +
-          `auth screen: ${authText.replace(/\s+/g, " ").slice(0, 400)}\n` +
-          `page errors: ${JSON.stringify(errors.pageErrors)}\n` +
-          `console errors: ${JSON.stringify(errors.consoleErrors)}`,
-      );
-    }
-  }
-
-  test("unlocks with the archive password", async ({ page, previewUrl }) => {
+// Exercise the real preview bundle using the shipped HTML and asynchronous
+// database-ready path. Encryption/key-slot UI was removed from this product.
+test.describe("Pages Bundle - Unencrypted Preview", () => {
+  test("mounts search and navigation after loading the database", async ({ page, previewUrl }) => {
     test.skip(!previewUrl, "Pages preview server not available");
-    expect(archivePassword, "global-setup exported no archive password").not.toBe("");
     const errors = collectBrowserErrors(page);
     await page.goto(previewUrl, { waitUntil: "domcontentloaded" });
-    await page.locator("#password").fill(archivePassword);
-    await page.locator("#unlock-btn").click();
-    await expectOutcome(page, "#app-screen", errors);
-    await expect(page.locator("#auth-screen")).toBeHidden();
-  });
-
-  test("unlocks with the typed recovery key", async ({ page, previewUrl }) => {
-    test.skip(!previewUrl, "Pages preview server not available");
-    expect(recoveryKey, `recovery slot not prepared: ${slotError}`).not.toBe("");
-    const errors = collectBrowserErrors(page);
-    await page.goto(previewUrl, { waitUntil: "domcontentloaded" });
-    await page.locator("#recovery-key-btn").click();
-    await page.locator("#recovery-key-input").fill(recoveryKey);
-    await page.locator("#recovery-key-submit").click();
-    await expectOutcome(page, "#app-screen", errors);
-  });
-
-  test("refuses a revoked password", async ({ page, previewUrl }) => {
-    test.skip(!previewUrl, "Pages preview server not available");
-    expect(revokedPassword, `revoked slot not prepared: ${slotError}`).not.toBe("");
-    const errors = collectBrowserErrors(page);
-    await page.goto(previewUrl, { waitUntil: "domcontentloaded" });
-    await page.locator("#password").fill(revokedPassword);
-    await page.locator("#unlock-btn").click();
-    await expectOutcome(page, "#auth-error", errors);
-    await expect(page.locator("#app-screen")).toBeHidden();
+    await expect(page.locator("#main-content .loading-state")).toHaveCount(0, { timeout: 60_000 });
+    await expect(page.locator("#nav-bar")).toBeVisible();
+    await expect(page.locator("#search-view")).toBeVisible();
+    await expect(page.locator("#main-content")).toHaveAttribute("aria-busy", "false");
+    expect(errors.pageErrors).toEqual([]);
+    expect(errors.consoleErrors).toEqual([]);
   });
 });
 

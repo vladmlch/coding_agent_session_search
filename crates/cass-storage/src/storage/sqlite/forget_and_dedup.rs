@@ -18,6 +18,30 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+/// A path/identity match alone is not proof that deleting a row loses no
+/// messages. Require every complete persisted message at the same ordinal in
+/// the survivor. Uncertain or richer duplicates are retained for review.
+fn conversation_messages_covered(
+    conn: &impl FrankenConnectionExt,
+    drop_id: i64,
+    keep_id: i64,
+) -> Result<bool> {
+    let covered: i64 = conn.query_row_map(
+        "SELECT NOT EXISTS (
+           SELECT 1 FROM messages d WHERE d.conversation_id = ?1
+           AND NOT EXISTS (
+             SELECT 1 FROM messages k WHERE k.conversation_id = ?2
+             AND k.idx = d.idx AND k.role = d.role AND k.author IS d.author
+             AND k.created_at IS d.created_at AND k.content = d.content
+             AND k.extra_json IS d.extra_json AND k.extra_bin IS d.extra_bin
+           )
+         )",
+        fparams![drop_id, keep_id],
+        |row| row.get_typed(0),
+    )?;
+    Ok(covered != 0)
+}
+
 impl FrankenStorage {
     /// Tombstones written by `cass forget --apply` (2l1b0.50), by source path.
     pub fn forgotten_source_stamps(&self) -> Result<HashMap<String, SourceFileStamp>> {
@@ -804,13 +828,20 @@ impl FrankenStorage {
         &self,
         dry_run: bool,
     ) -> Result<ExternalIdDuplicateCleanupResult> {
+        // Selection and deletion must share one transaction: no writer can
+        // change message coverage after the admission check on an apply run.
+        let mut tx = self.conn.transaction_with_behavior(if dry_run {
+            TransactionBehavior::Deferred
+        } else {
+            TransactionBehavior::Immediate
+        })?;
         // Find every (source_id, agent_id, source_path) group that holds BOTH
         // a `projects/`-prefixed external_id row and a bare twin whose
         // external_id equals the prefixed id with the leading `projects/`
         // stripped. We match the twin by value so we never drop a prefixed row
         // that lacks a real bare counterpart (that would be data loss, not
         // dedup). Only the prefixed row is a deletion candidate.
-        let candidate_rows: Vec<ExternalIdDuplicateCandidate> = self.conn.query_map_collect(
+        let candidates: Vec<ExternalIdDuplicateCandidate> = tx.query_map_collect(
             "SELECT dup.id, keep.id, dup.source_path, dup.external_id, keep.external_id
              FROM conversations dup
              JOIN conversations keep
@@ -832,6 +863,16 @@ impl FrankenStorage {
                 })
             },
         )?;
+        let mut candidate_rows = Vec::new();
+        for candidate in candidates {
+            if conversation_messages_covered(
+                &tx,
+                candidate.drop_conversation_id,
+                candidate.keep_conversation_id,
+            )? {
+                candidate_rows.push(candidate);
+            }
+        }
 
         let mut result = ExternalIdDuplicateCleanupResult {
             dry_run,
@@ -850,7 +891,7 @@ impl FrankenStorage {
             .collect();
         let mut messages_affected: i64 = 0;
         for drop_id in &drop_ids {
-            let count: i64 = self.conn.query_row_map(
+            let count: i64 = tx.query_row_map(
                 "SELECT COUNT(*) FROM messages WHERE conversation_id = ?1",
                 fparams![*drop_id],
                 |row| row.get_typed(0),
@@ -869,9 +910,6 @@ impl FrankenStorage {
         // transaction. Messages, snippets, conversation_tags, token_usage,
         // etc. carry `ON DELETE CASCADE`; the two external-lookup tables do
         // not, so delete them explicitly first (mirrors `purge_agent_archive`).
-        let mut tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         for candidate in &result.pairs {
             delete_duplicate_conversation_rows(&tx, candidate.drop_conversation_id)?;
         }
@@ -898,35 +936,60 @@ impl FrankenStorage {
         containers: &[MirrorContainerOwners],
         dry_run: bool,
     ) -> Result<MisattributedMirrorCleanupResult> {
+        let mut tx = self.conn.transaction_with_behavior(if dry_run {
+            TransactionBehavior::Deferred
+        } else {
+            TransactionBehavior::Immediate
+        })?;
         let mut result = MisattributedMirrorCleanupResult {
             dry_run,
             ..Default::default()
         };
         for container in containers {
-            let source_rows: Vec<(i64, String, String)> = self.conn.query_map_collect(
-                "SELECT c.id, a.slug, c.source_path FROM conversations c
+            let source_rows: Vec<(i64, String, String, Option<String>)> = tx.query_map_collect(
+                "SELECT c.id, a.slug, c.source_path, c.external_id FROM conversations c
                  JOIN agents a ON a.id = c.agent_id
                  WHERE c.source_id = ?1",
                 fparams![container.source_id.as_str()],
-                |row| Ok((row.get_typed(0)?, row.get_typed(1)?, row.get_typed(2)?)),
+                |row| {
+                    Ok((
+                        row.get_typed(0)?,
+                        row.get_typed(1)?,
+                        row.get_typed(2)?,
+                        row.get_typed(3)?,
+                    ))
+                },
             )?;
-            let mut by_path: HashMap<&str, Vec<(i64, &str)>> = HashMap::new();
-            for (id, agent, source_path) in &source_rows {
+            type MirrorPathRow<'a> = (i64, &'a str, Option<&'a str>);
+            let mut by_path: HashMap<&str, Vec<MirrorPathRow<'_>>> = HashMap::new();
+            for (id, agent, source_path, external_id) in &source_rows {
                 if Path::new(source_path).starts_with(&container.container) {
-                    by_path
-                        .entry(source_path.as_str())
-                        .or_default()
-                        .push((*id, agent.as_str()));
+                    by_path.entry(source_path.as_str()).or_default().push((
+                        *id,
+                        agent.as_str(),
+                        external_id.as_deref(),
+                    ));
                 }
             }
             let owns = |agent: &str| container.owner_agents.iter().any(|owner| owner == agent);
             for (source_path, rows) in by_path {
-                let owner_conversation_id = rows
-                    .iter()
-                    .filter(|(_, agent)| owns(agent))
-                    .map(|(id, _)| *id)
-                    .min();
-                for (conversation_id, agent) in rows.iter().filter(|(_, agent)| !owns(agent)) {
+                for (conversation_id, agent, external_id) in
+                    rows.iter().filter(|(_, agent, _)| !owns(agent))
+                {
+                    // A store may contain several sessions. Retain uncertain
+                    // aliases: only an explicit matching identity AND complete
+                    // message coverage prove that this owner is a survivor.
+                    let mut owner_conversation_id = None;
+                    for (id, owner_agent, owner_external_id) in &rows {
+                        if owns(owner_agent)
+                            && external_id.is_some()
+                            && owner_external_id == external_id
+                            && conversation_messages_covered(&tx, *conversation_id, *id)?
+                        {
+                            owner_conversation_id =
+                                Some(owner_conversation_id.map_or(*id, |old: i64| old.min(*id)));
+                        }
+                    }
                     result.rows.push(MisattributedMirrorRow {
                         conversation_id: *conversation_id,
                         source_id: container.source_id.clone(),
@@ -948,17 +1011,19 @@ impl FrankenStorage {
         result.unmatched = result.rows.len() - drop_ids.len();
         result.conversations_affected = drop_ids.len();
         for drop_id in &drop_ids {
-            result.messages_affected = result
-                .messages_affected
-                .saturating_add(self.conversation_message_count(*drop_id)?);
+            result.messages_affected = result.messages_affected.saturating_add(
+                tx.query_row_map(
+                    "SELECT COUNT(*) FROM messages WHERE conversation_id = ?1",
+                    fparams![*drop_id],
+                    |row| row.get_typed::<i64>(0),
+                )?
+                .max(0) as usize,
+            );
         }
         if dry_run || drop_ids.is_empty() {
             return Ok(result);
         }
 
-        let mut tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         for drop_id in &drop_ids {
             delete_duplicate_conversation_rows(&tx, *drop_id)?;
         }

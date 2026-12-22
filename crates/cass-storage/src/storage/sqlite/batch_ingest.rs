@@ -14,12 +14,12 @@ use super::omp_and_semantic_meta::SemanticIdentityTier;
 use super::reconcile_and_codebuff::{
     ExistingConversationNewMessages, InsertOutcome, MessageMergeFingerprint,
     MessageReplayFingerprintSet, PendingConversationKey, SourceIngestLedgerEntry,
-    borrowed_messages_tail_state, codebuff_tool_count, conversation_effective_started_at,
-    conversation_external_lookup_key_for_conv, conversation_tail_ended_at_candidate,
+    codebuff_tool_count, conversation_effective_started_at,
+    conversation_external_lookup_key_for_conv, conversation_tail_ended_at_candidate_after_insert,
     franken_apply_codebuff_revision_projections, franken_reconcile_codebuff_messages,
     franken_reconcile_native_message_indices, franken_reconcile_provider_workspace,
-    message_merge_fingerprint, message_replay_parts, provider_workspace_is_authoritative,
-    shelley_metadata_is_authoritative,
+    inserted_messages_tail_state, message_merge_fingerprint, message_replay_parts,
+    provider_workspace_is_authoritative, shelley_metadata_is_authoritative,
 };
 use super::source_and_historical_import::historical_raw_json;
 use super::storage_core::{EnsuredConversationSourceKey, FrankenStorage};
@@ -240,10 +240,11 @@ impl FrankenStorage {
                     &mut pending_message_replay_fingerprints,
                     "skipping replay-equivalent recovered message with shifted idx during batched merge",
                 )?;
-                let (inserted_last_idx, inserted_last_created_at) =
-                    borrowed_messages_tail_state(&new_messages);
                 let inserted_append_messages =
                     franken_append_insert_new_messages(&tx, existing_id, &new_messages, conv)?;
+                let (inserted_last_idx, inserted_last_created_at) = inserted_messages_tail_state(
+                    inserted_append_messages.iter().map(|(_, msg)| *msg),
+                );
                 total_chars += inserted_append_messages
                     .iter()
                     .map(|(_, msg)| msg.content.len() as i64)
@@ -281,7 +282,10 @@ impl FrankenStorage {
                     );
                 }
 
-                let conv_last_ts = conversation_tail_ended_at_candidate(conv);
+                let conv_last_ts = conversation_tail_ended_at_candidate_after_insert(
+                    conv,
+                    inserted_last_created_at,
+                );
                 franken_update_conversation_tail_state(
                     &tx,
                     existing_id,
@@ -381,14 +385,16 @@ impl FrankenStorage {
                             &mut pending_message_replay_fingerprints,
                             "skipping replay-equivalent recovered message with shifted idx after duplicate conversation recovery",
                         )?;
-                        let (inserted_last_idx, inserted_last_created_at) =
-                            borrowed_messages_tail_state(&new_messages);
                         let inserted_append_messages = franken_append_insert_new_messages(
                             &tx,
                             existing_id,
                             &new_messages,
                             conv,
                         )?;
+                        let (inserted_last_idx, inserted_last_created_at) =
+                            inserted_messages_tail_state(
+                                inserted_append_messages.iter().map(|(_, msg)| *msg),
+                            );
                         total_chars += inserted_append_messages
                             .iter()
                             .map(|(_, msg)| msg.content.len() as i64)
@@ -427,7 +433,10 @@ impl FrankenStorage {
                             );
                         }
 
-                        let conv_last_ts = conversation_tail_ended_at_candidate(conv);
+                        let conv_last_ts = conversation_tail_ended_at_candidate_after_insert(
+                            conv,
+                            inserted_last_created_at,
+                        );
                         franken_update_conversation_tail_state(
                             &tx,
                             existing_id,

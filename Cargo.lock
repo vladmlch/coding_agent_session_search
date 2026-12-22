@@ -553,6 +553,7 @@ dependencies = [
  "indicatif",
  "libc",
  "once_cell",
+ "regex",
  "same-file",
  "serde",
  "serde_json",

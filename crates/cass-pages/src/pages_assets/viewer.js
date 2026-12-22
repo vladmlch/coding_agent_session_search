@@ -297,7 +297,7 @@ export function init() {
   console.log("[Viewer] Initializing...");
 
   // Get the app content container
-  elements.appContent = document.getElementById("app-content");
+  elements.appContent = document.getElementById("main-content");
 
   if (!elements.appContent) {
     console.error("[Viewer] App content container not found");
@@ -361,6 +361,7 @@ function initializeViews() {
 
   // Create view containers
   createViewContainers();
+  elements.appContent.setAttribute("aria-busy", "false");
 
   // Expose notifications to settings module
   window.showNotification = showNotification;

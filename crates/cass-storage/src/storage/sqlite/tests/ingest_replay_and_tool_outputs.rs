@@ -3,6 +3,68 @@ use crate::franken_sync::compat::{ConnectionExt as FrankenConnectionExt, RowExt 
 use tempfile::TempDir;
 
 #[test]
+fn native_id_fallback_skips_every_non_string_and_blank_json_candidate() {
+    for invalid in [
+        serde_json::Value::Null,
+        serde_json::json!(true),
+        serde_json::json!(42),
+        serde_json::json!(""),
+        serde_json::json!(" \t\n"),
+        serde_json::json!([]),
+        serde_json::json!({}),
+    ] {
+        let extra = serde_json::json!({
+            "payload": {
+                "call_id": invalid,
+                "id": "payload-fallback"
+            }
+        });
+        assert_eq!(
+            native_id_from_extra(&extra).as_deref(),
+            Some("payload-fallback")
+        );
+    }
+}
+
+#[test]
+fn native_id_fallback_validates_each_chain_link_before_choosing_it() {
+    let cases = [
+        (
+            serde_json::json!({
+                "payload": {"call_id": null, "id": "payload-id"}
+            }),
+            "payload-id",
+        ),
+        (
+            serde_json::json!({
+                "payload": {"id": " "},
+                "tool_call_id": "tool-id"
+            }),
+            "tool-id",
+        ),
+        (
+            serde_json::json!({
+                "tool_call_id": 7,
+                "cass": {"invocations": [{"call_id": "cass-id"}]}
+            }),
+            "cass-id",
+        ),
+    ];
+
+    for (extra, expected) in cases {
+        assert_eq!(native_id_from_extra(&extra).as_deref(), Some(expected));
+    }
+
+    let whitespace_padded = serde_json::json!({
+        "payload": {"call_id": "  call-id  "}
+    });
+    assert_eq!(
+        native_id_from_extra(&whitespace_padded).as_deref(),
+        Some("call-id")
+    );
+}
+
+#[test]
 fn insert_conversation_tree_merges_replay_equivalent_messages_with_shifted_idx() {
     use crate::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
     use std::path::PathBuf;
@@ -1031,4 +1093,240 @@ fn insert_conversation_tree_refills_holes_left_by_the_legacy_timestamped_replay_
         )
         .unwrap();
     assert_eq!(stored, vec![2, 3, 4]);
+}
+
+fn ignored_insert_tail_conversation(
+    created_at: i64,
+    ended_at: Option<i64>,
+    content: &str,
+) -> Conversation {
+    Conversation {
+        id: None,
+        agent_slug: "codex".into(),
+        workspace: None,
+        external_id: Some("ignored-insert-tail".into()),
+        title: Some("Ignored insert tail".into()),
+        source_path: PathBuf::from("/tmp/ignored-insert-tail.jsonl"),
+        started_at: Some(1_700_000_000_000),
+        ended_at,
+        approx_tokens: None,
+        metadata_json: serde_json::Value::Null,
+        messages: vec![Message {
+            id: None,
+            idx: 5,
+            role: MessageRole::User,
+            author: None,
+            created_at: Some(created_at),
+            content: content.into(),
+            extra_json: serde_json::Value::Null,
+            snippets: Vec::new(),
+        }],
+        source_id: LOCAL_SOURCE_ID.into(),
+        origin_host: None,
+    }
+}
+
+fn open_ignored_insert_tail_fixture() -> (TempDir, SqliteStorage, i64, i64, String) {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("ignored-insert-tail.db");
+    let storage = SqliteStorage::open(&db_path).unwrap();
+    let agent_id = storage
+        .ensure_agent(&Agent {
+            id: None,
+            slug: "codex".into(),
+            name: "Codex".into(),
+            version: None,
+            kind: AgentKind::Cli,
+        })
+        .unwrap();
+    let initial = ignored_insert_tail_conversation(100, None, "persisted tail row");
+    let inserted = storage
+        .insert_conversation_tree(agent_id, None, &initial)
+        .unwrap();
+    let conversation_id = inserted.conversation_id;
+    let lookup_key = conversation_external_lookup_key(
+        &initial.source_id,
+        agent_id,
+        initial.external_id.as_deref().unwrap(),
+    );
+
+    for sql in [
+        "UPDATE conversations
+         SET last_message_idx = 4, last_message_created_at = 0
+         WHERE id = ?1",
+        "UPDATE conversation_tail_state
+         SET last_message_idx = 4, last_message_created_at = 0
+         WHERE conversation_id = ?1",
+    ] {
+        storage
+            .conn
+            .execute_compat(sql, fparams![conversation_id])
+            .unwrap();
+    }
+    storage
+        .conn
+        .execute_compat(
+            "UPDATE conversation_external_tail_lookup
+             SET last_message_idx = 4, last_message_created_at = 0
+             WHERE lookup_key = ?1",
+            fparams![lookup_key.as_str()],
+        )
+        .unwrap();
+
+    (dir, storage, agent_id, conversation_id, lookup_key)
+}
+
+type IgnoredInsertTailState = (Option<i64>, Option<i64>, Option<i64>);
+
+fn ignored_insert_tail_states(
+    storage: &SqliteStorage,
+    conversation_id: i64,
+    lookup_key: &str,
+) -> (IgnoredInsertTailState, IgnoredInsertTailState) {
+    let conversation_tail = storage
+        .conn
+        .query_row_map(
+            "SELECT ended_at, last_message_idx, last_message_created_at
+             FROM conversation_tail_state
+             WHERE conversation_id = ?1",
+            fparams![conversation_id],
+            |row| Ok((row.get_typed(0)?, row.get_typed(1)?, row.get_typed(2)?)),
+        )
+        .unwrap();
+    let external_tail = storage
+        .conn
+        .query_row_map(
+            "SELECT ended_at, last_message_idx, last_message_created_at
+             FROM conversation_external_tail_lookup
+             WHERE lookup_key = ?1",
+            fparams![lookup_key],
+            |row| Ok((row.get_typed(0)?, row.get_typed(1)?, row.get_typed(2)?)),
+        )
+        .unwrap();
+    (conversation_tail, external_tail)
+}
+
+fn assert_ignored_insert_tail_state(
+    storage: &SqliteStorage,
+    conversation_id: i64,
+    lookup_key: &str,
+    expected_tail: IgnoredInsertTailState,
+) {
+    let (conversation_tail, external_tail) =
+        ignored_insert_tail_states(storage, conversation_id, lookup_key);
+    assert_eq!(
+        conversation_tail, expected_tail,
+        "conversation tail must use only verified-inserted message positions"
+    );
+    assert_eq!(
+        external_tail, expected_tail,
+        "external lookup tail must use the same verified-insertion scope"
+    );
+}
+
+fn assert_ignored_insert_tail_not_advanced(
+    storage: &SqliteStorage,
+    conversation_id: i64,
+    lookup_key: &str,
+) {
+    assert_ignored_insert_tail_state(
+        storage,
+        conversation_id,
+        lookup_key,
+        (Some(250), Some(4), Some(0)),
+    );
+
+    let stored: (i64, String) = storage
+        .conn
+        .query_row_map(
+            "SELECT idx, content FROM messages WHERE conversation_id = ?1",
+            fparams![conversation_id],
+            |row| Ok((row.get_typed(0)?, row.get_typed(1)?)),
+        )
+        .unwrap();
+    assert_eq!(stored, (5, "persisted tail row".to_string()));
+}
+
+#[test]
+fn insert_conversation_tree_tail_ignores_messages_insert_or_ignore_dropped() {
+    let (_dir, storage, agent_id, conversation_id, lookup_key) = open_ignored_insert_tail_fixture();
+    let incoming = ignored_insert_tail_conversation(200, Some(250), "ignored conflicting row");
+
+    let outcome = storage
+        .insert_conversation_tree(agent_id, None, &incoming)
+        .unwrap();
+
+    assert!(
+        outcome.inserted_indices.is_empty(),
+        "the stale-low tail fixture makes INSERT OR IGNORE drop the planned row"
+    );
+    assert_ignored_insert_tail_not_advanced(&storage, conversation_id, &lookup_key);
+}
+
+#[test]
+fn batched_insert_tail_ignores_messages_insert_or_ignore_dropped() {
+    let (_dir, storage, agent_id, conversation_id, lookup_key) = open_ignored_insert_tail_fixture();
+    let incoming = ignored_insert_tail_conversation(200, Some(250), "ignored conflicting row");
+
+    let outcomes = storage
+        .insert_conversations_batched(&[(agent_id, None, &incoming)])
+        .unwrap();
+
+    assert_eq!(outcomes.len(), 1);
+    assert!(
+        outcomes[0].inserted_indices.is_empty(),
+        "the stale-low tail fixture makes INSERT OR IGNORE drop the planned row"
+    );
+    assert_ignored_insert_tail_not_advanced(&storage, conversation_id, &lookup_key);
+}
+
+fn mixed_ignored_and_inserted_tail_conversation() -> Conversation {
+    let mut conv = ignored_insert_tail_conversation(300, None, "ignored conflicting row");
+    conv.messages.push(Message {
+        id: None,
+        idx: 6,
+        role: MessageRole::Agent,
+        author: None,
+        created_at: Some(200),
+        content: "admitted tail row".into(),
+        extra_json: serde_json::Value::Null,
+        snippets: Vec::new(),
+    });
+    conv
+}
+
+fn assert_mixed_insert_tail_state(storage: &SqliteStorage, conversation_id: i64, lookup_key: &str) {
+    assert_ignored_insert_tail_state(
+        storage,
+        conversation_id,
+        lookup_key,
+        (Some(200), Some(6), Some(200)),
+    );
+}
+
+#[test]
+fn insert_conversation_tree_tail_uses_inserted_rows_when_insert_or_ignore_drops_one() {
+    let (_dir, storage, agent_id, conversation_id, lookup_key) = open_ignored_insert_tail_fixture();
+    let incoming = mixed_ignored_and_inserted_tail_conversation();
+
+    let outcome = storage
+        .insert_conversation_tree(agent_id, None, &incoming)
+        .unwrap();
+
+    assert_eq!(outcome.inserted_indices, vec![6]);
+    assert_mixed_insert_tail_state(&storage, conversation_id, &lookup_key);
+}
+
+#[test]
+fn batched_insert_tail_uses_inserted_rows_when_insert_or_ignore_drops_one() {
+    let (_dir, storage, agent_id, conversation_id, lookup_key) = open_ignored_insert_tail_fixture();
+    let incoming = mixed_ignored_and_inserted_tail_conversation();
+
+    let outcomes = storage
+        .insert_conversations_batched(&[(agent_id, None, &incoming)])
+        .unwrap();
+
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].inserted_indices, vec![6]);
+    assert_mixed_insert_tail_state(&storage, conversation_id, &lookup_key);
 }

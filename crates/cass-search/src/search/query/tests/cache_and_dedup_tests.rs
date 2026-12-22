@@ -228,6 +228,102 @@ fn cache_total_cap_evicts_across_shards() {
 }
 
 #[test]
+fn cache_shard_capacity_eviction_updates_entry_and_byte_accounting() {
+    let shard_cap = *CACHE_SHARD_CAP;
+    let mut cache = CacheShards::new_with_policy(shard_cap + 10, 0, CacheEvictionPolicy::Lru);
+    let cached = cached_hit_from(&make_test_hit("capacity-hit", 1.0));
+    let cached_bytes = cached.approx_bytes();
+
+    for idx in 0..=shard_cap {
+        cache.put(
+            "global",
+            Arc::<str>::from(format!("capacity-query-{idx}")),
+            vec![cached.clone()],
+        );
+    }
+
+    assert_eq!(cache.total_cost(), shard_cap);
+    assert_eq!(cache.total_bytes(), shard_cap * cached_bytes);
+    assert_eq!(cache.eviction_count(), 1);
+    let shard = cache.shard_opt("global").expect("global shard");
+    assert_eq!(shard.len(), shard_cap);
+    assert!(!shard.contains("capacity-query-0"));
+    assert!(shard.contains("capacity-query-1"));
+    assert!(shard.contains(format!("capacity-query-{shard_cap}").as_str()));
+}
+
+#[test]
+fn cache_replacing_an_existing_key_is_not_counted_as_capacity_eviction() {
+    let shard_cap = *CACHE_SHARD_CAP;
+    let mut cache = CacheShards::new_with_policy(shard_cap + 10, 0, CacheEvictionPolicy::Lru);
+    let cached = cached_hit_from(&make_test_hit("replacement-hit", 1.0));
+
+    for idx in 0..shard_cap {
+        cache.put(
+            "global",
+            Arc::<str>::from(format!("replacement-query-{idx}")),
+            vec![cached.clone()],
+        );
+    }
+    cache.put(
+        "global",
+        Arc::<str>::from("replacement-query-0"),
+        vec![cached.clone(), cached.clone()],
+    );
+
+    assert_eq!(cache.total_cost(), shard_cap + 1);
+    assert_eq!(cache.eviction_count(), 0);
+    let shard = cache.shard_opt("global").expect("global shard");
+    assert_eq!(shard.len(), shard_cap);
+    assert!(shard.contains("replacement-query-0"));
+    assert!(shard.contains("replacement-query-1"));
+}
+
+#[test]
+fn cached_query_hit_promotes_entry_before_shard_capacity_eviction() {
+    let shard_cap = *CACHE_SHARD_CAP;
+    let mut client = cass_layer_b_test_client(None);
+    client.prefix_cache = Mutex::new(CacheShards::new_with_policy(
+        shard_cap + 10,
+        0,
+        CacheEvictionPolicy::Lru,
+    ));
+    let hits = vec![make_test_hit("touch-hit", 1.0)];
+    let filters = SearchFilters::default();
+
+    for idx in 0..shard_cap {
+        client.put_cache(
+            format!("touch-query-{idx}").as_str(),
+            &filters,
+            FieldMask::FULL,
+            0,
+            &hits,
+        );
+    }
+
+    assert!(
+        client
+            .cached_query_hits("touch-query-0", &filters, FieldMask::FULL)
+            .is_some(),
+        "the seed entry must be cached before eviction pressure"
+    );
+    client.put_cache("touch-query-new", &filters, FieldMask::FULL, 0, &hits);
+
+    assert!(
+        client
+            .cached_query_hits("touch-query-0", &filters, FieldMask::FULL)
+            .is_some(),
+        "a cache hit must promote the entry out of the LRU position"
+    );
+    assert!(
+        client
+            .cached_query_hits("touch-query-1", &filters, FieldMask::FULL)
+            .is_none(),
+        "the next untouched entry is the one capacity evicts"
+    );
+}
+
+#[test]
 fn cache_stats_reflect_metrics() {
     let client = SearchClient {
         reader: LexicalReaderSlot::default(),

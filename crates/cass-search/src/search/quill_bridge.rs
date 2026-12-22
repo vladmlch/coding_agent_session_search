@@ -226,10 +226,9 @@ pub fn shutdown_thread_local_bridge_runtimes() -> bool {
 
 /// Drive one Quill future to completion on the calling thread.
 ///
-/// The closure receives a per-call [`Cx`]. A fresh `Cx` per bridge call is
-/// deliberate: a `Cx` carries cancellation and deadline state scoped to one
-/// request, and reusing one across independent engine calls would let an
-/// earlier cancellation silently poison a later unrelated call.
+/// The closure receives the [`Cx`] installed by this call's runtime boundary.
+/// Never mint a context with test-only constructors: those bypass the runtime's
+/// capability mask and cancellation ownership.
 fn drive<T, F>(call: impl FnOnce(Cx) -> F) -> T
 where
     F: Future<Output = T>,
@@ -279,7 +278,7 @@ where
         .as_ref()
         .expect("sync-bridge runtime is present for the duration of the call")
         .block_on(async {
-            let cx = Cx::for_request();
+            let cx = Cx::current().expect("Quill bridge runtime installs a request context");
             call(cx).await
         });
     drop(guard);
@@ -349,7 +348,8 @@ impl Default for QuillCassFields {
 /// Mirrors the surface `CassTantivyIndex` exposed so the calling layer keeps its
 /// existing shape across the engine swap.
 pub struct QuillCassIndex {
-    index: QuillIndex,
+    index: Option<QuillIndex>,
+    config: QuillConfig,
     directory: PathBuf,
     /// Epoch milliseconds of the last compaction, 0 when never compacted.
     last_merge_ts: i64,
@@ -408,7 +408,8 @@ impl QuillCassIndex {
             )
         })?;
         let mut index = Self {
-            index,
+            index: Some(index),
+            config: config.clone(),
             directory: path.to_path_buf(),
             last_merge_ts: 0,
             liveness: None,
@@ -423,6 +424,15 @@ impl QuillCassIndex {
             index.commit()?;
         }
         Ok(index)
+    }
+
+    fn index(&self) -> Result<&QuillIndex> {
+        self.index.as_ref().ok_or_else(|| {
+            anyhow!(
+                "Quill CASS writer at {} is closed after a failed reopen; open a new handle",
+                self.directory.display()
+            )
+        })
     }
 
     /// GH #446: install (or, with `None`, remove) the liveness callback the
@@ -463,10 +473,10 @@ impl QuillCassIndex {
             .collect();
         // Accumulation can seal a segment on budget, so it is sampled like a
         // commit; the completed batch then ticks synchronously.
+        let index = self.index()?;
         self.with_engine_liveness(|| {
             drive(|cx| {
                 let projected = &projected;
-                let index = &self.index;
                 async move { index.index_schema_documents(&cx, projected).await }
             })
         })
@@ -501,10 +511,10 @@ impl QuillCassIndex {
             .iter()
             .map(QuillCassDocument::to_schema_document)
             .collect();
+        let index = self.index()?;
         self.with_engine_liveness(|| {
             drive(|cx| {
                 let projected = &projected;
-                let index = &self.index;
                 async move { index.upsert_schema_documents(&cx, projected).await }
             })
         })
@@ -526,9 +536,9 @@ impl QuillCassIndex {
         }
         self.commit()?;
         let ids: Vec<&str> = document_ids.iter().map(String::as_str).collect();
+        let index = self.index()?;
         self.with_engine_liveness(|| {
             drive(|cx| {
-                let index = &self.index;
                 let ids = &ids;
                 async move { index.delete_documents(&cx, ids).await }
             })
@@ -544,14 +554,10 @@ impl QuillCassIndex {
     ///
     /// Returns an error when publication fails.
     pub fn commit(&mut self) -> Result<()> {
-        self.with_engine_liveness(|| {
-            drive(|cx| {
-                let index = &self.index;
-                async move { index.commit(&cx).await }
-            })
-        })
-        .map(|_| ())
-        .map_err(|error| anyhow!("committing the Quill CASS index: {error}"))?;
+        let index = self.index()?;
+        self.with_engine_liveness(|| drive(|cx| async move { index.commit(&cx).await }))
+            .map(|_| ())
+            .map_err(|error| anyhow!("committing the Quill CASS index: {error}"))?;
         self.tick_heartbeat();
         Ok(())
     }
@@ -562,11 +568,9 @@ impl QuillCassIndex {
     ///
     /// Returns an error when the successor cannot be published.
     pub fn delete_all(&mut self) -> Result<()> {
-        drive(|cx| {
-            let index = &self.index;
-            async move { index.delete_all(&cx).await }
-        })
-        .map_err(|error| anyhow!("clearing the Quill CASS index: {error}"))
+        let index = self.index()?;
+        drive(|cx| async move { index.delete_all(&cx).await })
+            .map_err(|error| anyhow!("clearing the Quill CASS index: {error}"))
     }
 
     /// Open a read handle on the published snapshot.
@@ -608,7 +612,7 @@ impl QuillCassIndex {
         // committed it. A new reader would hash every segment again, which
         // is a full read of the lexical index per call. Reopen only when the
         // engine says publication may have moved past this writer's view.
-        match self.index.doc_count() {
+        match self.index()?.doc_count() {
             Ok(count) => Ok(count),
             Err(error) => {
                 tracing::debug!(
@@ -843,11 +847,28 @@ impl QuillCassIndex {
         Ok(())
     }
 
+    /// Fold consecutive small segments under the configured output cap without
+    /// tombstone compaction, before a bulk region upsert or delete.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the committed snapshot or a concat merge fails.
+    pub fn fold_segments_without_compaction(&mut self) -> Result<()> {
+        let runs = plan_capped_merge_runs(
+            &self.published_segment_fold_profile()?,
+            lexical_merge_max_output_bytes(),
+        );
+        for run in runs {
+            self.concat_merge_run(&run)?;
+        }
+        Ok(())
+    }
+
     /// The fold profile of every published segment, in manifest (docid)
     /// order: what the merge-output cap plans against.
     fn published_segment_fold_profile(&self) -> Result<Vec<SegmentFoldProfile>> {
         let snapshot = self
-            .index
+            .index()?
             .snapshot()
             .map_err(|error| anyhow!("reading the Quill CASS manifest: {error}"))?;
         Ok(snapshot
@@ -871,7 +892,7 @@ impl QuillCassIndex {
     /// run to be consecutive in.
     fn published_segment_profile(&self) -> Result<Vec<(u64, u64)>> {
         let snapshot = self
-            .index
+            .index()?
             .snapshot()
             .map_err(|error| anyhow!("reading the Quill CASS manifest: {error}"))?;
         Ok(snapshot
@@ -926,14 +947,12 @@ impl QuillCassIndex {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
             .unwrap_or(0);
+        let index = self.index()?;
         self.with_engine_liveness(|| {
-            drive(|cx| {
-                let index = &self.index;
-                async move {
-                    index
-                        .concat_merge(&cx, source_segment_ids, output_segment_id, created_unix_s)
-                        .await
-                }
+            drive(|cx| async move {
+                index
+                    .concat_merge(&cx, source_segment_ids, output_segment_id, created_unix_s)
+                    .await
             })
         })
         .map(|_| ())
@@ -950,21 +969,47 @@ impl QuillCassIndex {
 
     /// Density-driven tombstone compaction; a no-op on an append-only index.
     fn compact_tombstones(&mut self) -> Result<bool> {
+        let index = self.index()?;
         let changed = self
             .with_engine_liveness(|| {
-                drive(|cx| {
-                    let index = &self.index;
-                    async move {
-                        index
-                            .compact(&cx, frankensearch::quill::CompactionPolicy::default())
-                            .await
-                    }
+                drive(|cx| async move {
+                    index
+                        .compact(&cx, frankensearch::quill::CompactionPolicy::default())
+                        .await
                 })
             })
             .map(|report| report.changed())
             .map_err(|error| anyhow!("compacting the Quill CASS index: {error}"))?;
+        if changed {
+            // The pinned Quill writer restores max(seal_seq), rather than
+            // max(seal_seq) + 1, after compaction. Reopening derives the next
+            // sequence correctly while retaining the exact original config.
+            self.reopen_after_compaction()?;
+        }
         self.tick_heartbeat();
         Ok(changed)
+    }
+
+    fn reopen_after_compaction(&mut self) -> Result<()> {
+        // Release the writer lock before reopening. On failure leave a closed
+        // handle that returns errors, never an expect() panic or a stale writer.
+        drop(self.index.take());
+        let directory = self.directory.clone();
+        let config = self.config.clone();
+        let reopened = self
+            .with_engine_liveness(|| {
+                drive(|cx| async move {
+                    QuillIndex::open_with_schema(&cx, directory, CASS_SEMANTIC_SCHEMA, config).await
+                })
+            })
+            .map_err(|error| {
+                anyhow!(
+                    "reopening Quill CASS index at {} after compaction: {error}",
+                    self.directory.display()
+                )
+            })?;
+        self.index = Some(reopened);
+        Ok(())
     }
 
     /// Bulk-load merge policy hook.
@@ -1306,6 +1351,70 @@ mod region_convergence_tests {
             3 * sessions as u64,
             "recovery converges to one live document per identity"
         );
+        Ok(())
+    }
+
+    fn fixture_doc_identity(conversation_id: i64, slot: i64) -> String {
+        let source_path = format!("/fixture/{conversation_id}.jsonl");
+        frankensearch::quill::cass::cass_document_identity(
+            "local",
+            frankensearch::quill::cass::CassConversationKey {
+                source_path: &source_path,
+                id: Some(conversation_id),
+            },
+            slot as u64,
+        )
+    }
+
+    #[test]
+    fn converge_pending_and_stamp_deletes_fold_fragmented_segments() -> Result<()> {
+        let (temp, storage) = fixture();
+        let db = storage.raw();
+        let agent = agent_id(&storage);
+        let sessions = 70_i64;
+        let mut index =
+            crate::search::tantivy::TantivyIndex::open_or_create(&temp.path().join("index"))?;
+        for id in 1..=sessions {
+            insert_conversation(db, id, agent);
+            insert_marks(db, id, "[]");
+            insert_region(db, id, 0, base(0), Some("first region"));
+            insert_region(db, id, 1, base(1), Some("second region"));
+            assert_eq!(index.converge_pending_search_region_docs(db, i64::MAX)?, 1);
+            index.commit_with_region_doc_stamps(db)?;
+        }
+        assert!(index.segment_count() > 64);
+        for id in 1..=sessions {
+            let stale: Vec<String> = (0..20)
+                .map(|k| fixture_doc_identity(id, base(100 + k)))
+                .collect();
+            db.facts_execute(
+                "UPDATE viewer_search_region_marks \
+                 SET docs_state = 'pending', pending_doc_deletes = ?1 \
+                 WHERE conversation_id = ?2",
+                &[
+                    ParamValue::from(serde_json::to_string(&stale)?),
+                    ParamValue::from(id),
+                ],
+            )?;
+        }
+        assert_eq!(
+            index.converge_pending_search_region_docs(db, i64::MAX)?,
+            sessions as usize
+        );
+        index.commit_with_region_doc_stamps(db)?;
+        assert!(index.segment_count() <= 16);
+        let marks = db.facts_query_map(
+            "SELECT docs_state, pending_doc_deletes FROM viewer_search_region_marks ORDER BY conversation_id",
+            &[],
+            |row| Ok((row.get_typed::<String>(0)?, row.get_typed::<String>(1)?)),
+        )?;
+        assert_eq!(marks.len(), sessions as usize);
+        assert!(
+            marks
+                .iter()
+                .all(|(state, deletes)| state == "published" && deletes == "[]")
+        );
+        assert_eq!(index.doc_count()?, 3 * sessions as u64);
         Ok(())
     }
 }

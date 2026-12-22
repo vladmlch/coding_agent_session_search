@@ -43,6 +43,7 @@ mod clipboard_helper_tests {
     /// previous failure mode was a silent success that dropped the
     /// export on the floor.
     #[test]
+    #[serial_test::serial]
     fn returns_err_when_no_tool_is_available() {
         // Save and clear PATH so spawn() can't find pbcopy/wl-copy/xclip
         // /xsel/clip. Restore on exit even if the assertion panics.
@@ -92,6 +93,7 @@ mod export_timestamp_tests {
 
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn ztlan_clipboard_stdin_survives_default_sigpipe_and_delivers_exact_bytes() {
         use std::process::{Command, Stdio};
         use std::time::{Duration, Instant};

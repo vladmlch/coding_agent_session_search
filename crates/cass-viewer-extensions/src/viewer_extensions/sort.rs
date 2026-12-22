@@ -264,9 +264,14 @@ pub struct SortRepairStats {
 /// trigger NULLs `tie_key`, and the evidence-guarded write must leave the
 /// row pending rather than persist the stale resolved key.
 fn repair_race_probe() -> Option<String> {
-    dotenvy::var("CASS_TEST_VIEWER_REPAIR_RACE_SQL")
-        .ok()
-        .filter(|sql| !sql.is_empty())
+    #[cfg(any(test, feature = "viewer-test-hooks"))]
+    {
+        dotenvy::var("CASS_TEST_VIEWER_REPAIR_RACE_SQL")
+            .ok()
+            .filter(|sql| !sql.is_empty())
+    }
+    #[cfg(not(any(test, feature = "viewer-test-hooks")))]
+    None
 }
 
 /// Converge every NULL tie row (`tie_key IS NULL AND tie_error IS NULL`)

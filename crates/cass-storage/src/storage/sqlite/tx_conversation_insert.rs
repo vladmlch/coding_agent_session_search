@@ -13,7 +13,8 @@ use super::reconcile_and_codebuff::{
     ConversationMergeEvidence, ExistingConversationWithTail, PendingConversationKey,
     conversation_effective_started_at, conversation_external_lookup_key,
     conversation_external_lookup_key_for_conv, conversation_message_fingerprints,
-    conversation_message_replay_cores, conversation_tail_state, replay_cores_from_merge_set,
+    conversation_message_replay_cores, conversation_tail_ended_at_candidate_after_insert,
+    conversation_tail_state, replay_cores_from_merge_set,
 };
 use super::tx_message_insert::{
     franken_existing_message_fingerprints, franken_metadata_insert_payload,
@@ -458,7 +459,6 @@ pub(super) fn franken_update_external_conversation_tail_after_append(
     tx: &FrankenTransaction<'_>,
     agent_id: i64,
     conv: &Conversation,
-    used_append_tail_plan: bool,
     exact_append_set: bool,
     inserted_last_idx: Option<i64>,
     inserted_last_created_at: Option<i64>,
@@ -471,20 +471,20 @@ pub(super) fn franken_update_external_conversation_tail_after_append(
         && let (Some(last_message_idx), Some(last_message_created_at)) =
             (inserted_last_idx, inserted_last_created_at)
     {
+        let ended_at =
+            conversation_tail_ended_at_candidate_after_insert(conv, Some(last_message_created_at))
+                .unwrap_or(last_message_created_at);
         return franken_set_external_conversation_tail_lookup_after_append(
             tx,
             &lookup_key,
-            last_message_created_at,
+            ended_at,
             last_message_idx,
             last_message_created_at,
         );
     }
 
-    let ended_at_candidate = if used_append_tail_plan {
-        inserted_last_created_at
-    } else {
-        conv.messages.iter().filter_map(|m| m.created_at).max()
-    };
+    let ended_at_candidate =
+        conversation_tail_ended_at_candidate_after_insert(conv, inserted_last_created_at);
     franken_update_external_conversation_tail_lookup_key(
         tx,
         &lookup_key,

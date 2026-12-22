@@ -117,7 +117,7 @@ pub(in crate::search::query) use types::ANN_CANDIDATE_MULTIPLIER;
 
 #[cfg(test)]
 pub(in crate::search::query) use cache::{
-    CACHE_BYTE_CAP, CACHE_KEY_VERSION, CACHE_TOTAL_CAP, CacheEvictionPolicy,
+    CACHE_BYTE_CAP, CACHE_KEY_VERSION, CACHE_SHARD_CAP, CACHE_TOTAL_CAP, CacheEvictionPolicy,
     DEFAULT_CACHE_BYTE_CAP_CEILING, DEFAULT_CACHE_BYTE_CAP_FALLBACK, QueryCache,
     S3_FIFO_LARGE_ENTRY_FRACTION_DENOMINATOR, SEARCH_CLIENT_INSTANCE_COUNTER,
     cache_byte_cap_from_env_value, cache_eviction_policy_from_env_value, cached_hit_from,

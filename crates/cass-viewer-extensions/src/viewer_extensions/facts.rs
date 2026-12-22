@@ -148,7 +148,17 @@ pub use providers::classification::SessionQualityMetrics;
 /// `write_stdin`) parse the `Process exited with code N` trailer into
 /// recorded exit/error verdicts (facts + regions; REGION_VERSION moves
 /// to 7); `cass index --full` converges pre-existing rows onto v14.
-pub const FACTS_EXTRACTOR_VERSION: i64 = 14;
+/// v15: v14 plus pinned-FAD subagent metadata for Cursor, Antigravity and
+/// Devin, and Antigravity raw error text lifted into message content. The
+/// generation receipt must re-extract unchanged packets after these ports;
+/// changing only the provider's descriptive revision would leave old facts.
+/// v16: route the already-registered Qoder connector's Claude-compatible
+/// packets into facts, including its runtime model metadata fallback.
+/// v17: resolve Codex subagent parent UUIDs against rollout basenames —
+/// original and continuation-headed rollout ids, with Windows backslash
+/// separators — while ambiguity, ancestor-directory UUIDs, UUID fragments
+/// and stale late-parent fixups keep the parent unknown.
+pub const FACTS_EXTRACTOR_VERSION: i64 = 17;
 
 // ---------------------------------------------------------------------------
 // Ingest publication receipts (durable generation state)
@@ -878,11 +888,115 @@ fn session_health_inputs(
     })
 }
 
-/// Resolve `parent_external_id` to a canonical `conversations.id` using the
-/// same exactly-one-match rule the oracle applies: provider + source scoped,
-/// `external_id` equal or a path/`*.jsonl` suffix match (Claude
-/// `parentSessionId` names the parent's session directory, not its
-/// full relative-path external id). Zero or ambiguous stays NULL.
+/// Byte-shape of a 36-char UUID (`8-4-4-4-12` hex+dash) — the exact shape
+/// the FAD codex connector's `is_uuid` accepts for rollout thread ids.
+fn is_rollout_uuid_shape(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => *byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+}
+
+/// The thread UUID a codex rollout `external_id` names, parsed from the
+/// FINAL path segment exactly like the FAD connector's `SegmentName::of`
+/// (`rollout-<ts>-<uuid>` or `rollout-<ts>-<uuid>_<cont>` with `<cont>` a
+/// second full UUID): a `rollout-` basename prefix, a nonempty `<ts>`,
+/// and a literal `-` before the thread UUID. A UUID inside an ancestor
+/// directory, a non-rollout basename, a non-UUID `_` tail or a double
+/// continuation names no thread — the evidence must equal THIS
+/// component, never merely suffix-match somewhere in the path.
+///
+/// FAD keeps the producing platform's separators in the stored
+/// external_id (`Path::to_str`, never normalized), so the final segment
+/// starts after the last `/` OR `\` — the same file_name semantics
+/// `Path` applies on the Windows host that wrote a backslash-joined id.
+/// Rollout filenames are machine-named and can never carry a literal
+/// `\`, so treating it as a separator here widens nothing.
+fn codex_rollout_thread_id(external_id: &str) -> Option<&str> {
+    let name = external_id.rsplit(['/', '\\']).next()?;
+    let rest = name.strip_prefix("rollout-")?;
+    let head = match rest.rsplit_once('_') {
+        Some((head, rollout_id)) if is_rollout_uuid_shape(rollout_id) => head,
+        _ => rest,
+    };
+    let split = head.len().checked_sub(36)?;
+    if split == 0 || head.as_bytes()[split - 1] != b'-' {
+        return None;
+    }
+    let thread_id = head.get(split..)?;
+    is_rollout_uuid_shape(thread_id).then_some(thread_id)
+}
+
+/// Every `conversations.id` the parent evidence currently matches under
+/// the forward rule — the single predicate shared by
+/// [`resolve_parent_conversation`] and the late-parent fixup's
+/// sole-match recheck. Provider + source scoped, self-excluded. The
+/// generic arms are `external_id` equality or the `/{id}` /
+/// `{id}.jsonl` suffix LIKEs (Claude `parentSessionId` names the
+/// parent's session directory, not its full relative-path external id).
+/// For codex only, the evidence must additionally equal the thread UUID
+/// the FAD connector parses out of the rollout id's FINAL path segment —
+/// `rollout-<ts>-<uuid>` (merged paginated threads keep the original
+/// segment's id) or `rollout-<ts>-<uuid>_<cont>` — never a UUID inside
+/// an ancestor directory, a UUID suffix fragment, or a non-UUID `_`
+/// tail. The relaxed dash LIKEs only FETCH the superset of candidates;
+/// [`codex_rollout_thread_id`] decides the match.
+fn matching_parent_ids(
+    db: &impl FactsDb,
+    provider: &str,
+    source_id: &str,
+    self_id: i64,
+    evidence: &str,
+) -> Result<Vec<i64>> {
+    let mut ids = db.facts_query_map(
+        "SELECT c.id FROM conversations c JOIN agents a ON a.id = c.agent_id \
+         WHERE a.slug = ?1 AND c.source_id = ?2 AND c.id != ?3 AND (\
+             c.external_id = ?4 OR c.external_id LIKE ?5 OR c.external_id LIKE ?6)",
+        &[
+            ParamValue::from(provider),
+            ParamValue::from(source_id),
+            ParamValue::from(self_id),
+            ParamValue::from(evidence),
+            ParamValue::from(format!("%/{evidence}")),
+            ParamValue::from(format!("%{evidence}.jsonl")),
+        ],
+        |row| row.get_typed::<i64>(0),
+    )?;
+    if provider == "codex" && is_rollout_uuid_shape(evidence) {
+        let candidates = db.facts_query_map(
+            "SELECT c.id, c.external_id FROM conversations c \
+             JOIN agents a ON a.id = c.agent_id \
+             WHERE a.slug = ?1 AND c.source_id = ?2 AND c.id != ?3 AND (\
+                 c.external_id LIKE ?4 OR c.external_id LIKE ?5 ESCAPE '\\')",
+            &[
+                ParamValue::from(provider),
+                ParamValue::from(source_id),
+                ParamValue::from(self_id),
+                ParamValue::from(format!("%-{evidence}")),
+                ParamValue::from(format!("%-{evidence}\\_%")),
+            ],
+            |row| Ok((row.get_typed::<i64>(0)?, row.get_typed::<String>(1)?)),
+        )?;
+        ids.extend(
+            candidates
+                .into_iter()
+                .filter(|(_, external_id)| {
+                    codex_rollout_thread_id(external_id)
+                        .is_some_and(|thread| thread.eq_ignore_ascii_case(evidence))
+                })
+                .map(|(id, _)| id),
+        );
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
+/// Resolve `parent_external_id` to a canonical `conversations.id` using
+/// the same exactly-one-match rule the oracle applies: zero matches or
+/// several stay NULL, exactly one resolves.
 fn resolve_parent_conversation(
     db: &impl FactsDb,
     publication: &FactPublication,
@@ -891,22 +1005,13 @@ fn resolve_parent_conversation(
     let Some(external) = publication.parent_external_id.as_deref() else {
         return Ok((None, "no_evidence"));
     };
-    let mut ids = db.facts_query_map(
-        "SELECT c.id FROM conversations c JOIN agents a ON a.id = c.agent_id \
-         WHERE a.slug = ?1 AND c.source_id = ?2 AND c.id != ?3 AND (\
-             c.external_id = ?4 OR c.external_id LIKE ?5 OR c.external_id LIKE ?6\
-         ) ORDER BY c.id",
-        &[
-            ParamValue::from(publication.provider.as_str()),
-            ParamValue::from(publication.source_id.as_str()),
-            ParamValue::from(conversation_id),
-            ParamValue::from(external),
-            ParamValue::from(format!("%/{external}")),
-            ParamValue::from(format!("%{external}.jsonl")),
-        ],
-        |row| row.get_typed::<i64>(0),
+    let ids = matching_parent_ids(
+        db,
+        &publication.provider,
+        &publication.source_id,
+        conversation_id,
+        external,
     )?;
-    ids.dedup();
     match ids.as_slice() {
         [id] => Ok((Some(*id), "resolved")),
         [] => Ok((None, "unresolved")),
@@ -942,7 +1047,7 @@ pub fn parent_lookup_key(evidence: &str) -> String {
 }
 
 /// Every `parent_lookup_key` a parent's `external_id` can possibly claim,
-/// derived once per fixup call. For wildcard-free evidence the three arms
+/// derived once per fixup call. For wildcard-free evidence the arms
 /// of the fixup's match predicate reduce to key equality (the engine's
 /// `LIKE` is ASCII-case-insensitive and its `lower` folds exactly the
 /// ASCII range, so `X LIKE E ⟺ ascii_lower(X) == ascii_lower(E)`):
@@ -953,6 +1058,17 @@ pub fn parent_lookup_key(evidence: &str) -> String {
 /// * arm C (`parent LIKE '%' || evidence || '.jsonl'`): when the id ends
 ///   with `.jsonl` (ASCII-ci), probe every suffix of the id minus that
 ///   extension.
+/// * arm D (codex `parent LIKE '%-' || evidence`): probe every suffix
+///   that follows a `-`;
+/// * arm E (codex `parent LIKE '%-' || evidence || '\_%' ESCAPE '\'`):
+///   probe the span from each `-` to the next `_`.
+///
+/// The dash arms are codex-scoped at match time — and the match itself
+/// is the basename thread-UUID equality of
+/// `codex_rollout_thread_id`, decided in Rust over the relaxed LIKE
+/// fetch — while their keys ride every provider's probe set as a proven
+/// superset (extra fetched candidates are rejected by the predicate, a
+/// missed key would change linking).
 ///
 /// Wildcard-bearing evidence always keys to the sentinel, so the sentinel
 /// rides every probe set. Empty keys are dropped: they could only ever
@@ -989,6 +1105,21 @@ pub fn parent_fixup_probe_keys(parent_external_id: &str) -> Vec<String> {
             keys.insert(&lowered[idx..core_len]);
         }
     }
+    // Arms D/E (codex rollout dash suffixes): every suffix after a '-',
+    // and the span from each '-' to the next '_'. The match predicate
+    // applies these arms only for the codex provider; the keys ride
+    // every probe set as a superset — extra fetched candidates are
+    // rejected by the engine predicate, but a missed key would silently
+    // change linking.
+    for (idx, ch) in parent_external_id.char_indices() {
+        if ch == '-' {
+            let tail = &lowered[idx + 1..];
+            keys.insert(tail);
+            if let Some(end) = tail.find('_') {
+                keys.insert(&tail[..end]);
+            }
+        }
+    }
     keys.retain(|key| !key.is_empty());
     // Wildcard-bearing evidence keys to the sentinel, whatever the parent
     // id looks like.
@@ -1023,14 +1154,20 @@ struct FixupCandidate {
 /// checks in Rust, the live provider + `source_id` scope in
 /// `parent_scope_matches` (a join inside the probe would break the
 /// index seek, and scope is mutable on canonical rows, so it is verified
-/// per candidate instead of denormalized), and the match predicate in
-/// `parent_evidence_matches` — the engine's own `=`/`LIKE` arms, so
-/// case sensitivity and wildcard semantics cannot drift from the old
-/// query. The match rule stays `resolve_parent_conversation` inverted:
-/// same provider + same `source_id` scope, and the child's evidence equal
-/// to the parent's `external_id` or matching its `/{evidence}` /
-/// `{evidence}.jsonl` suffix shapes. The forward rule's self-exclusion is
-/// kept too so a corrupt row can never self-parent.
+/// per candidate instead of denormalized), and the match itself in
+/// `matching_parent_ids` — the SAME forward rule
+/// `resolve_parent_conversation` runs, re-evaluated against the
+/// CURRENT archive rather than trusting that the just-published parent
+/// is the only match. The forward rule's self-exclusion is kept too so
+/// a corrupt row can never self-parent.
+///
+/// The claim is made only when the just-published parent is the sole
+/// current match. If the child's evidence currently matches several
+/// parents (both arrived between the child's publish and this fixup —
+/// canonical conversations land before their extension generations, so
+/// two parents can already coexist), the link stays NULL and the
+/// manifest is updated to `ambiguous`: exactly the record the forward
+/// pass would have written had the parents been present then.
 ///
 /// One recorded resolution is NOT claimable here: children the forward
 /// pass deliberately left `ambiguous` (their evidence matched several
@@ -1098,9 +1235,6 @@ pub fn fixup_pending_parent_links(
         if !parent_scope_matches(db, child_id, parent_provider, parent_source_id)? {
             continue;
         }
-        if !parent_evidence_matches(db, parent_external_id, &evidence)? {
-            continue;
-        }
         let parsed = detail
             .as_deref()
             .and_then(|text| serde_json::from_str::<Value>(text).ok());
@@ -1114,37 +1248,67 @@ pub fn fixup_pending_parent_links(
             // parents; a later arrival must not claim the child either.
             continue;
         }
-        resolved += 1;
-        let patched = match (detail, parsed) {
+        // The just-published parent is claimable only as the SOLE
+        // current match — the same forward rule, the same archive it
+        // will be read back from. Fetching by probe key can land rows
+        // this parent does not match at all, and a second parent may
+        // already exist (canonical conversations land before their
+        // extension generations), so neither the probe nor this call's
+        // own argument proves uniqueness.
+        let matches =
+            matching_parent_ids(db, parent_provider, parent_source_id, child_id, &evidence)?;
+        let patch_manifest = |resolution: &str| match (detail.clone(), parsed.clone()) {
             (Some(text), Some(mut value)) => {
                 if let Some(slot) = value.pointer_mut("/parent/resolution") {
-                    *slot = json!("resolved");
+                    *slot = json!(resolution);
                 }
                 Some(serde_json::to_string(&value).unwrap_or(text))
             }
             _ => None,
         };
-        match patched {
-            Some(detail) => db.facts_execute(
-                "UPDATE viewer_session_facts \
-                 SET parent_conversation_id = ?1, coverage_detail_json = ?2 \
-                 WHERE conversation_id = ?3",
-                &[
-                    ParamValue::from(parent_conversation_id),
-                    ParamValue::from(detail),
-                    ParamValue::from(child_id),
-                ],
-            )?,
-            None => db.facts_execute(
-                "UPDATE viewer_session_facts \
-                 SET parent_conversation_id = ?1 \
-                 WHERE conversation_id = ?2",
-                &[
-                    ParamValue::from(parent_conversation_id),
-                    ParamValue::from(child_id),
-                ],
-            )?,
-        };
+        match matches.as_slice() {
+            [sole] if *sole == parent_conversation_id => {
+                resolved += 1;
+                match patch_manifest("resolved") {
+                    Some(detail) => db.facts_execute(
+                        "UPDATE viewer_session_facts \
+                         SET parent_conversation_id = ?1, coverage_detail_json = ?2 \
+                         WHERE conversation_id = ?3",
+                        &[
+                            ParamValue::from(parent_conversation_id),
+                            ParamValue::from(detail),
+                            ParamValue::from(child_id),
+                        ],
+                    )?,
+                    None => db.facts_execute(
+                        "UPDATE viewer_session_facts \
+                         SET parent_conversation_id = ?1 \
+                         WHERE conversation_id = ?2",
+                        &[
+                            ParamValue::from(parent_conversation_id),
+                            ParamValue::from(child_id),
+                        ],
+                    )?,
+                };
+            }
+            // This parent is one of several current matches: record the
+            // ambiguity the forward pass would have written, link stays
+            // NULL.
+            _ if matches.contains(&parent_conversation_id) => {
+                if let Some(detail) = patch_manifest("ambiguous") {
+                    db.facts_execute(
+                        "UPDATE viewer_session_facts \
+                         SET coverage_detail_json = ?1 \
+                         WHERE conversation_id = ?2",
+                        &[ParamValue::from(detail), ParamValue::from(child_id)],
+                    )?;
+                }
+            }
+            // No current match, or matches that do not include this
+            // parent (a probe-fetched row its evidence does not name):
+            // not this publication's row to touch — leave it pending.
+            _ => {}
+        }
     }
     Ok(resolved)
 }
@@ -1174,30 +1338,6 @@ fn parent_scope_matches(
         |row| row.get_typed::<i64>(0),
     )?;
     Ok(!matched.is_empty())
-}
-
-/// The engine's own match predicate for one fetched candidate — the three
-/// arms of the old query's WHERE, evaluated as a scalar: byte-exact
-/// equality (case-SENSITIVE) or the two suffix `LIKE` shapes (ASCII
-/// case-insensitive, `%`/`_` wildcards live inside the evidence). Running
-/// the engine's `=`/`LIKE` instead of re-implementing them keeps case and
-/// wildcard semantics pinned to exactly what the old query did.
-fn parent_evidence_matches(
-    db: &impl FactsDb,
-    parent_external_id: &str,
-    evidence: &str,
-) -> Result<bool> {
-    let matched = db.facts_query_map(
-        "SELECT (?1 = ?2) \
-             OR (?1 LIKE '%/' || ?2) \
-             OR (?1 LIKE '%' || ?2 || '.jsonl')",
-        &[
-            ParamValue::from(parent_external_id),
-            ParamValue::from(evidence),
-        ],
-        |row| row.get_typed::<i64>(0),
-    )?;
-    Ok(matches!(matched.as_slice(), [1]))
 }
 
 /// Per-scope coverage manifest persisted in `coverage_detail_json`: every

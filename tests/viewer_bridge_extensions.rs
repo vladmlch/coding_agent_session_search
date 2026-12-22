@@ -12,6 +12,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[cfg(not(feature = "viewer-test-hooks"))]
+use anyhow::Context;
 use anyhow::{Result, ensure};
 use cass_viewer_bridge::viewer_bridge::test_support::{protocol, query, reader, revisions};
 use coding_agent_search::franken_sync::compat::RowExt;
@@ -6829,6 +6831,7 @@ fn run_cass_index(fixture: &IngestFixture, extra_env: &[(&str, &str)]) -> Result
 /// since the last run is not re-scanned at all, so the only writer that
 /// can converge a stale conversation is the region re-projection lane
 /// replaying the persisted archive.
+#[cfg(feature = "viewer-test-hooks")]
 fn run_cass_index_incremental(fixture: &IngestFixture, extra_env: &[(&str, &str)]) -> Result<()> {
     let mut cmd = cass_cmd(fixture);
     cmd.arg("index").arg("--json").arg("--no-progress-events");
@@ -6866,6 +6869,7 @@ fn run_init_extensions(fixture: &IngestFixture) -> Result<()> {
 
 /// Production `--backfill-viewer-extensions` repair lane (the explicit,
 /// resumable reconcile path for pending/failed generations).
+#[cfg(feature = "viewer-test-hooks")]
 fn run_backfill(fixture: &IngestFixture) -> Result<()> {
     let status = Command::new(env!("CARGO_BIN_EXE_cass-viewer-bridge"))
         .arg("--stdio")
@@ -6957,6 +6961,39 @@ fn ingest_receipt(conn: &Connection, conversation_id: i64) -> Result<Option<Valu
     };
     let value: String = row.get_typed(0)?;
     Ok(Some(serde_json::from_str(&value)?))
+}
+
+#[test]
+#[cfg(not(feature = "viewer-test-hooks"))]
+fn default_binary_ignores_publication_fault_environment() -> Result<()> {
+    let fixture = ingest_fixture()?;
+    seed_codex_rollout(
+        &fixture,
+        "production-hooks-disabled",
+        "ordinary publication",
+    )?;
+    run_cass_index(
+        &fixture,
+        &[
+            ("CASS_TEST_VIEWER_GENERATION_CRASH", "1"),
+            ("CASS_TEST_VIEWER_GENERATION_FAIL", "1"),
+            ("CASS_TEST_VIEWER_TIE_RACE_SQL", "DELETE FROM conversations"),
+            (
+                "CASS_TEST_VIEWER_REPAIR_RACE_SQL",
+                "DELETE FROM conversations;",
+            ),
+            ("CASS_REGION_REPROJECT", "0"),
+        ],
+    )?;
+    run_init_extensions(&fixture)?;
+    let conn = ingest_conn(&fixture)?;
+    let id = canonical_id(&conn, "rollout-")?;
+    let (facts, projection, steps) = extension_row_counts(&conn, id)?;
+    ensure!(facts == 1 && projection == 1 && steps > 0);
+    let receipt = ingest_receipt(&conn, id)?.context("publication receipt")?;
+    ensure!(receipt["state"] == "complete");
+    assert_generation_coherent(&conn, id)?;
+    Ok(())
 }
 
 /// The verbatim generation-coherence assertion from the task brief: facts
@@ -7251,6 +7288,7 @@ fn ingest_removal_drops_extension_rows_and_receipt() -> Result<()> {
 /// the generation — and the explicit backfill over the converged
 /// generation is a no-op that adds nothing.
 #[test]
+#[cfg(feature = "viewer-test-hooks")]
 fn ingest_interrupted_publication_leaves_no_false_state_and_backfill_completes() -> Result<()> {
     let fixture = ingest_fixture()?;
     let rollout = seed_codex_rollout(&fixture, "gen-codex-5", "crash mid publication")?;
@@ -7345,6 +7383,7 @@ fn ingest_interrupted_publication_leaves_no_false_state_and_backfill_completes()
 /// same run heals the failed receipt by replaying the archive, which
 /// `ingest_lane_replays_failed_publication_from_persisted_archive` pins.
 #[test]
+#[cfg(feature = "viewer-test-hooks")]
 fn ingest_failed_publication_records_reason_and_stays_incomplete() -> Result<()> {
     let fixture = ingest_fixture()?;
     seed_codex_rollout(&fixture, "gen-codex-6", "fails mid transaction")?;
@@ -7420,6 +7459,7 @@ fn ingest_failed_publication_records_reason_and_stays_incomplete() -> Result<()>
 /// convergence the `ingest_failed_publication_records_reason_and_stays_incomplete`
 /// test observes with the lane on, pinned here in isolation.
 #[test]
+#[cfg(feature = "viewer-test-hooks")]
 fn ingest_lane_replays_failed_publication_from_persisted_archive() -> Result<()> {
     let fixture = ingest_fixture()?;
     let rollout = seed_codex_rollout(&fixture, "gen-codex-7", "lane heals the receipt")?;
@@ -7813,6 +7853,7 @@ fn ingest_index_converges_pending_sort_ties() -> Result<()> {
 /// `CASS_TEST_VIEWER_TIE_RACE_SQL` injects the mutation at exactly the
 /// old race window — deterministically, every run.
 #[test]
+#[cfg(feature = "viewer-test-hooks")]
 fn ingest_tie_publish_guards_against_racing_identity_change() -> Result<()> {
     let fixture = ingest_fixture()?;
     seed_claude_session(&fixture, "proj/race-a.jsonl", "race-a", "race prompt")?;
@@ -7879,6 +7920,7 @@ fn ingest_tie_publish_guards_against_racing_identity_change() -> Result<()> {
 /// project-relative session path) so it is a no-op on the later passes
 /// that re-resolve the moved row.
 #[test]
+#[cfg(feature = "viewer-test-hooks")]
 fn repair_sort_tie_publish_guards_against_racing_identity_change() -> Result<()> {
     let fixture = ingest_fixture()?;
     seed_claude_session(
@@ -7985,6 +8027,7 @@ fn repair_sort_tie_publish_guards_against_racing_identity_change() -> Result<()>
 /// lands in the old race window: the `WHERE EXISTS` row-ensure must
 /// leave nothing dangling behind.
 #[test]
+#[cfg(feature = "viewer-test-hooks")]
 fn repair_sort_tie_delete_race_leaves_no_dangling_row() -> Result<()> {
     let fixture = ingest_fixture()?;
     seed_claude_session(&fixture, "proj/repair-del.jsonl", "repair-del", "delete me")?;

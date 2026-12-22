@@ -500,6 +500,17 @@ impl ModelDaemon {
         if self.config.idle_timeout.is_zero() {
             return false;
         }
+        if self
+            .worker_handle
+            .lock()
+            .as_ref()
+            .is_some_and(EmbeddingWorkerHandle::has_pending_or_active_work)
+        {
+            // Background progress is activity even without incoming RPCs.
+            // Start the idle grace period after work is observed finishing.
+            self.touch_activity();
+            return false;
+        }
         let last = *self.last_activity.read();
         last.elapsed() > self.config.idle_timeout
     }
@@ -1356,6 +1367,35 @@ mod tests {
 
         // With idle_timeout = 0, should never trigger idle shutdown
         assert!(!daemon.should_shutdown_idle());
+    }
+
+    #[test]
+    fn idle_timeout_waits_for_owned_background_work() {
+        let config = DaemonConfig {
+            idle_timeout: Duration::from_secs(1),
+            ..DaemonConfig::default()
+        };
+        let daemon = ModelDaemon::new(config, ModelManager::new(&test_data_dir()));
+        let (worker, handle) = EmbeddingWorker::new();
+        handle
+            .submit(EmbeddingJobConfig {
+                db_path: "/archive/job.db".into(),
+                index_path: "/archive/index".into(),
+                two_tier: false,
+                fast_model: Some("hash".into()),
+                quality_model: None,
+            })
+            .unwrap();
+        *daemon.worker_handle.lock() = Some(handle);
+        *daemon.last_activity.write() = Instant::now() - Duration::from_secs(10);
+        assert!(!daemon.should_shutdown_idle());
+        drop(worker);
+        assert!(
+            !daemon.should_shutdown_idle(),
+            "completion starts a fresh grace period"
+        );
+        *daemon.last_activity.write() = Instant::now() - Duration::from_secs(10);
+        assert!(daemon.should_shutdown_idle());
     }
 
     #[test]

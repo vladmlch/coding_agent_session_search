@@ -685,7 +685,7 @@ a:focus-visible,
   font-weight: 600;
 }
 
-#app-content {
+#main-content {
   flex: 1;
   padding: var(--space-lg);
 }

@@ -55,6 +55,8 @@ walkdir.workspace = true
 xxhash-rust.workspace = true
 
 [dev-dependencies]
+# Internal context constructors are available only to cass-search test targets.
+asupersync = { workspace = true, features = ["test-internals"] }
 cass-connectors = { workspace = true, features = ["test-support"] }
 cass-storage = { workspace = true, features = ["test-support"] }
 cass-viewer-extensions = { workspace = true, features = ["test-support"] }

@@ -35,7 +35,7 @@ use super::{
     decode_json_str, events, json_text, text_id,
 };
 
-const EXTRACTOR_REVISION: &str = "devin-facts-v2";
+const EXTRACTOR_REVISION: &str = "devin-facts-v3";
 const MAX_ARGUMENT_BYTES: usize = 1_000_000;
 /// `cli_system` content prefixes that are compaction boundaries, not chat.
 const BOUNDARY_PREFIXES: &[&str] = &[
@@ -821,10 +821,20 @@ pub(crate) fn extract(packet: &ConversationPacket) -> ProviderExtraction {
         thinking_block_count: Some(thinking),
         compaction_count,
         model_set: models.into_iter().collect(),
-        // No session-parent evidence survives normalization for devin; the
-        // ACP container parent is locator-bound and lands with Task 8+.
-        is_subagent: None,
-        parent_external_id: None,
+        // Preserve the verdict proven by the pinned FAD connector, including
+        // ACP children. Absent metadata stays unknown, never fabricated.
+        is_subagent: packet
+            .payload
+            .metadata_json
+            .get("is_subagent")
+            .and_then(Value::as_bool),
+        parent_external_id: packet
+            .payload
+            .metadata_json
+            .get("parent_id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string),
         turn_count,
         step_count,
         first_prompt,

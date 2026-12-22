@@ -48,21 +48,8 @@ impl StringInterner {
     ///
     /// Performance: O(1) lookup via LruCache's internal HashMap.
     pub fn intern(&self, s: &str) -> Arc<str> {
-        // Fast path: read-only check for existing entry (O(1) lookup)
-        {
-            let cache = self.cache.read();
-            // LruCache::peek allows O(1) lookup without updating LRU order
-            // Arc<str>: Borrow<str> enables lookup by &str
-            if let Some(arc) = cache.peek(s) {
-                return Arc::clone(arc);
-            }
-        }
-
-        // Slow path: acquire write lock and insert
         let mut cache = self.cache.write();
 
-        // Double-check after acquiring write lock (another thread may have inserted)
-        // Use get() here to update LRU order since we're about to use this entry
         if let Some(arc) = cache.get(s) {
             return Arc::clone(arc);
         }

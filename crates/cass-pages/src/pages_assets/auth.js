@@ -43,6 +43,7 @@ function renderFatalError(message) {
     return;
   }
   main.replaceChildren();
+  main.setAttribute("aria-busy", "false");
   const box = document.createElement("div");
   box.className = "error";
   box.setAttribute("role", "alert");

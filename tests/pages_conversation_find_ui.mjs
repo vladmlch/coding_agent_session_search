@@ -11,6 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
 
 const sourceText = await readFile(new URL("../crates/cass-pages/src/pages_assets/viewer.js", import.meta.url), "utf8");
+const templateHtml = await readFile(new URL("../crates/cass-pages/src/pages_assets/index.html", import.meta.url), "utf8");
 
 class Events {
   listeners = new Map();
@@ -80,21 +81,26 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-async function fixture(realRows = null) {
+async function fixture(realRows = null, { databaseReady = true } = {}) {
   const document = { nodes: new Map(), activeElement: null,
     getElementById(id) { return this.nodes.get(id) ?? null; },
     createElement() { return new Element(this); },
   };
-  for (const id of ["app-content", "root", "body"]) document.nodes.set(id, new Element(document, id));
-  document.documentElement = document.nodes.get("root");
-  document.body = document.nodes.get("body");
+  document.documentElement = new Element(document);
+  document.body = new Element(document);
+  // Populate IDs from the shipped template. Inventing an app-content node here
+  // hid a complete failure to mount the only supported archive mode.
+  document.body.innerHTML = templateHtml;
+  const mainMarkup = templateHtml.match(/<main\b[^>]*\bid="main-content"[^>]*>([\s\S]*?)<\/main>/);
+  assert(mainMarkup, "the shipped template must expose its main content landmark");
+  document.getElementById("main-content").innerHTML = mainMarkup[1];
   const window = new Events();
   window.location = { hash: "#/", href: "https://example.invalid/archive/#/" };
   window.history = { replaceState(_state, _unused, href) {
     window.location.href = href;
     window.location.hash = new URL(href).hash;
   } };
-  let ready = true;
+  let ready = databaseReady;
   let onNavigate;
   let throwNavigation = false;
   const pendingRoutes = [];
@@ -104,6 +110,7 @@ async function fixture(realRows = null) {
   const rendered = [];
   let currentConversation = null;
   const logs = [];
+  const errors = [];
   const stubRouter = {
     navigate(path, options) {
       if (throwNavigation) throw new Error("router failure");
@@ -155,7 +162,10 @@ async function fixture(realRows = null) {
     "./storage.js": { initStorage: async () => {}, StorageKeys: { THEME: "theme" } },
   };
   const context = vm.createContext({ document, window, AbortController, URL, setTimeout,
-    console: Object.fromEntries(["log", "debug", "warn", "error"].map((key) => [key, (...args) => logs.push(args)])),
+    console: Object.fromEntries(["log", "debug", "warn", "error"].map((key) => [key, (...args) => {
+      logs.push(args);
+      if (key === "error") errors.push(args);
+    }])),
     localStorage: { getItem: () => null }, CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
   });
   const sqlReads = [];
@@ -212,7 +222,7 @@ async function fixture(realRows = null) {
   api.init();
   await Promise.resolve();
   const node = (id) => document.getElementById(`transcript-find${id ? `-${id}` : ""}`);
-  return { api, window, document, calls, sources, routes, rendered, logs, navigate, node, sqlReads,
+  return { api, window, document, calls, sources, routes, rendered, logs, errors, navigate, node, sqlReads,
     input(text) { node("input").value = text; node("input").fire("input"); },
     click(action) { const button = new Element(document); button.dataset.findAction = action;
       return node("").fire("click", { target: button }); },
@@ -226,6 +236,7 @@ async function fixture(realRows = null) {
     },
     breakNavigation() { throwNavigation = true; },
     pendingConversation() { currentConversation = null; },
+    databaseReady() { ready = true; window.fire("cass:db-ready"); },
     unlock() { ready = true; window.fire("cass:db-ready"); api.init(); },
     close() { api.cleanup(); },
   };
@@ -233,6 +244,25 @@ async function fixture(realRows = null) {
 
 const found = (messageId = 812, index = 900, wrapped = false) => ({ messageId, index, total: 1000, checked: 128, wrapped });
 const settle = async () => { await Promise.resolve(); await Promise.resolve(); };
+
+test("shipped HTML mounts navigation and search after the database-ready event", async () => {
+  const f = await fixture(null, { databaseReady: false });
+  try {
+    assert.equal(f.document.getElementById("app-content"), null);
+    const main = f.document.getElementById("main-content");
+    assert.match(main.innerHTML, /Loading database/);
+    assert.equal(f.api.getState().initialized, false);
+    assert.equal(f.document.getElementById("nav-bar"), null);
+    f.databaseReady();
+    await settle();
+    assert.equal(f.api.getState().initialized, true);
+    assert.doesNotMatch(main.innerHTML, /loading-state|Loading database/);
+    assert(f.document.getElementById("nav-bar"));
+    assert(f.document.getElementById("search-view"));
+    assert.equal(main.getAttribute("aria-busy"), "false");
+    assert.deepEqual(f.errors, []);
+  } finally { f.close(); }
+});
 
 test("find bar is mounted on real viewer initialization and keyboard-scoped to conversations", async () => {
   const f = await fixture();

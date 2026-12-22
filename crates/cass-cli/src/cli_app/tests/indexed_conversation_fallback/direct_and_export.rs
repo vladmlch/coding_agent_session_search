@@ -707,3 +707,180 @@ fn run_export_html_infers_copilot_metadata_for_indexed_local_jsonl() {
     assert!(html.contains("sessions"));
     assert!(html.contains("copilot second"));
 }
+
+fn seed_run_export_collision_fixture(tmp: &TempDir) -> (PathBuf, PathBuf) {
+    let db_path = tmp.path().join("agent_search.db");
+    let storage = SqliteStorage::open(&db_path).expect("open sqlite");
+    let agent = Agent {
+        id: None,
+        slug: "claude_code".to_string(),
+        name: "Claude Code".to_string(),
+        version: None,
+        kind: AgentKind::Cli,
+    };
+    let agent_id = storage.ensure_agent(&agent).expect("ensure agent");
+    let session_path = tmp.path().join("session.jsonl");
+    std::fs::write(
+        &session_path,
+        br#"{"role":"user","content":"live source bytes"}
+"#,
+    )
+    .expect("write source session");
+    let conversation = Conversation {
+        id: None,
+        agent_slug: "claude_code".to_string(),
+        workspace: Some(PathBuf::from("/tmp/ws")),
+        external_id: Some("collision-fixture".to_string()),
+        title: Some("Collision Fixture".to_string()),
+        source_path: session_path.clone(),
+        started_at: Some(1_733_000_000_000),
+        ended_at: Some(1_733_000_010_000),
+        approx_tokens: None,
+        metadata_json: serde_json::json!({}),
+        messages: vec![Message {
+            id: None,
+            idx: 0,
+            role: MessageRole::User,
+            author: Some("me".to_string()),
+            created_at: Some(1_733_000_000_000),
+            content: "indexed collision fixture".to_string(),
+            extra_json: serde_json::json!({}),
+            snippets: Vec::new(),
+        }],
+        source_id: "local".to_string(),
+        origin_host: None,
+    };
+    storage
+        .insert_conversation_tree(agent_id, None, &conversation)
+        .expect("insert conversation");
+    drop(storage);
+    (db_path, session_path)
+}
+
+#[cfg(unix)]
+#[test]
+fn export_output_alias_guard_rejects_hardlink_symlink_sidecar_and_source() {
+    let tmp = TempDir::new().expect("temp dir");
+    let db_path = tmp.path().join("archive.db");
+    let source_path = tmp.path().join("session.jsonl");
+    std::fs::write(&db_path, b"archive bytes").expect("write db fixture");
+    std::fs::write(&source_path, b"source bytes").expect("write source fixture");
+
+    let hardlink = tmp.path().join("hardlink-export.md");
+    std::fs::hard_link(&db_path, &hardlink).expect("hardlink db");
+    let hardlink_error = crate::export::ensure_export_output_does_not_alias_inputs(
+        &hardlink,
+        &db_path,
+        &source_path,
+    )
+    .expect_err("a hardlink to the archive db must be rejected");
+    assert!(
+        format!("{hardlink_error:#}").contains("same filesystem object"),
+        "unexpected hardlink diagnostic: {hardlink_error:#}"
+    );
+
+    let symlink = tmp.path().join("symlink-export.md");
+    std::os::unix::fs::symlink(&db_path, &symlink).expect("symlink db");
+    let symlink_error =
+        crate::export::ensure_export_output_does_not_alias_inputs(&symlink, &db_path, &source_path)
+            .expect_err("a symlink to the archive db must be rejected");
+    assert!(
+        format!("{symlink_error:#}").contains("archive database"),
+        "unexpected symlink diagnostic: {symlink_error:#}"
+    );
+
+    for aliased in [
+        tmp.path().join("archive.db-wal"),
+        tmp.path().join("archive.db-shm"),
+        tmp.path().join("archive.db-journal"),
+        source_path.clone(),
+    ] {
+        let error = crate::export::ensure_export_output_does_not_alias_inputs(
+            &aliased,
+            &db_path,
+            &source_path,
+        )
+        .expect_err("input artifact alias must be rejected");
+        assert!(
+            format!("{error:#}").contains("aliases"),
+            "unexpected alias diagnostic for {}: {error:#}",
+            aliased.display()
+        );
+    }
+
+    crate::export::ensure_export_output_does_not_alias_inputs(
+        &tmp.path().join("safe-export.md"),
+        &db_path,
+        &source_path,
+    )
+    .expect("an independent output path must remain writable");
+}
+
+#[cfg(unix)]
+#[test]
+fn run_export_refuses_output_hardlinked_to_archive_db_before_truncation() {
+    let tmp = TempDir::new().expect("temp dir");
+    let (db_path, session_path) = seed_run_export_collision_fixture(&tmp);
+    let db_len_before = std::fs::metadata(&db_path)
+        .expect("archive metadata before export")
+        .len();
+    assert!(db_len_before > 0, "sqlite fixture must be non-empty");
+
+    let output_path = tmp.path().join("export-hardlink.md");
+    std::fs::hard_link(&db_path, &output_path).expect("hardlink archive db");
+    let error = run_export(
+        &session_path,
+        Some(db_path.clone()),
+        None,
+        None,
+        ConvExportFormat::Markdown,
+        Some(output_path.as_path()),
+        false,
+        false,
+        true,
+        false,
+    )
+    .expect_err("export must refuse to truncate the archive database");
+    assert_eq!(error.code, 4);
+    assert_eq!(error.kind, CliErrorKind::OutputNotWritable.kind_str());
+    assert!(
+        error.message.contains("aliases an input artifact"),
+        "unexpected diagnostic: {}",
+        error.message
+    );
+    assert_eq!(
+        std::fs::metadata(&db_path)
+            .expect("archive metadata after export")
+            .len(),
+        db_len_before,
+        "the archive database must not be truncated"
+    );
+}
+
+#[test]
+fn run_export_refuses_output_equal_to_source_session_file() {
+    let tmp = TempDir::new().expect("temp dir");
+    let (db_path, session_path) = seed_run_export_collision_fixture(&tmp);
+    let source_before = std::fs::read(&session_path).expect("read source before export");
+
+    let error = run_export(
+        &session_path,
+        Some(db_path),
+        None,
+        None,
+        ConvExportFormat::Markdown,
+        Some(session_path.as_path()),
+        false,
+        false,
+        true,
+        false,
+    )
+    .expect_err("export must refuse to truncate the source session file");
+    assert_eq!(error.code, 4);
+    assert_eq!(error.kind, CliErrorKind::OutputNotWritable.kind_str());
+    assert_eq!(
+        std::fs::read(&session_path).expect("read source after export"),
+        source_before,
+        "the source session file must not be truncated"
+    );
+}

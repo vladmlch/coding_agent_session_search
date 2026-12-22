@@ -917,7 +917,7 @@ function createResultCard(result, index) {
  * @private
  */
 function createResultCardHtml(result, index) {
-  const ariaLabel = escapeHtml(getResultAriaLabel(result));
+  const ariaLabel = escapeHtmlAttribute(getResultAriaLabel(result));
   return `
         <article
             class="result-card"
@@ -1147,6 +1147,11 @@ function escapeHtml(text) {
   const div = document.createElement("div");
   div.textContent = text;
   return div.innerHTML;
+}
+
+/** Escape a value interpolated into a quoted HTML attribute. */
+function escapeHtmlAttribute(text) {
+  return escapeHtml(text).replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
 /**

@@ -19,8 +19,8 @@ use coding_agent_search::model::conversation_packet::{
 use coding_agent_search::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
 use coding_agent_search::storage::sqlite::FrankenStorage;
 use coding_agent_search::viewer_extensions::facts::{
-    FACTS_EXTRACTOR_VERSION, FactPublishOutcome, extract_session_facts, is_source_absent_gap,
-    publish_session_facts,
+    FACTS_EXTRACTOR_VERSION, FactPublishOutcome, extract_session_facts, fixup_pending_parent_links,
+    is_source_absent_gap, publish_session_facts,
 };
 use coding_agent_search::viewer_extensions::schema;
 use coding_agent_search::viewer_extensions::search_regions::derive_message_regions;
@@ -70,6 +70,61 @@ fn coverage<'a>(
         .coverage
         .iter()
         .find(|entry| entry.field == field)
+}
+
+#[test]
+fn provider_subagent_verdicts_preserve_known_and_unknown_metadata() {
+    for provider in ["antigravity", "cursor", "devin", "qoder"] {
+        for (metadata, expected_subagent, expected_parent) in [
+            (json!({}), None, None),
+            (json!({"is_subagent": false}), Some(false), None),
+            (
+                json!({"is_subagent": true, "parent_id": "parent-123"}),
+                Some(true),
+                Some("parent-123"),
+            ),
+            (json!({"is_subagent": "true", "parent_id": ""}), None, None),
+            (json!({"is_subagent": null, "parent_id": 42}), None, None),
+        ] {
+            let publication =
+                extract_session_facts(&packet(provider, metadata, Vec::new()), provider);
+            assert_eq!(publication.is_subagent, expected_subagent, "{provider}");
+            assert_eq!(
+                publication.parent_external_id.as_deref(),
+                expected_parent,
+                "{provider}"
+            );
+        }
+    }
+}
+
+#[test]
+fn qoder_facts_use_retained_claude_records_and_metadata_model_fallback() {
+    let make = |record_model: Option<&str>| {
+        let mut record = json!({
+            "type": "assistant", "uuid": "qoder-message", "requestId": "qoder-request",
+            "message": {"id": "qoder-reply", "role": "assistant", "content": [
+                {"type": "text", "text": "A retained Qoder answer"}
+            ]}
+        });
+        if let Some(model) = record_model {
+            record["message"]["model"] = json!(model);
+        }
+        packet(
+            "qoder",
+            json!({"source": "qoder_jsonl", "is_subagent": false, "model": "runtime-model"}),
+            vec![msg(0, "assistant", "A retained Qoder answer", record)],
+        )
+    };
+    let fallback = extract_session_facts(&make(None), "qoder");
+    assert_eq!(fallback.provider, "qoder");
+    assert_ne!(fallback.extractor, "extractor_unavailable");
+    assert_eq!(fallback.model_set, vec!["runtime-model"]);
+    assert_eq!(fallback.is_subagent, Some(false));
+    assert!(fallback.parent_external_id.is_none());
+    assert_eq!(coverage(&fallback, "chat").expect("chat").state, "complete");
+    let recorded = extract_session_facts(&make(Some("recorded-model")), "qoder");
+    assert_eq!(recorded.model_set, vec!["recorded-model"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -3821,8 +3876,9 @@ fn antigravity_facts_raw_user_wrapper_overlapping_blocks_mirror_connector_extrac
         )],
     );
     let publication = extract_session_facts(&overlapping, "antigravity");
-    // The receipt names the per-tag mirror so pre-v6 rows re-extract.
-    assert_eq!(publication.extractor, "antigravity-facts-v6");
+    // The current extractor retains the per-tag mirror and adds the ported
+    // metadata/error accounting; the global version invalidates old receipts.
+    assert_eq!(publication.extractor, "antigravity-facts-v8");
     let block = coverage(&publication, "block_inventory").expect("block_inventory");
     assert_eq!(block.state, "complete", "{block:?}");
     assert!(
@@ -4080,6 +4136,158 @@ fn antigravity_facts_raw_diverged_text_fields_keep_block_inventory_partial() {
         ],
     );
     let publication = extract_session_facts(&content_diverged, "antigravity");
+    let block = coverage(&publication, "block_inventory").expect("block_inventory");
+    assert_eq!(block.state, "partial", "{block:?}");
+    assert!(
+        block
+            .reasons
+            .iter()
+            .any(|r| r == "agy_raw_field_unaccounted"),
+        "{block:?}"
+    );
+}
+
+#[test]
+fn antigravity_facts_raw_empty_user_content_with_media_accounts_blocks() {
+    // F15 defensive accounting (req4 a): an attachment-only USER_INPUT turn
+    // whose extracted body is empty but whose archived record carries media
+    // refs. Media carries no text and the empty content indexes nothing, so
+    // every archived field is accounted and the record stays a known
+    // USER_INPUT shape — no false agy_raw_field_unaccounted / agy_record_unknown.
+    let media = json!([{"mime_type": "image/png", "uri": "file:///tmp/made-up-attachment.png"}]);
+    let p = packet(
+        "antigravity",
+        json!({"source": "antigravity"}),
+        vec![
+            // Keyset form: no agy_type envelope; media + agy_raw ride the
+            // canonical USER_INPUT key set, archived content blank.
+            agy_raw_keyset_msg(
+                0,
+                "user",
+                "",
+                json!({
+                    "step_index": 0, "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT", "status": "DONE",
+                    "created_at": "2026-06-11T20:14:42Z",
+                    "content": "",
+                    "media": media
+                }),
+                json!({"status": "DONE", "media": media}),
+            ),
+            // Envelope form with the archived content key ABSENT entirely.
+            agy_raw_envelope_msg(
+                1,
+                "user",
+                "USER_INPUT",
+                "",
+                json!({
+                    "step_index": 1, "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT", "status": "DONE",
+                    "created_at": "2026-06-11T20:14:43Z",
+                    "media": media
+                }),
+                json!({"status": "DONE", "media": media}),
+            ),
+        ],
+    );
+    let publication = extract_session_facts(&p, "antigravity");
+    assert!(
+        !publication
+            .coverage
+            .iter()
+            .any(|entry| entry.reasons.iter().any(|r| r == "agy_record_unknown")),
+        "coverage: {:?}",
+        publication.coverage
+    );
+    let block = coverage(&publication, "block_inventory").expect("block_inventory");
+    assert_eq!(block.state, "complete", "{block:?}");
+    assert!(block.reasons.is_empty(), "{block:?}");
+}
+
+#[test]
+fn antigravity_facts_raw_error_lifted_to_content_accounts_blocks() {
+    // F15 defensive accounting (req4 b): a tool-role MODEL step whose own
+    // content is empty/absent and whose failure text was lifted into the
+    // message content (the error-only fallback). The archived `error` text
+    // IS the indexed message content, so it is accounted even when the
+    // connector kept no separate `extra.error` copy — no false
+    // agy_raw_field_unaccounted.
+    let error_text = "made-up gyrocopter failure detail";
+    let p = packet(
+        "antigravity",
+        json!({"source": "antigravity"}),
+        vec![
+            msg(0, "user", "made-up request", json!({"status": "DONE"})),
+            // raw.content blank, error lifted to content, NO extra.error.
+            agy_raw_envelope_msg(
+                1,
+                "tool",
+                "GENERIC",
+                error_text,
+                json!({
+                    "step_index": 1, "source": "MODEL", "type": "GENERIC",
+                    "status": "ERROR", "created_at": "2026-06-11T20:14:44Z",
+                    "content": "",
+                    "error": error_text
+                }),
+                json!({"status": "ERROR"}),
+            ),
+            // raw.content ABSENT, error lifted to content, NO extra.error.
+            agy_raw_envelope_msg(
+                2,
+                "tool",
+                "GENERIC",
+                error_text,
+                json!({
+                    "step_index": 2, "source": "MODEL", "type": "GENERIC",
+                    "status": "ERROR", "created_at": "2026-06-11T20:14:45Z",
+                    "error": error_text
+                }),
+                json!({"status": "ERROR"}),
+            ),
+        ],
+    );
+    let publication = extract_session_facts(&p, "antigravity");
+    assert!(
+        !publication
+            .coverage
+            .iter()
+            .any(|entry| entry.reasons.iter().any(|r| r == "agy_record_unknown")),
+        "coverage: {:?}",
+        publication.coverage
+    );
+    let block = coverage(&publication, "block_inventory").expect("block_inventory");
+    assert_eq!(block.state, "complete", "{block:?}");
+    assert!(block.reasons.is_empty(), "{block:?}");
+}
+
+#[test]
+fn antigravity_facts_raw_error_absent_from_content_and_extra_stays_partial() {
+    // The error→content accounting must not over-accept: when the archived
+    // failure text is neither the message content nor a passthrough copy it
+    // genuinely vanished, so it keeps agy_raw_field_unaccounted (the strict
+    // gate is preserved, not weakened).
+    let p = packet(
+        "antigravity",
+        json!({"source": "antigravity"}),
+        vec![
+            msg(0, "user", "made-up request", json!({"status": "DONE"})),
+            agy_raw_envelope_msg(
+                1,
+                "tool",
+                "GENERIC",
+                "made-up unrelated step output",
+                json!({
+                    "step_index": 1, "source": "MODEL", "type": "GENERIC",
+                    "status": "ERROR", "created_at": "2026-06-11T20:14:44Z",
+                    "content": "",
+                    "error": "made-up vanished failure"
+                }),
+                json!({"status": "ERROR"}),
+            ),
+        ],
+    );
+    let publication = extract_session_facts(&p, "antigravity");
     let block = coverage(&publication, "block_inventory").expect("block_inventory");
     assert_eq!(block.state, "partial", "{block:?}");
     assert!(
@@ -7132,6 +7340,10 @@ struct Db {
 }
 
 fn db() -> Result<Db> {
+    verdict_db("claude_code")
+}
+
+fn verdict_db(slug: &str) -> Result<Db> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("archive.db");
     let storage = FrankenStorage::open(&path)?;
@@ -7139,8 +7351,8 @@ fn db() -> Result<Db> {
     schema::ensure_schema(storage.raw())?;
     let agent_id = storage.ensure_agent(&Agent {
         id: None,
-        slug: "claude_code".into(),
-        name: "claude_code".into(),
+        slug: slug.into(),
+        name: slug.into(),
         version: None,
         kind: AgentKind::Cli,
     })?;
@@ -7315,6 +7527,41 @@ fn publish_is_idempotent_replace_and_resolves_parent() -> Result<()> {
     ensure!(
         new_revision == changed_pub.source_revision,
         "replaced revision"
+    );
+    Ok(())
+}
+
+#[test]
+fn provider_port_version_replaces_unchanged_baseline_facts() -> Result<()> {
+    let db = db()?;
+    let conv = canonical_conversation(
+        "claude_code",
+        "facts-version-upgrade",
+        json!({}),
+        vec![can_msg(0, MessageRole::User, "hi", json!({}))],
+    );
+    let id = db
+        .storage
+        .insert_conversation_tree(db.agent_id, None, &conv)?
+        .conversation_id;
+    let current = extract_session_facts(&claude_packet(), "claude_code");
+    assert!(current.extractor_version > 14);
+    let mut baseline = current.clone();
+    baseline.extractor_version = 14;
+    baseline.is_subagent = None;
+    assert_eq!(
+        publish_session_facts(db.storage.raw(), id, &baseline)?,
+        FactPublishOutcome::Published
+    );
+    assert_eq!(
+        publish_session_facts(db.storage.raw(), id, &current)?,
+        FactPublishOutcome::Published,
+        "unchanged packet bytes must not preserve facts from the previous extractor"
+    );
+    assert_eq!(fact_row(&db, id)?.0, FACTS_EXTRACTOR_VERSION);
+    assert_eq!(
+        publish_session_facts(db.storage.raw(), id, &current)?,
+        FactPublishOutcome::SkippedUnchanged
     );
     Ok(())
 }
@@ -7873,5 +8120,401 @@ fn projection_publish_reports_missing_extension_profile() -> Result<()> {
         outcome == ProjectionPublishOutcome::ExtensionNotInstalled,
         "unextended archive must report, not fail"
     );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Codex subagent parent resolution: metadata.is_subagent / metadata.parent_id
+// name the parent rollout thread UUID. Resolution is basename-exact, scoped to
+// one provider/source cohort, and intentionally conservative when zero or
+// several archive rows can satisfy the evidence. Synthetic fixtures only.
+// ---------------------------------------------------------------------------
+
+fn verdict_packet(slug: &str, metadata: Value) -> ConversationPacket {
+    packet(slug, metadata, vec![msg(0, "user", "hello", json!({}))])
+}
+
+fn publish_verdict(db: &Db, slug: &str, external_id: &str, metadata: Value) -> Result<i64> {
+    let conv = canonical_conversation(
+        slug,
+        external_id,
+        metadata.clone(),
+        vec![can_msg(0, MessageRole::User, "hello", json!({}))],
+    );
+    let conv_id = db
+        .storage
+        .insert_conversation_tree(db.agent_id, None, &conv)?
+        .conversation_id;
+    let publication = extract_session_facts(&verdict_packet(slug, metadata), slug);
+    let outcome = publish_session_facts(db.storage.raw(), conv_id, &publication)?;
+    ensure!(outcome == FactPublishOutcome::Published, "verdict publish");
+    Ok(conv_id)
+}
+
+/// (is_subagent, parent_conversation_id, coverage manifest) for one session.
+fn verdict_facts(db: &Db, conversation_id: i64) -> Result<(Option<i64>, Option<i64>, Value)> {
+    let row = db.storage.raw().query_row(&format!(
+        "SELECT is_subagent, parent_conversation_id, coverage_detail_json \
+         FROM viewer_session_facts WHERE conversation_id = {conversation_id}"
+    ))?;
+    let detail: String = row.get_typed(2)?;
+    Ok((
+        row.get_typed(0)?,
+        row.get_typed(1)?,
+        serde_json::from_str(&detail)?,
+    ))
+}
+
+const CODEX_THREAD_UUID: &str = "01a1d1b4-aaaa-bbbb-cccc-000000000001";
+const CODEX_CONT_UUID: &str = "019c9999-dddd-eeee-ffff-000000000002";
+
+fn codex_original_rollout() -> String {
+    format!("2026-11-12/rollout-2026-11-12T22-40-18-{CODEX_THREAD_UUID}")
+}
+
+fn codex_continuation_rollout() -> String {
+    format!("2026-11-12/rollout-2026-11-12T23-00-00-{CODEX_THREAD_UUID}_{CODEX_CONT_UUID}")
+}
+
+fn publish_codex_child(db: &Db) -> Result<i64> {
+    publish_verdict(
+        db,
+        "codex",
+        "child-thread-ext",
+        json!({"is_subagent": true, "parent_id": CODEX_THREAD_UUID}),
+    )
+}
+
+fn publish_codex_parent(db: &Db, external_id: &str) -> Result<i64> {
+    publish_verdict(db, "codex", external_id, json!({"is_subagent": false}))
+}
+
+#[test]
+fn subagent_verdict_codex_resolves_merged_paginated_thread_parent() -> Result<()> {
+    let db = verdict_db("codex")?;
+    // A merged paginated thread keeps the ORIGINAL segment's extensionless
+    // external_id and records its segment provenance in metadata.
+    let parent_ext = codex_original_rollout();
+    let parent_id = publish_verdict(
+        &db,
+        "codex",
+        &parent_ext,
+        json!({
+            "is_subagent": false,
+            "thread_id": CODEX_THREAD_UUID,
+            "segment_count": 2,
+            "segments": [
+                {"path": format!("/tmp/{parent_ext}.jsonl"), "kind": "original"},
+                {"path": format!("/tmp/{}.jsonl", codex_continuation_rollout()), "kind": "continuation"}
+            ]
+        }),
+    )?;
+    let child_id = publish_codex_child(&db)?;
+    let (is_sub, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(is_sub == Some(1), "codex subagent verdict: {is_sub:?}");
+    ensure!(
+        link == Some(parent_id),
+        "the merged thread's original external_id must resolve: {link:?}"
+    );
+    ensure!(detail["parent"]["resolution"] == "resolved", "{detail}");
+    Ok(())
+}
+
+#[test]
+fn subagent_verdict_codex_resolves_continuation_headed_parent() -> Result<()> {
+    let db = verdict_db("codex")?;
+    // Only the continuation segment survives: the external_id is headed
+    // by the original thread UUID and suffixed with the continuation UUID.
+    let parent_id = publish_codex_parent(&db, &codex_continuation_rollout())?;
+    let child_id = publish_codex_child(&db)?;
+    let (is_sub, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(is_sub == Some(1));
+    ensure!(
+        link == Some(parent_id),
+        "continuation-headed parent must resolve: {link:?}"
+    );
+    ensure!(detail["parent"]["resolution"] == "resolved", "{detail}");
+    Ok(())
+}
+
+#[test]
+fn subagent_verdict_codex_late_parent_resolved_by_fixup() -> Result<()> {
+    let db = verdict_db("codex")?;
+    let child_id = publish_codex_child(&db)?;
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(link.is_none(), "child before parent stays NULL: {link:?}");
+    ensure!(detail["parent"]["resolution"] == "unresolved", "{detail}");
+
+    let parent_ext = codex_original_rollout();
+    let parent_id = publish_codex_parent(&db, &parent_ext)?;
+    let claimed =
+        fixup_pending_parent_links(db.storage.raw(), parent_id, "codex", "local", &parent_ext)?;
+    ensure!(
+        claimed == 1,
+        "late codex parent must claim its child: {claimed}"
+    );
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(link == Some(parent_id), "fixup must resolve: {link:?}");
+    ensure!(detail["parent"]["resolution"] == "resolved", "{detail}");
+    Ok(())
+}
+
+#[test]
+fn subagent_verdict_codex_late_continuation_parent_resolved_by_fixup() -> Result<()> {
+    let db = verdict_db("codex")?;
+    let child_id = publish_codex_child(&db)?;
+    let parent_ext = codex_continuation_rollout();
+    let parent_id = publish_codex_parent(&db, &parent_ext)?;
+    let claimed =
+        fixup_pending_parent_links(db.storage.raw(), parent_id, "codex", "local", &parent_ext)?;
+    ensure!(
+        claimed == 1,
+        "late continuation parent must claim: {claimed}"
+    );
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(link == Some(parent_id));
+    ensure!(detail["parent"]["resolution"] == "resolved", "{detail}");
+    Ok(())
+}
+
+#[test]
+fn subagent_verdict_codex_multiple_parents_stay_unknown_and_unclaimed() -> Result<()> {
+    let db = verdict_db("codex")?;
+    let first_ext = codex_original_rollout();
+    let second_ext = format!("2026-11-13/rollout-2026-11-13T08-00-00-{CODEX_THREAD_UUID}");
+    let first_parent = publish_codex_parent(&db, &first_ext)?;
+    publish_codex_parent(&db, &second_ext)?;
+    let child_id = publish_codex_child(&db)?;
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(
+        link.is_none(),
+        "two matching parents must stay NULL: {link:?}"
+    );
+    ensure!(detail["parent"]["resolution"] == "ambiguous", "{detail}");
+
+    // The late-parent fixup must not overwrite a deliberate ambiguity with
+    // whichever matching parent happens to invoke it.
+    let claimed =
+        fixup_pending_parent_links(db.storage.raw(), first_parent, "codex", "local", &first_ext)?;
+    ensure!(
+        claimed == 0,
+        "ambiguous child must stay unclaimed: {claimed}"
+    );
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(link.is_none());
+    ensure!(detail["parent"]["resolution"] == "ambiguous", "{detail}");
+    Ok(())
+}
+
+#[test]
+fn subagent_verdict_codex_unresolved_then_two_parents_mark_ambiguous() -> Result<()> {
+    let db = verdict_db("codex")?;
+    // Child first, then two matching parents before fixup: the fixup
+    // re-evaluates the current set instead of trusting its own parent row.
+    let child_id = publish_codex_child(&db)?;
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(link.is_none());
+    ensure!(detail["parent"]["resolution"] == "unresolved", "{detail}");
+
+    let first_ext = codex_original_rollout();
+    let first_parent = publish_codex_parent(&db, &first_ext)?;
+    let second_ext = format!("2026-11-13/rollout-2026-11-13T08-00-00-{CODEX_THREAD_UUID}");
+    publish_codex_parent(&db, &second_ext)?;
+    let claimed =
+        fixup_pending_parent_links(db.storage.raw(), first_parent, "codex", "local", &first_ext)?;
+    ensure!(claimed == 0, "two current matches must not be claimed");
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(link.is_none());
+    ensure!(detail["parent"]["resolution"] == "ambiguous", "{detail}");
+    Ok(())
+}
+
+#[test]
+fn subagent_verdict_codex_ancestor_directory_uuid_not_parent() -> Result<()> {
+    let db = verdict_db("codex")?;
+    // The ancestor directory carries UUID A while the final rollout filename
+    // names thread B. Only the basename's thread component may match.
+    let witness_ext =
+        format!("copied-{CODEX_THREAD_UUID}_backup/rollout-2026-11-12T23-00-00-{CODEX_CONT_UUID}");
+    let witness_id = publish_codex_parent(&db, &witness_ext)?;
+    let child_id = publish_codex_child(&db)?;
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(
+        link.is_none(),
+        "a UUID in an ancestor directory is not the thread id: {link:?}"
+    );
+    ensure!(detail["parent"]["resolution"] == "unresolved", "{detail}");
+
+    // A child of the basename's actual thread DOES resolve to it.
+    let child_b = publish_verdict(
+        &db,
+        "codex",
+        "child-thread-ext-b",
+        json!({"is_subagent": true, "parent_id": CODEX_CONT_UUID}),
+    )?;
+    let (_, link, _) = verdict_facts(&db, child_b)?;
+    ensure!(
+        link == Some(witness_id),
+        "basename thread resolves: {link:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn subagent_verdict_codex_uuid_fragment_not_parent() -> Result<()> {
+    let db = verdict_db("codex")?;
+    // FAD keeps non-UUID parent evidence verbatim; a bare suffix fragment is
+    // not literal equality with the full thread UUID component.
+    publish_codex_parent(&db, &codex_original_rollout())?;
+    let child_id = publish_verdict(
+        &db,
+        "codex",
+        "child-thread-ext",
+        json!({"is_subagent": true, "parent_id": "000000000001"}),
+    )?;
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(
+        link.is_none(),
+        "a UUID fragment is not the thread component: {link:?}"
+    );
+    ensure!(detail["parent"]["resolution"] == "unresolved", "{detail}");
+    Ok(())
+}
+
+#[test]
+fn subagent_verdict_codex_duplicate_continuation_suffix_is_not_parent() -> Result<()> {
+    let db = verdict_db("codex")?;
+    // A double continuation is not a FAD rollout basename shape: the `_` tail
+    // must be exactly one full UUID. It must not fall back to a loose suffix
+    // match against the original thread UUID.
+    let doubled = format!(
+        "2026-11-12/rollout-2026-11-12T23-00-00-{CODEX_THREAD_UUID}_{CODEX_CONT_UUID}_{CODEX_THREAD_UUID}"
+    );
+    publish_codex_parent(&db, &doubled)?;
+    let child_id = publish_codex_child(&db)?;
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(
+        link.is_none(),
+        "a duplicate continuation suffix names no thread: {link:?}"
+    );
+    ensure!(detail["parent"]["resolution"] == "unresolved", "{detail}");
+    Ok(())
+}
+
+#[test]
+fn subagent_verdict_codex_backslash_rollout_parent_resolves() -> Result<()> {
+    let db = verdict_db("codex")?;
+    // FAD preserves the producing platform's separators. A Windows-produced
+    // rollout id is backslash-joined, but its basename is the same rollout id.
+    let windows_ext = format!("2026\\11\\12\\rollout-2026-11-12T22-40-18-{CODEX_THREAD_UUID}");
+    let parent_id = publish_codex_parent(&db, &windows_ext)?;
+    let child_id = publish_codex_child(&db)?;
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(
+        link == Some(parent_id),
+        "a backslash-separated rollout id names the same thread: {link:?}"
+    );
+    ensure!(detail["parent"]["resolution"] == "resolved", "{detail}");
+    Ok(())
+}
+
+#[test]
+fn subagent_verdict_codex_backslash_continuation_parent_resolves() -> Result<()> {
+    let db = verdict_db("codex")?;
+    let windows_ext =
+        format!("2026\\11\\12\\rollout-2026-11-12T23-00-00-{CODEX_THREAD_UUID}_{CODEX_CONT_UUID}");
+    let parent_id = publish_codex_parent(&db, &windows_ext)?;
+    let child_id = publish_codex_child(&db)?;
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(
+        link == Some(parent_id),
+        "a backslash-separated continuation id names the original thread: {link:?}"
+    );
+    ensure!(detail["parent"]["resolution"] == "resolved", "{detail}");
+    Ok(())
+}
+
+#[test]
+fn subagent_verdict_codex_late_backslash_parent_resolved_by_fixup() -> Result<()> {
+    let db = verdict_db("codex")?;
+    let child_id = publish_codex_child(&db)?;
+    let windows_ext = format!("2026\\11\\12\\rollout-2026-11-12T22-40-18-{CODEX_THREAD_UUID}");
+    let parent_id = publish_codex_parent(&db, &windows_ext)?;
+    let claimed =
+        fixup_pending_parent_links(db.storage.raw(), parent_id, "codex", "local", &windows_ext)?;
+    ensure!(claimed == 1, "the Windows-shaped late parent must claim");
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(link == Some(parent_id));
+    ensure!(detail["parent"]["resolution"] == "resolved", "{detail}");
+    Ok(())
+}
+
+#[test]
+fn subagent_verdict_antigravity_cli_ide_collision_marks_ambiguous() -> Result<()> {
+    let db = verdict_db("antigravity")?;
+    // A prior child followed by CLI and IDE conversations whose external
+    // ids are `A` and `ide/A`: both match the evidence, so the fixup must
+    // record ambiguity rather than pick whichever parent invoked it.
+    let parent_uuid = "0b9c8d7e-6f5a-4321-9876-fedcba012345";
+    let child_id = publish_verdict(
+        &db,
+        "antigravity",
+        "child-brain-uuid",
+        json!({"is_subagent": true, "parent_id": parent_uuid}),
+    )?;
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(link.is_none());
+    ensure!(detail["parent"]["resolution"] == "unresolved", "{detail}");
+
+    let cli_parent = publish_verdict(
+        &db,
+        "antigravity",
+        parent_uuid,
+        json!({"is_subagent": false}),
+    )?;
+    publish_verdict(
+        &db,
+        "antigravity",
+        &format!("ide/{parent_uuid}"),
+        json!({"is_subagent": false}),
+    )?;
+    let claimed = fixup_pending_parent_links(
+        db.storage.raw(),
+        cli_parent,
+        "antigravity",
+        "local",
+        parent_uuid,
+    )?;
+    ensure!(
+        claimed == 0,
+        "a CLI/IDE collision must not claim the child: {claimed}"
+    );
+    let (_, link, detail) = verdict_facts(&db, child_id)?;
+    ensure!(link.is_none());
+    ensure!(detail["parent"]["resolution"] == "ambiguous", "{detail}");
+    Ok(())
+}
+
+#[test]
+fn subagent_verdict_codex_no_evidence_stays_unknown() -> Result<()> {
+    let db = verdict_db("codex")?;
+    let conv_id = publish_verdict(
+        &db,
+        "codex",
+        "2026-11-12/rollout-2026-11-12T22-40-18-unknown-thread",
+        json!({}),
+    )?;
+    let (is_sub, link, detail) = verdict_facts(&db, conv_id)?;
+    ensure!(is_sub.is_none(), "no evidence must stay NULL: {is_sub:?}");
+    ensure!(link.is_none());
+    ensure!(
+        detail["fields"]["is_subagent"]["state"] == "unavailable",
+        "{detail}"
+    );
+    ensure!(
+        detail["fields"]["parent_relation"]["state"] == "unavailable",
+        "{detail}"
+    );
+    ensure!(detail["parent"]["resolution"] == "no_evidence", "{detail}");
     Ok(())
 }

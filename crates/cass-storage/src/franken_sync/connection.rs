@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::fmt;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant};
@@ -21,6 +22,10 @@ use super::{
     AsyncView, DeadlineGuard, FileIdentity, FrankenError, PreparedStatement, Row, SqliteValue,
     check_connection_admission, compat,
 };
+
+#[cfg(test)]
+#[path = "snapshot_tests.rs"]
+mod snapshot_tests;
 
 // ---------------------------------------------------------------------------
 // Operation helpers
@@ -1104,15 +1109,39 @@ impl Connection {
     /// and `-journal`, never `-shm`) so WAL recovery or journal rollback runs
     /// strictly inside the temp copy with zero mutation on the original files.
     pub(super) fn open_snapshot_copy(db_path: &Path) -> Result<Self, FrankenError> {
-        let budget = SnapshotBudget::for_temp_dir()?;
-        Self::open_snapshot_copy_with_budget(db_path, &budget)
+        let canonical_db = super::sidecar_probes::canonical_db_path(db_path);
+        // Keep new native connections out until every raw source descriptor
+        // (including the header stamps) has closed. Existing live connections
+        // make this plan unsafe even if the caller observed an offline inode.
+        let snapshot_guard = super::sidecar_probes::SnapshotGuard::acquire(&canonical_db)?;
+        Self::open_snapshot_copy_with_guard(db_path, snapshot_guard)
     }
 
+    pub(super) fn open_snapshot_copy_with_guard(
+        db_path: &Path,
+        snapshot_guard: super::sidecar_probes::SnapshotGuard,
+    ) -> Result<Self, FrankenError> {
+        let budget = SnapshotBudget::for_temp_dir()?;
+        Self::open_snapshot_copy_with_budget_and_guard(db_path, &budget, snapshot_guard)
+    }
+
+    #[cfg(test)]
     pub(super) fn open_snapshot_copy_with_budget(
         db_path: &Path,
         budget: &SnapshotBudget,
     ) -> Result<Self, FrankenError> {
         let canonical_db = super::sidecar_probes::canonical_db_path(db_path);
+        let snapshot_guard = super::sidecar_probes::SnapshotGuard::acquire(&canonical_db)?;
+        Self::open_snapshot_copy_with_budget_and_guard(db_path, budget, snapshot_guard)
+    }
+
+    fn open_snapshot_copy_with_budget_and_guard(
+        db_path: &Path,
+        budget: &SnapshotBudget,
+        snapshot_guard: super::sidecar_probes::SnapshotGuard,
+    ) -> Result<Self, FrankenError> {
+        let canonical_db = super::sidecar_probes::canonical_db_path(db_path);
+        let source_identity = snapshot_guard.identity();
         let file_name = canonical_db
             .file_name()
             .or_else(|| db_path.file_name())
@@ -1125,6 +1154,10 @@ impl Connection {
         let wal_path = super::sidecar_probes::sidecar_path(&canonical_db, "-wal");
         let journal_path = super::sidecar_probes::sidecar_path(&canonical_db, "-journal");
         for attempt in 0..2 {
+            if FileIdentity::from_path(&canonical_db).map_err(FrankenError::Io)? != source_identity
+            {
+                return Err(FrankenError::BusyRecovery);
+            }
             let before_db = stable_stamp(&canonical_db)?;
             let before_wal = stable_stamp(&wal_path)?;
             let before_journal = stable_stamp(&journal_path)?;
@@ -1133,16 +1166,22 @@ impl Connection {
                     path: db_path.to_path_buf(),
                 });
             };
-            let source_identity =
-                FileIdentity::from_path(&canonical_db).map_err(FrankenError::Io)?;
+            if before_db.identity != source_identity {
+                return Err(FrankenError::BusyRecovery);
+            }
             let wal_bytes = before_wal.map_or(0, |wal| wal.len);
-            let total_bytes = before_db.len.saturating_add(wal_bytes);
+            let journal_bytes = before_journal.map_or(0, |journal| journal.len);
+            let total_bytes = before_db
+                .len
+                .saturating_add(wal_bytes)
+                .saturating_add(journal_bytes);
             if total_bytes > budget.max_bytes {
                 let db_bytes = before_db.len;
                 let max_bytes = budget.max_bytes;
                 return Err(FrankenError::Internal(format!(
                     "the SQLite store {} is too large to read through a private snapshot copy \
-                     ({db_bytes} bytes db + {wal_bytes} bytes write-ahead log = {total_bytes} \
+                     ({db_bytes} bytes db + {wal_bytes} bytes write-ahead log + \
+                     {journal_bytes} bytes rollback journal = {total_bytes} \
                      bytes, over the {max_bytes}-byte snapshot limit): no copy is made and the \
                      store's files are never modified",
                     db_path.display()
@@ -1163,17 +1202,14 @@ impl Connection {
                 .tempdir()
                 .map_err(FrankenError::Io)?;
             let copy_db = snapshot_dir.path().join(file_name);
-            std::fs::copy(&canonical_db, &copy_db).map_err(FrankenError::Io)?;
-            clear_copy_readonly(&copy_db)?;
-            if wal_path.is_file() {
+            copy_snapshot_file(&canonical_db, &copy_db, before_db)?;
+            if let Some(before_wal) = before_wal {
                 let copy_wal = super::sidecar_probes::sidecar_path(&copy_db, "-wal");
-                std::fs::copy(&wal_path, &copy_wal).map_err(FrankenError::Io)?;
-                clear_copy_readonly(&copy_wal)?;
+                copy_snapshot_file(&wal_path, &copy_wal, before_wal)?;
             }
-            if journal_path.is_file() {
+            if let Some(before_journal) = before_journal {
                 let copy_journal = super::sidecar_probes::sidecar_path(&copy_db, "-journal");
-                std::fs::copy(&journal_path, &copy_journal).map_err(FrankenError::Io)?;
-                clear_copy_readonly(&copy_journal)?;
+                copy_snapshot_file(&journal_path, &copy_journal, before_journal)?;
             }
             let stable = stable_stamp(&canonical_db)?.is_some_and(|after| after == before_db)
                 && stable_stamp(&wal_path)? == before_wal
@@ -1215,7 +1251,7 @@ impl Connection {
     }
 }
 
-/// Default 2 GiB cap on total db + `-wal` size for private snapshot-copy
+/// Default 2 GiB cap on total db + `-wal` + `-journal` size for private snapshot-copy
 /// read-only opens (matching `franken_agent_detection::connectors::sqlite_sync`).
 const SNAPSHOT_FALLBACK_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -1239,38 +1275,128 @@ impl SnapshotBudget {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct StableStamp {
     len: u64,
     mtime: std::time::SystemTime,
+    identity: Option<FileIdentity>,
+    // Includes the DB change counter/page count and WAL checkpoint sequence
+    // and salts. Same-size rewrites on coarse-mtime filesystems must invalidate
+    // a copy as well. Short WAL/journal files retain their exact prefix length.
+    header: [u8; 100],
+    header_len: usize,
 }
 
 fn stable_stamp(path: &Path) -> Result<Option<StableStamp>, FrankenError> {
-    match std::fs::metadata(path) {
-        Ok(meta) => Ok(Some(StableStamp {
-            len: meta.len(),
-            mtime: meta.modified().map_err(FrankenError::Io)?,
-        })),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(FrankenError::Io(error)),
+    open_snapshot_source(path)?
+        .map(|mut file| stable_stamp_from_file(&mut file))
+        .transpose()
+}
+
+/// Open without waiting for a FIFO writer, then admit the descriptor's actual
+/// type before reading. Unix symlinks to regular files remain supported; a
+/// symlink to a FIFO is opened nonblocking and rejected by the same fd check.
+fn open_snapshot_source(path: &Path) -> Result<Option<std::fs::File>, FrankenError> {
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Err(FrankenError::Io(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "safe regular-file snapshot admission is unavailable on this platform",
+        )))
+    }
+    #[cfg(any(unix, windows))]
+    {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            // Resolve existing links below, then refuse a replacement reparse
+            // point at the final open instead of following it to a device.
+            options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+        }
+        #[cfg(windows)]
+        let resolved = match std::fs::canonicalize(path) {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(FrankenError::Io(error)),
+        };
+        #[cfg(windows)]
+        let path = resolved.as_path();
+        let file = match options.open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(FrankenError::Io(error)),
+        };
+        let metadata = file.metadata().map_err(FrankenError::Io)?;
+        let regular = metadata.is_file();
+        #[cfg(windows)]
+        let regular = {
+            use std::os::windows::fs::MetadataExt as _;
+            regular && metadata.file_attributes() & 0x400 == 0 // FILE_ATTRIBUTE_REPARSE_POINT
+        };
+        if !regular {
+            return Err(FrankenError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("snapshot source is not a regular file: {}", path.display()),
+            )));
+        }
+        Ok(Some(file))
     }
 }
 
-fn clear_copy_readonly(dst: &Path) -> Result<(), FrankenError> {
-    let mut permissions = std::fs::metadata(dst)
-        .map_err(FrankenError::Io)?
-        .permissions();
-    if !permissions.readonly() {
-        return Ok(());
+fn stable_stamp_from_file(file: &mut std::fs::File) -> Result<StableStamp, FrankenError> {
+    let meta = file.metadata().map_err(FrankenError::Io)?;
+    let mut header = [0; 100];
+    let header_len = usize::try_from(meta.len().min(header.len() as u64))
+        .expect("bounded header length fits usize");
+    file.read_exact(&mut header[..header_len])
+        .map_err(FrankenError::Io)?;
+    Ok(StableStamp {
+        len: meta.len(),
+        mtime: meta.modified().map_err(FrankenError::Io)?,
+        identity: FileIdentity::from_file(file).map_err(FrankenError::Io)?,
+        header,
+        header_len,
+    })
+}
+
+/// Copy only from a freshly admitted regular descriptor, never by reopening
+/// its pathname inside fs::copy. A post-stamp FIFO replacement cannot block,
+/// and growth beyond the admitted size consumes at most one extra byte.
+fn copy_snapshot_file(
+    source: &Path,
+    destination: &Path,
+    expected: StableStamp,
+) -> Result<(), FrankenError> {
+    let mut source = open_snapshot_source(source)?.ok_or(FrankenError::BusyRecovery)?;
+    if stable_stamp_from_file(&mut source)? != expected {
+        return Err(FrankenError::BusyRecovery);
     }
+    source.seek(SeekFrom::Start(0)).map_err(FrankenError::Io)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
-        permissions = std::fs::Permissions::from_mode(permissions.mode() | 0o600);
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
     }
-    #[cfg(not(unix))]
-    permissions.set_readonly(false);
-    std::fs::set_permissions(dst, permissions).map_err(FrankenError::Io)
+    let mut destination = options.open(destination).map_err(FrankenError::Io)?;
+    let copied = std::io::copy(
+        &mut source.take(expected.len.saturating_add(1)),
+        &mut destination,
+    )
+    .map_err(FrankenError::Io)?;
+    if copied != expected.len {
+        return Err(FrankenError::BusyRecovery);
+    }
+    Ok(())
 }
 
 fn sql_mentions_journal_mode(sql: &str) -> bool {
