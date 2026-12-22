@@ -27,8 +27,9 @@
 //! * Idempotent/resumable: the publishers' `(extractor_version |
 //!   projection_version, source_revision)` keys make an interrupted run
 //!   safe to re-run; the durable archive/contract-bound cursor resumes
-//!   bounded passes, whose limit counts republication work rather than
-//!   already-current rows scanned through.
+//!   bounded passes. The limit is a scan/work budget: every canonical
+//!   conversation examined consumes one unit because its canonical rows
+//!   must be replayed to prove that the current receipt really matches.
 //! * Honest: a conversation whose publish fails is rolled back to its
 //!   savepoint, counted in [`BackfillStats::failures`], and re-derived on
 //!   a later rotating pass (the failed receipt remains durable evidence).
@@ -229,10 +230,6 @@ fn has_conversation_after(db: &impl facts::FactsDb, after_id: i64) -> Result<boo
             |_| Ok(()),
         )?
         .is_empty())
-}
-
-fn backfill_work_units(stats: &BackfillStats) -> usize {
-    stats.generations_republished.saturating_add(stats.failures)
 }
 
 // ---------------------------------------------------------------------------
@@ -436,15 +433,13 @@ pub fn backfill_viewer_extensions(
     'outer: loop {
         let page: Vec<Conversation> = match options.selection {
             BackfillSelection::All => {
-                // `--backfill-limit K` is a work budget: conversations that
-                // already carry a complete current-generation receipt are
-                // scanned through but do not consume K. Republished rows and
-                // failed attempts do. This is what prevents an up-to-date
-                // prefix from starving the tail while keeping the scan itself
-                // bounded in `batch_size` pages.
+                // `--backfill-limit K` bounds examined conversations, whether
+                // they republish or prove already current. The durable cursor
+                // is what keeps that honest budget moving forward instead of
+                // burning every pass on the same up-to-date prefix.
                 if options
                     .limit
-                    .is_some_and(|limit| backfill_work_units(&stats) >= limit)
+                    .is_some_and(|limit| stats.conversations_scanned >= limit)
                 {
                     stats.limit_reached = true;
                     break;
@@ -486,7 +481,7 @@ pub fn backfill_viewer_extensions(
             if matches!(options.selection, BackfillSelection::All)
                 && options
                     .limit
-                    .is_some_and(|limit| backfill_work_units(&stats) >= limit)
+                    .is_some_and(|limit| stats.conversations_scanned >= limit)
             {
                 break;
             }

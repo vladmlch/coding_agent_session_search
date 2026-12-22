@@ -306,8 +306,10 @@ fn bounded_backfill_cursor_covers_archive_in_three_passes_and_wraps() -> Result<
     ensure!(facts_rows == 5, "all five rows backfilled: {facts_rows}");
 
     // A cursor written under another facts/projection/region contract is not
-    // resumed: the next bounded pass starts at zero, scans the unchanged
-    // prefix without consuming its work budget, and wraps cleanly at the tail.
+    // resumed: bounded passes restart at zero. Already-current rows still
+    // consume the scan budget — proving they are current requires replaying
+    // their canonical rows — but the cursor now moves monotonically instead
+    // of burning every pass on the same prefix.
     let mut cursor = cursor_json(&connection)?;
     cursor["after_id"] = json!(4);
     cursor["facts_version"] = json!(cursor["facts_version"].as_i64().unwrap_or(0) - 1);
@@ -320,8 +322,28 @@ fn bounded_backfill_cursor_covers_archive_in_three_passes_and_wraps() -> Result<
     )?;
     let fourth = backfill::backfill_viewer_extensions(&connection, &options, |_| {})?;
     ensure!(
-        fourth.conversations_scanned == 5 && fourth.generations_republished == 0,
-        "an invalidated contract cursor must restart at id zero; unchanged rows must not consume the work budget: {fourth:?}"
+        fourth.conversations_scanned == 2
+            && fourth.generations_republished == 0
+            && fourth.limit_reached,
+        "an invalidated contract cursor must restart at id zero: {fourth:?}"
+    );
+    ensure!(cursor_json(&connection)?["after_id"].as_i64() == Some(2));
+
+    let fifth = backfill::backfill_viewer_extensions(&connection, &options, |_| {})?;
+    ensure!(
+        fifth.conversations_scanned == 2
+            && fifth.generations_republished == 0
+            && fifth.limit_reached,
+        "unchanged rows must still advance the bounded cursor: {fifth:?}"
+    );
+    ensure!(cursor_json(&connection)?["after_id"].as_i64() == Some(4));
+
+    let sixth = backfill::backfill_viewer_extensions(&connection, &options, |_| {})?;
+    ensure!(
+        sixth.conversations_scanned == 1
+            && sixth.generations_republished == 0
+            && !sixth.limit_reached,
+        "the bounded rotation must reach and wrap the tail: {sixth:?}"
     );
     ensure!(cursor_json(&connection)?["after_id"].as_i64() == Some(0));
     Ok(())
