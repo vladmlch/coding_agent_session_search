@@ -1,12 +1,12 @@
 //! Wave E indexer/viewer regressions: canonical-snapshot viewer generations,
 //! verified search-region bindings, and the resumable bounded backfill cursor.
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use coding_agent_search::franken_sync::TransactionBehavior;
 use coding_agent_search::franken_sync::compat::{ConnectionExt, ParamValue, RowExt};
 use coding_agent_search::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
 use coding_agent_search::storage::sqlite::FrankenStorage;
-use coding_agent_search::viewer_extensions::{facts, projection, schema, search_regions};
+use coding_agent_search::viewer_extensions::{backfill, facts, projection, schema, search_regions};
 use serde_json::json;
 
 fn message(idx: i64, role: MessageRole, content: &str) -> Message {
@@ -235,3 +235,90 @@ fn search_regions_refuse_id_less_or_orphan_message_bindings() -> Result<()> {
     Ok(())
 }
 
+fn seed_backfill_archive(count: i64) -> Result<(tempfile::TempDir, std::path::PathBuf)> {
+    let temp = tempfile::tempdir()?;
+    let db = temp.path().join("archive.db");
+    let storage = FrankenStorage::open(&db)?;
+    let agent = codex_agent(&storage)?;
+    for ordinal in 1..=count {
+        let conv = codex_conversation(&format!("wave-e-bf-{ordinal}"), ordinal);
+        storage.insert_conversation_tree(agent, None, &conv)?;
+    }
+    drop(storage);
+    let writer = coding_agent_search::franken_sync::Connection::open(db.to_string_lossy())?;
+    schema::ensure_schema(&writer)?;
+    Ok((temp, db))
+}
+
+fn cursor_json(connection: &coding_agent_search::franken_sync::Connection) -> Result<serde_json::Value> {
+    let text: String = connection.query_row_map(
+        "SELECT value FROM viewer_meta WHERE key = ?1",
+        &[ParamValue::from(backfill::BACKFILL_CURSOR_KEY)],
+        |row| row.get_typed(0),
+    )?;
+    serde_json::from_str(&text).context("decoding persisted backfill cursor")
+}
+
+#[test]
+fn bounded_backfill_cursor_covers_archive_in_three_passes_and_wraps() -> Result<()> {
+    let (_temp, db) = seed_backfill_archive(5)?;
+    let connection = coding_agent_search::franken_sync::Connection::open(db.to_string_lossy())?;
+    let options = backfill::BackfillOptions {
+        batch_size: 2,
+        limit: Some(2),
+        ..backfill::BackfillOptions::default()
+    };
+
+    let first = backfill::backfill_viewer_extensions(&connection, &options, |_| {})?;
+    ensure!(
+        first.conversations_scanned == 2 && first.generations_republished == 2 && first.limit_reached,
+        "first bounded pass: {first:?}"
+    );
+    ensure!(cursor_json(&connection)?["after_id"].as_i64() == Some(2));
+
+    let second = backfill::backfill_viewer_extensions(&connection, &options, |_| {})?;
+    ensure!(
+        second.conversations_scanned == 2
+            && second.generations_republished == 2
+            && second.limit_reached,
+        "second bounded pass must resume after the cursor: {second:?}"
+    );
+    ensure!(cursor_json(&connection)?["after_id"].as_i64() == Some(4));
+
+    let third = backfill::backfill_viewer_extensions(&connection, &options, |_| {})?;
+    ensure!(
+        third.conversations_scanned == 1
+            && third.generations_republished == 1
+            && !third.limit_reached,
+        "third bounded pass must finish rather than starve the tail: {third:?}"
+    );
+    ensure!(
+        cursor_json(&connection)?["after_id"].as_i64() == Some(0),
+        "reaching the archive tail must wrap the cursor"
+    );
+    let facts_rows: i64 = connection
+        .query_row("SELECT COUNT(*) FROM viewer_session_facts")?
+        .get_typed(0)?;
+    ensure!(facts_rows == 5, "all five rows backfilled: {facts_rows}");
+
+    // A cursor written under another facts/projection/region contract is not
+    // resumed: the next bounded pass starts at zero, scans the unchanged
+    // prefix without consuming its work budget, and wraps cleanly at the tail.
+    let mut cursor = cursor_json(&connection)?;
+    cursor["after_id"] = json!(4);
+    cursor["facts_version"] = json!(cursor["facts_version"].as_i64().unwrap_or(0) - 1);
+    connection.execute_compat(
+        "INSERT OR REPLACE INTO viewer_meta (key, value) VALUES (?1, ?2)",
+        &[
+            ParamValue::from(backfill::BACKFILL_CURSOR_KEY),
+            ParamValue::from(cursor.to_string()),
+        ],
+    )?;
+    let fourth = backfill::backfill_viewer_extensions(&connection, &options, |_| {})?;
+    ensure!(
+        fourth.conversations_scanned == 5 && fourth.generations_republished == 0,
+        "an invalidated contract cursor must restart at id zero; unchanged rows must not consume the work budget: {fourth:?}"
+    );
+    ensure!(cursor_json(&connection)?["after_id"].as_i64() == Some(0));
+    Ok(())
+}
