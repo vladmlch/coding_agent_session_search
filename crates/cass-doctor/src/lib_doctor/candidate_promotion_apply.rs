@@ -190,6 +190,380 @@ fn fail_candidate_promotion_report(
     report
 }
 
+fn doctor_candidate_promotion_phase_journal_path(promotion_dir: &Path) -> PathBuf {
+    promotion_dir.join("phase-journal.jsonl")
+}
+
+fn doctor_candidate_promotion_append_phase_journal(
+    promotion_dir: &Path,
+    event: serde_json::Value,
+) -> Result<(), String> {
+    doctor_forensic_create_private_dir_all(promotion_dir).map_err(|err| {
+        format!(
+            "failed to create candidate promotion journal directory {}: {err}",
+            promotion_dir.display()
+        )
+    })?;
+    let path = doctor_candidate_promotion_phase_journal_path(promotion_dir);
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|err| {
+            format!(
+                "failed to open candidate promotion phase journal {}: {err}",
+                path.display()
+            )
+        })?;
+    let mut line = serde_json::to_string(&event)
+        .map_err(|err| format!("failed to encode candidate promotion phase journal: {err}"))?;
+    line.push('\n');
+    file.write_all(line.as_bytes()).map_err(|err| {
+        format!(
+            "failed to write candidate promotion phase journal {}: {err}",
+            path.display()
+        )
+    })?;
+    file.sync_all().map_err(|err| {
+        format!(
+            "failed to sync candidate promotion phase journal {}: {err}",
+            path.display()
+        )
+    })?;
+    sync_directory(promotion_dir)
+}
+
+fn doctor_candidate_promotion_journal_item_value(
+    item: &DoctorCandidatePromotionBundleItem,
+) -> serde_json::Value {
+    serde_json::json!({
+        "suffix": item.suffix,
+        "source_path": item.source_path.display().to_string(),
+        "target_path": item.target_path.display().to_string(),
+        "candidate_backup_path": item.candidate_backup_path.display().to_string(),
+        "live_backup_path": item.live_backup_path.display().to_string(),
+        "candidate_exists": item.candidate_exists,
+        "live_exists": item.live_exists,
+        "expected_candidate_blake3": item.expected_candidate_blake3,
+        "candidate_blake3": item.candidate_blake3,
+        "candidate_bytes": item.candidate_bytes,
+        "expected_live_blake3": item.expected_live_blake3,
+        "live_backup_blake3": item.live_backup_blake3,
+    })
+}
+
+fn doctor_candidate_promotion_write_intent_journal(
+    promotion_dir: &Path,
+    backup_dir: &Path,
+    promotion_id: &str,
+    candidate_id: &str,
+    bundle_items: &[DoctorCandidatePromotionBundleItem],
+) -> Result<(), String> {
+    doctor_candidate_promotion_append_phase_journal(
+        promotion_dir,
+        serde_json::json!({
+            "schema_version": 1,
+            "event": "intent",
+            "phase": "prepared",
+            "promotion_id": promotion_id,
+            "candidate_id": candidate_id,
+            "backup_dir": backup_dir.display().to_string(),
+            "items": bundle_items
+                .iter()
+                .map(doctor_candidate_promotion_journal_item_value)
+                .collect::<Vec<_>>(),
+        }),
+    )
+}
+
+fn doctor_candidate_promotion_write_phase(
+    promotion_dir: &Path,
+    promotion_id: &str,
+    phase: &str,
+    detail: Option<&str>,
+) -> Result<(), String> {
+    doctor_candidate_promotion_append_phase_journal(
+        promotion_dir,
+        serde_json::json!({
+            "schema_version": 1,
+            "event": "phase",
+            "phase": phase,
+            "promotion_id": promotion_id,
+            "detail": detail,
+        }),
+    )
+}
+
+fn doctor_candidate_promotion_static_suffix(suffix: &str) -> Option<&'static str> {
+    match suffix {
+        "" => Some(""),
+        "-wal" => Some("-wal"),
+        "-shm" => Some("-shm"),
+        _ => None,
+    }
+}
+
+fn doctor_candidate_promotion_journal_path_string(
+    item: &serde_json::Value,
+    key: &str,
+) -> Result<PathBuf, String> {
+    item.get(key)
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from)
+        .ok_or_else(|| format!("promotion journal item lacks string field {key}"))
+}
+
+fn doctor_candidate_promotion_items_from_journal(
+    intent: &serde_json::Value,
+) -> Result<Vec<DoctorCandidatePromotionBundleItem>, String> {
+    let items = intent
+        .get("items")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "promotion journal intent lacks an items array".to_string())?;
+    let mut decoded = Vec::new();
+    for item in items {
+        let suffix = item
+            .get("suffix")
+            .and_then(serde_json::Value::as_str)
+            .and_then(doctor_candidate_promotion_static_suffix)
+            .ok_or_else(|| "promotion journal item has an unsupported suffix".to_string())?;
+        let target_path = doctor_candidate_promotion_journal_path_string(item, "target_path")?;
+        let source_path = doctor_candidate_promotion_journal_path_string(item, "source_path")?;
+        decoded.push(DoctorCandidatePromotionBundleItem {
+            suffix,
+            candidate_backup_artifact_kind: "candidate_archive_db_backup",
+            live_backup_artifact_kind: "prior_live_archive_db_backup",
+            asset_class: if suffix.is_empty() {
+                DoctorAssetClass::CanonicalArchiveDb
+            } else {
+                DoctorAssetClass::ArchiveDbSidecar
+            },
+            candidate_exists: item
+                .get("candidate_exists")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            live_exists: item
+                .get("live_exists")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            expected_candidate_blake3: item
+                .get("expected_candidate_blake3")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            expected_live_blake3: item
+                .get("expected_live_blake3")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            candidate_blake3: item
+                .get("candidate_blake3")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            candidate_bytes: item
+                .get("candidate_bytes")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+            live_backup_blake3: item
+                .get("live_backup_blake3")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            candidate_backup_path: doctor_candidate_promotion_journal_path_string(
+                item,
+                "candidate_backup_path",
+            )?,
+            live_backup_path: doctor_candidate_promotion_journal_path_string(
+                item,
+                "live_backup_path",
+            )?,
+            manifest_relative_path: String::new(),
+            source_path,
+            target_path,
+        });
+    }
+    Ok(decoded)
+}
+
+fn doctor_candidate_promotion_journal_target_matches_candidate(
+    bundle_items: &[DoctorCandidatePromotionBundleItem],
+) -> bool {
+    bundle_items
+        .iter()
+        .filter(|item| item.candidate_exists)
+        .all(|item| {
+            match (
+                file_blake3_hex(&item.target_path),
+                item.candidate_blake3.as_deref(),
+            ) {
+                (Ok(actual), Some(expected)) => actual == expected,
+                _ => false,
+            }
+        })
+}
+
+/// Reconcile a promotion interrupted after its durable intent was written.
+/// A fully promoted target bundle is only marked recovered; every other
+/// incomplete state is rolled back across all components before a new
+/// mutation is allowed to proceed.
+fn doctor_candidate_promotion_recover_interrupted_journal(
+    promotion_dir: &Path,
+    promotion_id: &str,
+) -> Result<Option<String>, String> {
+    let path = doctor_candidate_promotion_phase_journal_path(promotion_dir);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(None);
+    };
+    let mut events = Vec::new();
+    for line in text.lines() {
+        if let Ok(event) = serde_json::from_str::<serde_json::Value>(line) {
+            events.push(event);
+        }
+    }
+    if events.iter().any(|event| {
+        matches!(
+            event.get("phase").and_then(serde_json::Value::as_str),
+            Some("applied" | "recovered" | "recovered_applied" | "rollback_complete")
+        )
+    }) {
+        return Ok(None);
+    }
+    if events.is_empty() {
+        // A crash before the first complete journal append cannot have
+        // reached a bundle mutation: replace_file only runs after the intent
+        // append/fsync returned successfully. An empty or partially written
+        // journal is therefore inert rather than a promotion blocker.
+        return Ok(None);
+    }
+    let Some(intent) = events
+        .iter()
+        .find(|event| event.get("event").and_then(serde_json::Value::as_str) == Some("intent"))
+    else {
+        return Err(format!(
+            "candidate promotion phase journal {} has no intent record",
+            path.display()
+        ));
+    };
+    let bundle_items = doctor_candidate_promotion_items_from_journal(intent)?;
+    let backup_dir = intent
+        .get("backup_dir")
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from)
+        .ok_or_else(|| "promotion journal intent lacks backup_dir".to_string())?;
+    let journal_promotion_id = intent
+        .get("promotion_id")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or(promotion_id)
+        .to_string();
+
+    if doctor_candidate_promotion_journal_target_matches_candidate(&bundle_items) {
+        // Every data-carrying candidate component already reached its target.
+        // Complete the one remaining promotion step that may have been lost
+        // between the final rename and the applied marker: a stale live shm
+        // (which belongs to the replaced DB generation) must not survive to
+        // pair with the candidate DB.
+        let mut completion_errors = Vec::new();
+        for item in bundle_items
+            .iter()
+            .filter(|item| item.suffix == "-shm" && item.live_exists && !item.candidate_exists)
+        {
+            match std::fs::remove_file(&item.target_path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => completion_errors.push(format!(
+                    "failed to remove stale live shm {} while completing interrupted promotion: {err}",
+                    item.target_path.display()
+                )),
+            }
+            if completion_errors.is_empty()
+                && let Some(parent) = item.target_path.parent()
+                && let Err(err) = sync_directory(parent)
+            {
+                completion_errors.push(err);
+            }
+        }
+        if completion_errors.is_empty() {
+            doctor_candidate_promotion_write_phase(
+                promotion_dir,
+                &journal_promotion_id,
+                "recovered_applied",
+                Some("target bundle already matched the verified candidate digests"),
+            )?;
+            return Ok(Some(
+                "interrupted promotion target already matched candidate digests".to_string(),
+            ));
+        }
+        let detail = completion_errors.join(" | ");
+        let _ = doctor_candidate_promotion_write_phase(
+            promotion_dir,
+            &journal_promotion_id,
+            "recovery_failed",
+            Some(&detail),
+        );
+        return Err(format!(
+            "interrupted candidate promotion {journal_promotion_id} completion failed: {detail}"
+        ));
+    }
+
+    match doctor_candidate_promotion_restore_live_bundle_from_backups(
+        &bundle_items,
+        &backup_dir,
+        &journal_promotion_id,
+    ) {
+        Ok(evidence) => {
+            doctor_candidate_promotion_write_phase(
+                promotion_dir,
+                &journal_promotion_id,
+                "recovered",
+                Some(&format!(
+                    "rolled back interrupted promotion: {}",
+                    evidence.join(";")
+                )),
+            )?;
+            Ok(Some(format!(
+                "interrupted promotion rolled back from durable journal: {}",
+                evidence.join(";")
+            )))
+        }
+        Err(err) => {
+            let _ = doctor_candidate_promotion_write_phase(
+                promotion_dir,
+                &journal_promotion_id,
+                "recovery_failed",
+                Some(&err),
+            );
+            Err(format!(
+                "interrupted candidate promotion recovery failed: {err}"
+            ))
+        }
+    }
+}
+
+fn doctor_candidate_promotion_recover_interrupted_journals(
+    data_dir: &Path,
+) -> Result<Vec<String>, String> {
+    let root = doctor_candidate_promotion_root(data_dir);
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return Ok(Vec::new());
+    };
+    let mut recovered = Vec::new();
+    let mut errors = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let fallback_id = entry.file_name().to_string_lossy().into_owned();
+        match doctor_candidate_promotion_recover_interrupted_journal(&path, &fallback_id) {
+            Ok(Some(detail)) => recovered.push(detail),
+            Ok(None) => {}
+            Err(err) => errors.push(err),
+        }
+    }
+    if errors.is_empty() {
+        Ok(recovered)
+    } else {
+        Err(errors.join(" | "))
+    }
+}
+
 #[allow(dead_code)]
 #[doc(hidden)]
 pub fn promote_doctor_reconstruct_candidate_bundle(
@@ -233,6 +607,13 @@ pub fn promote_doctor_reconstruct_candidate_bundle(
         &initial_candidate_id,
         created_at_ms,
     );
+
+    match doctor_candidate_promotion_recover_interrupted_journals(data_dir) {
+        Ok(recovered) => report.notes.extend(recovered),
+        Err(err) => {
+            return fail_candidate_promotion_report(report, err, db_path, index_path);
+        }
+    }
 
     let manifest = match doctor_candidate_manifest_value(candidate_dir) {
         Ok(manifest) => manifest,
@@ -629,6 +1010,16 @@ pub fn promote_doctor_reconstruct_candidate_bundle(
         }
     }
 
+    if let Err(err) = doctor_candidate_promotion_write_intent_journal(
+        &promotion_dir,
+        &backup_dir,
+        &report.promotion_id,
+        &report.candidate_id,
+        &bundle_items,
+    ) {
+        return fail_candidate_promotion_report(report, err, db_path, index_path);
+    }
+
     let planned_bytes = bundle_items
         .iter()
         .filter(|item| item.candidate_exists)
@@ -706,11 +1097,27 @@ pub fn promote_doctor_reconstruct_candidate_bundle(
         ) {
             (Ok(hash), Some(expected)) if hash == expected => {
                 if item.suffix.is_empty() {
-                    receipt.actual_target_blake3 = Some(hash);
+                    receipt.actual_target_blake3 = Some(hash.clone());
                 }
                 receipt
                     .precondition_checks
                     .push(format!("target_blake3_matched_source:{}", item.suffix));
+                if let Err(err) = doctor_candidate_promotion_append_phase_journal(
+                    &promotion_dir,
+                    serde_json::json!({
+                        "schema_version": 1,
+                        "event": "component_replaced",
+                        "phase": "mutating",
+                        "promotion_id": &report.promotion_id,
+                        "suffix": item.suffix,
+                        "target_path": item.target_path.display().to_string(),
+                        "target_blake3": hash,
+                    }),
+                ) {
+                    receipt.status = DoctorActionStatus::Failed;
+                    receipt.blocked_reasons.push(err);
+                    break;
+                }
                 if let Err(err) = doctor_candidate_promotion_test_failpoint(
                     "after-component-replace",
                     &item.target_path,
@@ -815,12 +1222,32 @@ pub fn promote_doctor_reconstruct_candidate_bundle(
     }
 
     if receipt.status == DoctorActionStatus::Failed {
+        if let Err(err) = doctor_candidate_promotion_write_phase(
+            &promotion_dir,
+            &report.promotion_id,
+            "rollback_started",
+            None,
+        ) {
+            report.warnings.push(format!(
+                "candidate promotion rollback phase journal failed: {err}"
+            ));
+        }
         match doctor_candidate_promotion_restore_live_bundle_from_backups(
             &bundle_items,
             &backup_dir,
             &report.promotion_id,
         ) {
             Ok(rollback_evidence) => {
+                if let Err(err) = doctor_candidate_promotion_write_phase(
+                    &promotion_dir,
+                    &report.promotion_id,
+                    "rollback_complete",
+                    Some(&rollback_evidence.join(";")),
+                ) {
+                    report.warnings.push(format!(
+                        "candidate promotion rollback completion journal failed: {err}"
+                    ));
+                }
                 report.rollback_applied = true;
                 report.rollback_reference = Some(if rollback_evidence.is_empty() {
                     backup_dir.join("live").display().to_string()
@@ -831,9 +1258,17 @@ pub fn promote_doctor_reconstruct_candidate_bundle(
                     .precondition_checks
                     .push("rollback_restored_prior_live_sqlite_bundle".to_string());
             }
-            Err(err) => report
-                .warnings
-                .push(format!("candidate promotion rollback failed: {err}")),
+            Err(err) => {
+                let _ = doctor_candidate_promotion_write_phase(
+                    &promotion_dir,
+                    &report.promotion_id,
+                    "rollback_failed",
+                    Some(&err),
+                );
+                report
+                    .warnings
+                    .push(format!("candidate promotion rollback failed: {err}"));
+            }
         }
     }
 
@@ -864,6 +1299,18 @@ pub fn promote_doctor_reconstruct_candidate_bundle(
         DoctorActionStatus::Failed => "failed".to_string(),
         _ => "blocked".to_string(),
     };
+    if receipt.status == DoctorActionStatus::Applied
+        && let Err(err) = doctor_candidate_promotion_write_phase(
+            &promotion_dir,
+            &report.promotion_id,
+            "applied",
+            None,
+        )
+    {
+        report.warnings.push(format!(
+            "candidate promotion applied phase journal failed: {err}"
+        ));
+    }
     report.live_inventory_after = doctor_candidate_live_inventory(db_path, index_path);
     doctor_candidate_promotion_write_audit_artifacts(
         data_dir,

@@ -647,34 +647,58 @@ pub(crate) fn doctor_candidate_promotion_restore_live_bundle_from_backups(
     promotion_id: &str,
 ) -> Result<Vec<String>, String> {
     let mut rollback_evidence = Vec::new();
+    let mut rollback_errors = Vec::new();
     for item in bundle_items {
         if item.live_exists {
-            let backup_hash = item.live_backup_blake3.as_deref().ok_or_else(|| {
-                format!(
+            let Some(backup_hash) = item.live_backup_blake3.as_deref() else {
+                rollback_errors.push(format!(
                     "cannot roll back {} without verified live backup hash at {}",
                     item.target_path.display(),
                     item.live_backup_path.display()
-                )
-            })?;
-            doctor_candidate_promotion_restore_live_from_backup(
+                ));
+                continue;
+            };
+            match doctor_candidate_promotion_restore_live_from_backup(
                 &item.target_path,
                 &item.live_backup_path,
                 backup_hash,
                 promotion_id,
-            )?;
-            rollback_evidence.push(format!(
-                "restored-prior-live:{}",
-                item.target_path.display()
-            ));
-        } else if let Some(parked_path) = doctor_candidate_promotion_park_new_live_target(
-            &item.target_path,
-            backup_dir,
-            promotion_id,
-        )? {
-            rollback_evidence.push(format!("parked-new-live:{parked_path}"));
+            ) {
+                Ok(()) => rollback_evidence.push(format!(
+                    "restored-prior-live:{}",
+                    item.target_path.display()
+                )),
+                Err(err) => rollback_errors.push(format!(
+                    "rollback of {} failed: {err}",
+                    item.target_path.display()
+                )),
+            }
+        } else {
+            match doctor_candidate_promotion_park_new_live_target(
+                &item.target_path,
+                backup_dir,
+                promotion_id,
+            ) {
+                Ok(Some(parked_path)) => {
+                    rollback_evidence.push(format!("parked-new-live:{parked_path}"));
+                }
+                Ok(None) => {}
+                Err(err) => rollback_errors.push(format!(
+                    "parking newly promoted {} failed: {err}",
+                    item.target_path.display()
+                )),
+            }
         }
     }
-    Ok(rollback_evidence)
+    if rollback_errors.is_empty() {
+        Ok(rollback_evidence)
+    } else {
+        Err(format!(
+            "{} rollback component error(s): {}",
+            rollback_errors.len(),
+            rollback_errors.join(" | ")
+        ))
+    }
 }
 
 pub(crate) fn doctor_remove_candidate_replace_tmp(temp_path: &Path) -> Result<(), String> {
