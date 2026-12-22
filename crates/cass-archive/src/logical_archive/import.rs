@@ -14,7 +14,8 @@ use base64::engine::general_purpose::STANDARD;
 use cass_storage::franken_sync::compat::RowExt;
 use cass_storage::franken_sync::{Connection, FrankenError, SqliteValue};
 use cass_storage::storage::sqlite::{
-    CURRENT_SCHEMA_VERSION, FTS_INDEXABLE_MESSAGE_COUNT_SQL, FTS5_REGISTER_SQL, SqliteStorage,
+    CURRENT_SCHEMA_VERSION, FTS_INDEXABLE_MESSAGE_COUNT_SQL, FTS_MESSAGES_REQUIRED_SHADOW_TABLES,
+    FTS5_REGISTER_SQL, SqliteStorage, fts_shadow_max_messages,
 };
 
 use super::codec::{self, Cell, Completion, Header, Record, Table, Validator};
@@ -580,12 +581,81 @@ pub fn import_file(
     Ok((header, completion))
 }
 
+fn restored_fts_shadow_is_retired_by_meta(connection: &Connection) -> Result<bool> {
+    let rows = connection
+        .query("SELECT value FROM meta WHERE key = 'fts_shadow_not_viable'")
+        .map_err(|error| {
+            super::database_failure("cannot read the restore FTS shadow viability marker", error)
+        })?;
+    let Some(row) = rows.first() else {
+        return Ok(false);
+    };
+    let marker: String = row.get_typed(0).map_err(|error| {
+        super::database_failure(
+            "cannot decode the restore FTS shadow viability marker",
+            error,
+        )
+    })?;
+    Ok(!marker.trim().is_empty())
+}
+
+fn count_indexable_messages_for_fts(connection: &Connection) -> Result<i64> {
+    connection
+        .query_row(FTS_INDEXABLE_MESSAGE_COUNT_SQL)
+        .and_then(|row| row.get_typed(0))
+        .map_err(|error| {
+            super::database_failure(
+                "cannot count canonical restore messages for FTS parity",
+                error,
+            )
+        })
+}
+
+fn drop_derived_fts_shadow(connection: &Connection) -> Result<()> {
+    connection
+        .execute("DROP TABLE IF EXISTS fts_messages")
+        .map_err(|error| {
+            super::database_failure("cannot retire the derived restore FTS shadow", error)
+        })?;
+    for table in FTS_MESSAGES_REQUIRED_SHADOW_TABLES
+        .iter()
+        .copied()
+        .chain(std::iter::once("fts_messages_content"))
+    {
+        connection
+            .execute(&format!("DROP TABLE IF EXISTS {table}"))
+            .map_err(|error| {
+                super::database_failure(
+                    format!("cannot retire derived restore FTS shadow table {table}"),
+                    error,
+                )
+            })?;
+    }
+    Ok(())
+}
+
 /// Populate the derived canonical FTS shadow from the canonical rows just
 /// replayed. `fts_messages` and its shadows are deliberately outside the
 /// logical archive's canonical digest, so this derived write cannot alter the
 /// digest contract — but it makes the restored health markers truthful instead
 /// of leaving an empty shadow beside their watermarks.
 fn rebuild_derived_fts_messages(connection: &Connection) -> Result<()> {
+    rebuild_derived_fts_messages_with_bound(connection, fts_shadow_max_messages())
+}
+
+fn rebuild_derived_fts_messages_with_bound(
+    connection: &Connection,
+    bound_messages: Option<u64>,
+) -> Result<()> {
+    if restored_fts_shadow_is_retired_by_meta(connection)? {
+        return drop_derived_fts_shadow(connection);
+    }
+    let indexable = count_indexable_messages_for_fts(connection)?;
+    if let Some(bound) = bound_messages
+        && u64::try_from(indexable).unwrap_or(u64::MAX) > bound
+    {
+        return drop_derived_fts_shadow(connection);
+    }
     connection.execute(FTS5_REGISTER_SQL).map_err(|error| {
         super::database_failure("cannot create the derived restore FTS shadow", error)
     })?;
@@ -596,15 +666,6 @@ fn rebuild_derived_fts_messages(connection: &Connection) -> Result<()> {
         .map_err(|error| {
             super::database_failure(
                 "cannot populate the derived restore FTS shadow from canonical messages",
-                error,
-            )
-        })?;
-    let indexable: i64 = connection
-        .query_row(FTS_INDEXABLE_MESSAGE_COUNT_SQL)
-        .and_then(|row| row.get_typed(0))
-        .map_err(|error| {
-            super::database_failure(
-                "cannot count canonical restore messages for FTS parity",
                 error,
             )
         })?;
