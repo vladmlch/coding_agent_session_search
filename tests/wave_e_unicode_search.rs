@@ -91,6 +91,98 @@ fn write_codex_session(
     path
 }
 
+fn append_codex_user_message(path: &Path, text: &str, timestamp: &str) {
+    use std::io::Write;
+
+    let record = json!({
+        "timestamp": timestamp,
+        "type": "response_item",
+        "payload": {
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_text", "text": text}]
+        }
+    });
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .expect("open Codex session for append");
+    writeln!(
+        file,
+        "{}",
+        serde_json::to_string(&record).expect("serialize appended Codex message")
+    )
+    .expect("append Codex message");
+    drop(file);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .expect("open appended source for mtime pinning")
+        .set_times(
+            fs::FileTimes::new()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(100)),
+        )
+        .expect("pin appended source mtime outside the active-write window");
+}
+
+fn assert_watch_receipt_covers_source(data_dir: &Path, source_path: &Path) {
+    use coding_agent_search::franken_sync::compat::{ConnectionExt, RowExt};
+    use coding_agent_search::franken_sync::params;
+    use coding_agent_search::storage::sqlite::FrankenStorage;
+
+    let db_path = data_dir.join("agent_search.db");
+    let storage = FrankenStorage::open_readonly(&db_path).expect("open archive for receipt proof");
+    let rows: Vec<String> = storage
+        .raw()
+        .query_map_collect(
+            "SELECT value FROM meta \
+             WHERE key >= 'source_ingest_v1:' AND key < 'source_ingest_v1;'",
+            params![],
+            |row| row.get_typed::<String>(0),
+        )
+        .expect("query source ingest receipts");
+    storage
+        .close_without_checkpoint()
+        .expect("close receipt-proof archive");
+
+    let source_names = [
+        source_path.to_string_lossy().into_owned(),
+        fs::canonicalize(source_path)
+            .unwrap_or_else(|_| source_path.to_path_buf())
+            .to_string_lossy()
+            .into_owned(),
+    ];
+    let receipt = rows
+        .iter()
+        .filter_map(|row| serde_json::from_str::<serde_json::Value>(row).ok())
+        .find(|value| {
+            value
+                .pointer("/primary/path")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|path| source_names.iter().any(|source| source == path))
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "watch-once did not publish a per-source receipt for {}: {rows:?}",
+                source_path.display()
+            )
+        });
+    assert_eq!(
+        receipt["watch_published"].as_bool(),
+        Some(true),
+        "the source receipt must certify committed lexical publication: {receipt}"
+    );
+    assert_eq!(
+        receipt["primary"]["size"].as_u64(),
+        Some(
+            fs::metadata(source_path)
+                .expect("stat appended source")
+                .len()
+        ),
+        "the receipt must bind the appended source's current physical size: {receipt}"
+    );
+}
+
 fn seed_unicode_corpus(codex_home: &Path) -> Vec<PathBuf> {
     vec![
         write_codex_session(
@@ -551,4 +643,110 @@ fn old_schema_generation_survives_scoped_writes_and_full_rebuild_recovers_from_s
         "full rebuild must replace the legacy lexical schema marker"
     );
     assert_unicode_search_contract(home, &codex_home, &data_dir);
+}
+
+#[test]
+fn stale_schema_full_migration_then_watch_once_picks_up_new_cyrillic_source_tail() {
+    let tmp = TempDir::new().expect("temp home");
+    let home = tmp.path();
+    let data_dir = home.join("data");
+    let codex_home = home.join(".codex");
+    fs::create_dir_all(&data_dir).expect("create data dir");
+    let sources = seed_unicode_corpus(&codex_home);
+
+    assert_index_full_success(home, &codex_home, &data_dir);
+    let index_path = coding_agent_search::search::tantivy::expected_index_dir(&data_dir);
+    assert!(
+        index_path.ends_with("v11-quill"),
+        "the current Unicode schema must live in the v11-quill generation: {}",
+        index_path.display()
+    );
+    fs::write(index_path.join("schema_hash.json"), LEGACY_V9_SCHEMA_MARKER)
+        .expect("install legacy schema marker");
+    let preserved_generation = snapshot_tree(&index_path);
+
+    append_codex_user_message(
+        &sources[0],
+        "черновой маркер до миграции",
+        "2026-04-23T10:00:03.000Z",
+    );
+    let stale_write = base_cmd(home, &codex_home)
+        .args(["index", "--watch-once"])
+        .arg(&sources[0])
+        .args(["--json", "--data-dir"])
+        .arg(&data_dir)
+        .output()
+        .expect("run watch-once against stale schema");
+    assert_scoped_write_refused(&stale_write, "combined watch-once stale-schema probe");
+    assert_generation_preserved(
+        &preserved_generation,
+        &index_path,
+        "combined watch-once stale-schema probe",
+    );
+
+    assert_index_full_success(home, &codex_home, &data_dir);
+    let rebuilt_schema: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(index_path.join("schema_hash.json"))
+            .expect("read migrated schema marker"),
+    )
+    .expect("migrated schema marker is JSON");
+    assert_eq!(
+        rebuilt_schema["schema_hash"].as_str(),
+        Some(coding_agent_search::search::tantivy::SCHEMA_HASH),
+        "full migration must install the current v11-quill schema marker"
+    );
+    assert_unicode_search_contract(home, &codex_home, &data_dir);
+
+    let draft = search_json(home, &codex_home, &data_dir, "черновой");
+    assert!(
+        hits(&draft, "pre-migration draft").iter().any(|hit| {
+            hit["source_path"]
+                .as_str()
+                .is_some_and(|path| path.ends_with(EXACT_LOWER_FILE))
+                && hit["content"].as_str() == Some("черновой маркер до миграции")
+        }),
+        "full migration must index the Cyrillic tail appended before the stale-schema refusal: {draft}"
+    );
+
+    let post_migration_text = "обновлённый кириллический маркер после миграции";
+    append_codex_user_message(&sources[0], post_migration_text, "2026-04-23T10:00:04.000Z");
+    let watch_once = base_cmd(home, &codex_home)
+        .args(["index", "--watch-once"])
+        .arg(&sources[0])
+        .args(["--json", "--data-dir"])
+        .arg(&data_dir)
+        .output()
+        .expect("run post-migration targeted watch-once");
+    assert!(
+        watch_once.status.success(),
+        "post-migration watch-once failed\nstdout={}\nstderr={}",
+        String::from_utf8_lossy(&watch_once.stdout),
+        String::from_utf8_lossy(&watch_once.stderr)
+    );
+    let watch_payload: serde_json::Value =
+        serde_json::from_slice(&watch_once.stdout).expect("post-migration watch-once emits JSON");
+    assert_eq!(
+        watch_payload["success"].as_bool(),
+        Some(true),
+        "post-migration watch-once payload: {watch_payload}"
+    );
+    assert_watch_receipt_covers_source(&data_dir, &sources[0]);
+
+    let phrase = search_json(
+        home,
+        &codex_home,
+        &data_dir,
+        "\"обновлённый кириллический маркер\"",
+    );
+    assert!(
+        hits(&phrase, "post-migration Cyrillic phrase")
+            .iter()
+            .any(|hit| {
+                hit["source_path"]
+                    .as_str()
+                    .is_some_and(|path| path.ends_with(EXACT_LOWER_FILE))
+                    && hit["content"].as_str() == Some(post_migration_text)
+            }),
+        "post-migration watch-once must index the exact appended Cyrillic message: {phrase}"
+    );
 }
