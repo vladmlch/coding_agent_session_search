@@ -391,12 +391,27 @@ fsqlite family guard is removed; the quill source-pin guard and the
 per-dependency manifest contracts (now including a StrictOptIn rusqlite
 contract) remain.
 
+Dependency update (2026-12-23, owner decision): the Wave E release line
+moves both ecosystem git pins to the published `release/wave-e` revisions.
+FAD moves to git rev `a60d0f126037230a649c7d7ee923d1c42954a270`
+of `https://github.com/vladmlch/franken_agent_detection`: the rusqlite
+migration, Wave-D scan-failure closure, and canonical token extraction
+for `token_semantics_version=2` (uncached input tokens and
+reasoning-inclusive output tokens). frankensearch moves from the
+crates.io facade plus quill-only patch redirect to a direct
+whole-repository pin at git rev
+`4abd2531077970e2582d0cbbecddcd47fbee9aca` of
+`https://github.com/vladmlch/frankensearch`: all eight `frankensearch*`
+packages resolve exactly once from that revision, the root and fuzz
+`[patch.crates-io]` tables carry zero frankensearch-family redirects,
+and `build.rs` enforces the single-resolution lockfile contract.
+
 | Dependency | Pinned source |
 |------------|-----------------|
 | `rusqlite` | crates.io `=0.40.2` (features `bundled` + `modern_sqlite`; `bundled` compiles the SQLite C amalgamation into the binary — the sole SQLite engine after the rusqlite migration. cass and franken-agent-detection's SQLite connectors both resolve the same `=0.40.2` release through feature unification, so `Cargo.lock` carries exactly one rusqlite and no fsqlite package; `build.rs` enforces the exact version and feature set) |
-| `franken-agent-detection` | `=0.3.11` at git rev `0821edad49b474efa92eaa30c0a2293578c3d042` of the owner's fork `https://github.com/vladmlch/franken_agent_detection` (branch `agent/FAD-R29/2.3b`, on top of `main` `b44f0b5d`, R29 same-process SQLite fd guard, Phase-0 pruned to the 10 active connectors `claude_code`, `codex`, `cursor`, `antigravity`, `gemini`, `opencode`, `qwen`, `chatgpt`, `devin`, `qoder` with `qoder-sqlite`, migrated off fsqlite onto bundled `rusqlite =0.40.2` with `open_external_strict_in_place`/`open_read_only_with_snapshot_fallback` in `sqlite_sync.rs`; the `b44f0b5d` pin stays as rollback), features `connectors`, `cursor`, `chatgpt`, `opencode`, `devin`, `codex-zstd`, `qoder-sqlite` |
+| `franken-agent-detection` | `=0.3.11` at git rev `a60d0f126037230a649c7d7ee923d1c42954a270` of the owner's fork `https://github.com/vladmlch/franken_agent_detection` (branch `release/wave-e`; rusqlite migration, Wave-D scan-failure closure, and canonical token extraction for `token_semantics_version=2`: uncached input tokens and reasoning-inclusive output tokens), features `connectors`, `cursor`, `chatgpt`, `opencode`, `devin`, `codex-zstd`, `qoder-sqlite` |
 | `asupersync` | crates.io `=0.5.0` (the shared async runtime line for cass, FAD and frankensearch) |
-| `frankensearch` | crates.io `=0.7.1` (tag `crates-v0.7.1`), resolving `frankensearch-index 0.4.2` (hotfix, tag `frankensearch-index-v0.4.2`: files are installed with `std::fs::rename`, so on Windows an open reader no longer blocks an install, bead if17v; and the dumped HNSW sidecars are flushed through write handles, so an HNSW build works on Windows, bead ujxiq), `frankensearch-quill 0.4.1` (hotfix, tag `frankensearch-quill-v0.4.1`: opening a writer verifies each segment once instead of four times; bead hfosx — since 2026-11-10 resolved from the owner's fork `https://github.com/vladmlch/frankensearch` (branch `main`) at rev `f75d1d551c5fe73d0d4870a26b723faf6921de33` through the committed `[patch.crates-io]` table: per-leaf glob expansion plus the two-arm Exact/Prefix lowering with the bulk k-way-merged, literal-dropped glob arm, so bare terms match past the 4 KiB `content_prefix` window with a typed over-broad-prefix refusal; see the 2026-11-10 dependency-update paragraph), `frankensearch-rerank 0.5.0`, `frankenhnsw 0.3.5` and the `frankentorch-*` family; features `hash`, `cass-compat`, `quill`, `ann`, `native`. Quill 0.4.0 is the first main-branch release after the 0.3.4 hotfix and carries all three of its fixes: the GH#499 live-doc numeric scoring, the standard CASS Boolean grammar (NOT > AND > OR, parentheses; frankensearch#56) and the union seek_danger fix (a disjunction under a conjunction lost matches on concat-merged segments). It also verifies snapshot segments concurrently on open (GH#501; up to 8 threads, the same bytes are still hashed), builds snippets only for returned hits, and skips a read-only reopen when nothing was published. The CASS schema hash is unchanged (`v9-quill`), so the upgrade does not rebuild the lexical index |
+| `frankensearch` | git rev `4abd2531077970e2582d0cbbecddcd47fbee9aca` of the owner's fork `https://github.com/vladmlch/frankensearch` (branch `release/wave-e`, whole-repository pin; facade version `0.7.1`; all eight `frankensearch*` packages resolve exactly once from this revision: core/embed/fusion/index/lexical `0.4.0`, quill `0.4.1`, rerank `0.5.0`; root and fuzz `[patch.crates-io]` carry zero family redirects), `frankenhnsw 0.3.5` and the `frankentorch-*` family as registry transitive dependencies; features `hash`, `cass-compat`, `quill`, `ann`, `native` |
 | `toon` (`tru`) | crates.io `=0.2.4` (2026-08-24; production sources byte-identical to the previously pinned git rev `d7185c78` — registry 0.2.3 was rejected because its tree differs from the rev in real source despite the matching version field) |
 
 ### Release Profile

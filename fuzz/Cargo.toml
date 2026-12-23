@@ -21,12 +21,11 @@ tempfile = "3"
 path = ".."
 
 # This crate is its own workspace, so the root manifest's [patch.crates-io]
-# table does not apply here: without this copy the fuzz build resolves the
-# crates.io frankensearch-quill instead of the owner's fork. Keep it identical
-# to the root table; tests/frankensqlite_compat_gates.rs
-# (fuzz_workspace_patch_table_matches_root) fails by name when the two drift.
+# table does not apply here. The whole frankensearch family now enters through
+# the frankensearch Git dependency itself, so no per-crate family redirect is
+# needed here; tests/frankensqlite_compat_gates.rs
+# (fuzz_workspace_patch_table_matches_root) fails by name when the tables drift.
 [patch.crates-io]
-frankensearch-quill = { git = "https://github.com/vladmlch/frankensearch", rev = "f75d1d551c5fe73d0d4870a26b723faf6921de33" }
 
 # Fuzz targets - each gets its own binary
 # Encryption fuzz targets removed: pages::encrypt pruned in Phase-0 (87c8e8135).

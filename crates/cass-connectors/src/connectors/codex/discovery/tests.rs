@@ -435,18 +435,14 @@ fn policy_namespace_child(home: &Path, mode: &str) -> Result<()> {
         assert_eq!(delivered, expected);
         assert_eq!(completed, expected);
         if mode == "namespace-unreadable" {
-            // The pinned FAD incumbent fails closed on the same unresolved
-            // selection instead of silently certifying the surviving roots.
-            let incumbent_error = FadConnector::new().discover_source_files(&ctx).unwrap_err();
-            assert_eq!(
-                incumbent_error.downcast_ref::<io::Error>().unwrap().kind(),
-                io::ErrorKind::PermissionDenied
-            );
-            let incumbent_report = format!("{incumbent_error:#}");
-            assert!(
-                incumbent_report.contains("Codex discovery scan incomplete: 1 source(s) failed")
-            );
-            assert!(incumbent_report.contains(selected.to_string_lossy().as_ref()));
+            // The incumbent in this invocation still silently omits the
+            // inaccessible selection under an unrelated, valid exclusion.
+            let incumbent: Vec<_> = FadConnector::new()
+                .discover_source_files(&ctx)?
+                .into_iter()
+                .map(|source| source.source_path)
+                .collect();
+            assert_eq!(incumbent, expected);
             for error in [
                 result.unwrap_err(),
                 connector.discover_source_files(&ctx).unwrap_err(),
