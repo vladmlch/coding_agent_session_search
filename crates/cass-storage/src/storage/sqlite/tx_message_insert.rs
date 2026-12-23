@@ -692,16 +692,17 @@ pub(super) fn franken_collect_batched_existing_new_messages<'a>(
             tail_state.last_message_created_at,
         )
     {
-        let mut by_idx = pending_message_fingerprints
+        // CASS-004: the baseline handed back to the batch lane must stay
+        // limited to rows already in SQLite or inserted earlier in this
+        // batch. Planned-but-uninserted rows are recorded into the pending
+        // fingerprints only after INSERT OR IGNORE verifies them (see
+        // batch_ingest.rs), never from the plan alone.
+        let by_idx = pending_message_fingerprints
             .remove(&conversation_id)
             .unwrap_or_default();
-        let mut replay = pending_message_replay_fingerprints
+        let replay = pending_message_replay_fingerprints
             .remove(&conversation_id)
             .unwrap_or_default();
-        for msg in &tail_plan.messages {
-            by_idx.insert(msg.idx, message_merge_fingerprint(msg));
-            replay.insert_message(msg);
-        }
         return Ok((tail_plan, by_idx, replay));
     }
 
@@ -726,16 +727,12 @@ pub(super) fn franken_collect_batched_existing_new_messages<'a>(
         && let Some(tail_plan) =
             collect_existing_conversation_noop_from_idx_tail(conv, last_message_idx)
     {
-        let mut by_idx = pending_message_fingerprints
+        let by_idx = pending_message_fingerprints
             .remove(&conversation_id)
             .unwrap_or_default();
-        let mut replay = pending_message_replay_fingerprints
+        let replay = pending_message_replay_fingerprints
             .remove(&conversation_id)
             .unwrap_or_default();
-        for msg in &tail_plan.messages {
-            by_idx.insert(msg.idx, message_merge_fingerprint(msg));
-            replay.insert_message(msg);
-        }
         return Ok((tail_plan, by_idx, replay));
     }
 
@@ -748,16 +745,12 @@ pub(super) fn franken_collect_batched_existing_new_messages<'a>(
         && let Some(tail_plan) =
             collect_existing_conversation_tail_from_ended_at(conv, existing_ended_at)
     {
-        let mut by_idx = pending_message_fingerprints
+        let by_idx = pending_message_fingerprints
             .remove(&conversation_id)
             .unwrap_or_default();
-        let mut replay = pending_message_replay_fingerprints
+        let replay = pending_message_replay_fingerprints
             .remove(&conversation_id)
             .unwrap_or_default();
-        for msg in &tail_plan.messages {
-            by_idx.insert(msg.idx, message_merge_fingerprint(msg));
-            replay.insert_message(msg);
-        }
         return Ok((tail_plan, by_idx, replay));
     }
 
@@ -769,8 +762,8 @@ pub(super) fn franken_collect_batched_existing_new_messages<'a>(
     );
 
     let ExistingMessageLookup {
-        by_idx: mut existing_messages,
-        replay: mut existing_replay_fingerprints,
+        by_idx: existing_messages,
+        replay: existing_replay_fingerprints,
     } = franken_existing_message_lookup_with_pending(
         tx,
         conversation_id,
@@ -778,11 +771,20 @@ pub(super) fn franken_collect_batched_existing_new_messages<'a>(
         pending_message_fingerprints,
         pending_message_replay_fingerprints,
     )?;
+    // CASS-004: intra-packet duplicate suppression still needs the planned
+    // entries, but they must not leak into the persisted baseline: a planned
+    // row that INSERT OR IGNORE then drops (stale-low tail collision, trigger
+    // ignore) would otherwise poison pending_message_*_fingerprints and
+    // falsely reject the same replay-core retried at a shifted idx later in
+    // the batch. Plan on transient clones; the batch lane records only
+    // verified insertions into the returned baseline.
+    let mut planning_messages = existing_messages.clone();
+    let mut planning_replay = existing_replay_fingerprints.clone();
     let new_messages = collect_new_messages_for_existing_conversation(
         conversation_id,
         conv,
-        &mut existing_messages,
-        &mut existing_replay_fingerprints,
+        &mut planning_messages,
+        &mut planning_replay,
         replay_skip_log,
     );
     Ok((

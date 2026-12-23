@@ -1454,3 +1454,182 @@ fn batched_insert_tail_uses_inserted_rows_when_insert_or_ignore_drops_one() {
     assert_eq!(outcomes[0].inserted_indices, vec![6]);
     assert_mixed_insert_tail_state(&storage, conversation_id, &lookup_key);
 }
+
+fn cass004_tail_message(idx: i64, created_at: i64, content: &str) -> Message {
+    Message {
+        id: None,
+        idx,
+        role: MessageRole::User,
+        author: None,
+        created_at: Some(created_at),
+        content: content.into(),
+        extra_json: serde_json::Value::Null,
+        snippets: Vec::new(),
+    }
+}
+
+#[test]
+fn batched_insert_dropped_tail_row_does_not_poison_shifted_idx_replay_in_same_batch() {
+    let (_dir, storage, agent_id, conversation_id, _lookup_key) =
+        open_ignored_insert_tail_fixture();
+
+    // Packet 1 takes the append-only tail fast path: idx = 5 collides with the persisted
+    // row and is dropped by INSERT OR IGNORE, while idx = 7 inserts and advances the tail
+    // created_at past the dropped row so packet 2 must plan through the general path.
+    let mut packet1 = ignored_insert_tail_conversation(200, None, "new message M");
+    packet1
+        .messages
+        .push(cass004_tail_message(7, 300, "tail advancing row"));
+
+    // Packet 2 in the SAME batch carries the identical replay-core (same created_at, role,
+    // author, content) shifted to idx = 6.
+    let mut packet2 = ignored_insert_tail_conversation(200, None, "new message M");
+    packet2.messages[0].idx = 6;
+
+    let outcomes = storage
+        .insert_conversations_batched(&[(agent_id, None, &packet1), (agent_id, None, &packet2)])
+        .unwrap();
+
+    assert_eq!(outcomes.len(), 2);
+    assert_eq!(
+        outcomes[0].inserted_indices,
+        vec![7],
+        "idx = 5 must be dropped by INSERT OR IGNORE while idx = 7 inserts"
+    );
+    assert_eq!(
+        outcomes[1].inserted_indices,
+        vec![6],
+        "a shifted-idx replay of a row that was never inserted must not be suppressed \
+         by poisoned pending replay fingerprints (CASS-004)"
+    );
+
+    let stored: Vec<(i64, String)> = storage
+        .conn
+        .query_map_collect(
+            "SELECT idx, content FROM messages WHERE conversation_id = ?1 ORDER BY idx",
+            fparams![conversation_id],
+            |row| Ok((row.get_typed(0)?, row.get_typed(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        stored,
+        vec![
+            (5, "persisted tail row".to_string()),
+            (6, "new message M".to_string()),
+            (7, "tail advancing row".to_string()),
+        ],
+        "the persisted row must keep its content while the shifted replay lands at idx = 6"
+    );
+}
+
+fn cass004_base_conversation() -> Conversation {
+    Conversation {
+        id: None,
+        agent_slug: "codex".into(),
+        workspace: None,
+        external_id: Some("cass004-raise-ignore".into()),
+        title: Some("CASS-004 raise ignore".into()),
+        source_path: PathBuf::from("/tmp/cass004-raise-ignore.jsonl"),
+        started_at: Some(1_700_000_000_000),
+        ended_at: None,
+        approx_tokens: None,
+        metadata_json: serde_json::Value::Null,
+        messages: vec![cass004_tail_message(0, 100, "base row")],
+        source_id: LOCAL_SOURCE_ID.into(),
+        origin_host: None,
+    }
+}
+
+#[test]
+fn batched_insert_raise_ignore_drop_does_not_poison_shifted_idx_replay_in_same_batch() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("cass004-raise-ignore.db");
+    let storage = SqliteStorage::open(&db_path).unwrap();
+    let agent_id = storage
+        .ensure_agent(&Agent {
+            id: None,
+            slug: "codex".into(),
+            name: "Codex".into(),
+            version: None,
+            kind: AgentKind::Cli,
+        })
+        .unwrap();
+    let initial = cass004_base_conversation();
+    let inserted = storage
+        .insert_conversation_tree(agent_id, None, &initial)
+        .unwrap();
+    let conversation_id = inserted.conversation_id;
+    assert_eq!(inserted.inserted_indices, vec![0]);
+
+    // Trigger: silently drop every insert at idx = 1 (RAISE(IGNORE)), so packet 1's
+    // planned idx = 1 row never reaches the messages table.
+    storage
+        .conn
+        .execute_compat(
+            "CREATE TRIGGER cass004_ignore_idx1 BEFORE INSERT ON messages
+             WHEN NEW.idx = 1 BEGIN SELECT RAISE(IGNORE); END",
+            fparams![],
+        )
+        .unwrap();
+
+    // Both packets are full snapshots including the persisted base row, forcing the
+    // general collect_new_messages_for_existing_conversation path. Packet 1 plans the
+    // replay-core at idx = 1 (dropped by the trigger); packet 2 in the SAME batch
+    // carries the identical replay-core shifted to idx = 2.
+    let mut packet1 = cass004_base_conversation();
+    packet1
+        .messages
+        .push(cass004_tail_message(1, 200, "ignored message M"));
+    let mut packet2 = cass004_base_conversation();
+    packet2
+        .messages
+        .push(cass004_tail_message(2, 200, "ignored message M"));
+
+    let outcomes = storage
+        .insert_conversations_batched(&[(agent_id, None, &packet1), (agent_id, None, &packet2)])
+        .unwrap();
+
+    assert_eq!(outcomes.len(), 2);
+    assert!(
+        outcomes[0].inserted_indices.is_empty(),
+        "the trigger must drop the planned idx = 1 row"
+    );
+    assert_eq!(
+        outcomes[1].inserted_indices,
+        vec![2],
+        "a shifted-idx replay of a trigger-dropped row must insert, not be suppressed \
+         by poisoned pending replay fingerprints (CASS-004)"
+    );
+
+    let stored: Vec<(i64, String)> = storage
+        .conn
+        .query_map_collect(
+            "SELECT idx, content FROM messages WHERE conversation_id = ?1 ORDER BY idx",
+            fparams![conversation_id],
+            |row| Ok((row.get_typed(0)?, row.get_typed(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        stored,
+        vec![
+            (0, "base row".to_string()),
+            (2, "ignored message M".to_string()),
+        ],
+        "idx = 1 must never be persisted while the shifted replay lands at idx = 2"
+    );
+
+    let tail: (Option<i64>, Option<i64>) = storage
+        .conn
+        .query_row_map(
+            "SELECT last_message_idx, last_message_created_at
+             FROM conversation_tail_state WHERE conversation_id = ?1",
+            fparams![conversation_id],
+            |row| Ok((row.get_typed(0)?, row.get_typed(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        tail,
+        (Some(2), Some(200)),
+        "tail state must reflect the verified inserted row at idx = 2"
+    );
+}

@@ -230,8 +230,8 @@ impl FrankenStorage {
                         idx_collision_count,
                         first_collision_idx,
                     },
-                    existing_messages,
-                    existing_replay_fingerprints,
+                    mut existing_messages,
+                    mut existing_replay_fingerprints,
                 ) = franken_collect_batched_existing_new_messages(
                     &tx,
                     existing_id,
@@ -268,6 +268,11 @@ impl FrankenStorage {
                         }
                     }
                     inserted_indices.push(msg.idx);
+                    // CASS-004: only rows INSERT OR IGNORE actually verified
+                    // enter the persisted fingerprint baseline; planned rows
+                    // it dropped must never poison later packets in this batch.
+                    existing_messages.insert(msg.idx, message_merge_fingerprint(msg));
+                    existing_replay_fingerprints.insert_message(msg);
                     inserted_messages.push((msg_id, msg));
                 }
 
@@ -375,8 +380,8 @@ impl FrankenStorage {
                                 idx_collision_count,
                                 first_collision_idx,
                             },
-                            existing_messages,
-                            existing_replay_fingerprints,
+                            mut existing_messages,
+                            mut existing_replay_fingerprints,
                         ) = franken_collect_batched_existing_new_messages(
                             &tx,
                             existing_id,
@@ -419,6 +424,10 @@ impl FrankenStorage {
                                 }
                             }
                             inserted_indices.push(msg.idx);
+                            // CASS-004: only rows INSERT OR IGNORE actually
+                            // verified enter the persisted fingerprint baseline.
+                            existing_messages.insert(msg.idx, message_merge_fingerprint(msg));
+                            existing_replay_fingerprints.insert_message(msg);
                             inserted_messages.push((msg_id, msg));
                         }
 
