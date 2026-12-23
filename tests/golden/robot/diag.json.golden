@@ -7,7 +7,7 @@
   "paths": {
     "data_dir": "[TEST_HOME]/coding-agent-search",
     "db_path": "[TEST_HOME]/coding-agent-search/agent_search.db",
-    "index_path": "[TEST_HOME]/coding-agent-search/index/v9-quill"
+    "index_path": "[TEST_HOME]/coding-agent-search/index/v11-quill"
   },
   "database": {
     "exists": false,

@@ -152,18 +152,22 @@ fn assert_watch_receipt_covers_source(data_dir: &Path, source_path: &Path) {
             .to_string_lossy()
             .into_owned(),
     ];
-    let receipt = rows
+    let matching_receipts: Vec<serde_json::Value> = rows
         .iter()
         .filter_map(|row| serde_json::from_str::<serde_json::Value>(row).ok())
-        .find(|value| {
+        .filter(|value| {
             value
                 .pointer("/primary/path")
                 .and_then(serde_json::Value::as_str)
                 .is_some_and(|path| source_names.iter().any(|source| source == path))
         })
+        .collect();
+    let receipt = matching_receipts
+        .iter()
+        .find(|value| value["watch_published"].as_bool() == Some(true))
         .unwrap_or_else(|| {
             panic!(
-                "watch-once did not publish a per-source receipt for {}: {rows:?}",
+                "watch-once did not publish a per-source receipt for {}: matching={matching_receipts:?} all={rows:?}",
                 source_path.display()
             )
         });
@@ -315,7 +319,19 @@ fn assert_exact_over_prefix_order(payload: &serde_json::Value, query: &str) {
 
 fn assert_exact_lower_identity(payload: &serde_json::Value, query: &str) {
     let hit_rows = hits(payload, query);
-    let lower_positions = positions_for_file(hit_rows, EXACT_LOWER_FILE);
+    let lower_positions: Vec<usize> = hit_rows
+        .iter()
+        .enumerate()
+        .filter_map(|(position, hit)| {
+            let exact_content = hit["content"].as_str();
+            (hit["source_path"]
+                .as_str()
+                .is_some_and(|path| path.ends_with(EXACT_LOWER_FILE))
+                && (exact_content == Some(EXACT_LOWER_USER)
+                    || exact_content == Some(EXACT_LOWER_ASSISTANT)))
+            .then_some(position)
+        })
+        .collect();
     assert_eq!(
         lower_positions.len(),
         2,

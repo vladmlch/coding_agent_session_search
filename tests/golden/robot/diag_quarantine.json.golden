@@ -7,7 +7,7 @@
   "paths": {
     "data_dir": "[TEST_HOME]/cass-data",
     "db_path": "[TEST_HOME]/cass-data/agent_search.db",
-    "index_path": "[TEST_HOME]/cass-data/index/v9-quill"
+    "index_path": "[TEST_HOME]/cass-data/index/v11-quill"
   },
   "database": {
     "exists": false,
