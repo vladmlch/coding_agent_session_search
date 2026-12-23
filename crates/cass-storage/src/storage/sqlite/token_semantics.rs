@@ -1,0 +1,628 @@
+use super::aggregators_and_pricing::{
+    AnalyticsRollupAggregator, MessageMetricsEntry, PricingTable, TokenStatsAggregator,
+    has_plan_for_role,
+};
+use super::backup_and_integrity::franken_read_message_extra_compat;
+use super::storage_core::FrankenStorage;
+use super::tx_analytics_rollups::{
+    TOKEN_USAGE_REVISION_GENERATION_META_KEY, franken_flush_analytics_rollups_in_tx,
+    franken_update_token_daily_stats_batched_in_tx,
+};
+use crate::franken_sync::compat::{
+    ConnectionExt as FrankenConnectionExt, OptionalExtension as FrankenOptionalExtension,
+    RowExt as FrankenRowExt, Transaction as FrankenTransaction, TransactionBehavior,
+};
+use anyhow::{Context, Result};
+use serde_json::{Value, json};
+use std::sync::OnceLock;
+
+pub(super) const TOKEN_SEMANTICS_VERSION_META_KEY: &str = "token_semantics_version";
+const TOKEN_SEMANTICS_VERSION_V2: i64 = 2;
+const TOKEN_ROW_BATCH_SIZE: i64 = 1_000;
+const METRICS_ROW_BATCH_SIZE: i64 = 5_000;
+const CONVERSATION_BATCH_SIZE: i64 = 500;
+
+#[derive(Debug, Clone, Copy, Default)]
+struct CanonicalTokenCounts {
+    input_tokens: Option<i64>,
+    output_tokens: Option<i64>,
+    cache_read_tokens: Option<i64>,
+    cache_creation_tokens: Option<i64>,
+    thinking_tokens: Option<i64>,
+    total_tokens: Option<i64>,
+}
+
+struct TokenUsageMigrationRow {
+    id: i64,
+    message_id: i64,
+    day_id: i64,
+    model_name: Option<String>,
+    model_family: Option<String>,
+    model_tier: Option<String>,
+    provider: Option<String>,
+    service_tier: Option<String>,
+    timestamp_ms: i64,
+    workspace_id: Option<i64>,
+    source_id: String,
+    tool_call_count: i64,
+    input_tokens: Option<i64>,
+    output_tokens: Option<i64>,
+    cache_read_tokens: Option<i64>,
+    cache_creation_tokens: Option<i64>,
+    thinking_tokens: Option<i64>,
+    data_source: String,
+    role: String,
+    agent_slug: String,
+    content: String,
+    extra: Value,
+}
+
+impl FrankenStorage {
+    pub(super) fn token_semantics_version(&self) -> Result<Option<i64>> {
+        let value: Option<String> = self
+            .conn
+            .query_row_map(
+                "SELECT value FROM meta WHERE key = ?1",
+                fparams![TOKEN_SEMANTICS_VERSION_META_KEY],
+                |row| row.get_typed(0),
+            )
+            .optional()?;
+        Ok(value.and_then(|raw| raw.trim().parse::<i64>().ok()))
+    }
+
+    pub(super) fn migrate_token_semantics_to_v2_if_needed(&self) -> Result<bool> {
+        if self
+            .token_semantics_version()?
+            .is_some_and(|version| version >= TOKEN_SEMANTICS_VERSION_V2)
+        {
+            return Ok(false);
+        }
+
+        let pricing = PricingTable::franken_load(&self.conn)?;
+        let mut migrated_rows = 0usize;
+        let mut tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version_in_tx: Option<String> = tx
+            .query_row_map(
+                "SELECT value FROM meta WHERE key = ?1",
+                fparams![TOKEN_SEMANTICS_VERSION_META_KEY],
+                |row| row.get_typed(0),
+            )
+            .optional()?;
+        if version_in_tx
+            .and_then(|raw| raw.trim().parse::<i64>().ok())
+            .is_some_and(|version| version >= TOKEN_SEMANTICS_VERSION_V2)
+        {
+            tx.commit()?;
+            return Ok(false);
+        }
+        migrate_token_usage_rows_in_tx(&tx, &pricing, &mut migrated_rows)?;
+        refresh_conversation_token_summaries_in_tx(&tx)?;
+        rebuild_usage_rollups_in_tx(&tx)?;
+        rebuild_token_daily_stats_in_tx(&tx)?;
+
+        let generation = format!(
+            "token-semantics-v2-migration:{}",
+            FrankenStorage::now_millis()
+        );
+        tx.execute_compat(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, ?2)",
+            fparams![TOKEN_USAGE_REVISION_GENERATION_META_KEY, generation],
+        )?;
+        tx.execute_compat(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, ?2)",
+            fparams![
+                TOKEN_SEMANTICS_VERSION_META_KEY,
+                TOKEN_SEMANTICS_VERSION_V2.to_string()
+            ],
+        )?;
+        tx.commit()?;
+
+        tracing::info!(
+            migrated_rows,
+            "completed token_semantics_version=2 archive migration"
+        );
+        Ok(true)
+    }
+}
+
+fn extractor_is_token_semantics_v2() -> bool {
+    static IS_V2: OnceLock<bool> = OnceLock::new();
+    *IS_V2.get_or_init(|| {
+        let probe = json!({
+            "cass": {
+                "token_usage": {
+                    "input_tokens": 100,
+                    "cached_input_tokens": 60,
+                    "output_tokens": 10
+                }
+            }
+        });
+        crate::connectors::extract_tokens_for_agent("codex", &probe, "probe", "assistant")
+            .input_tokens
+            == Some(40)
+    })
+}
+
+fn total_tokens(counts: &CanonicalTokenCounts) -> Option<i64> {
+    let present = counts.input_tokens.is_some()
+        || counts.output_tokens.is_some()
+        || counts.cache_read_tokens.is_some()
+        || counts.cache_creation_tokens.is_some();
+    present.then(|| {
+        counts.input_tokens.unwrap_or(0)
+            + counts.output_tokens.unwrap_or(0)
+            + counts.cache_read_tokens.unwrap_or(0)
+            + counts.cache_creation_tokens.unwrap_or(0)
+    })
+}
+
+fn canonicalize_counts(
+    agent_slug: &str,
+    input_tokens: Option<i64>,
+    output_tokens: Option<i64>,
+    cache_read_tokens: Option<i64>,
+    cache_creation_tokens: Option<i64>,
+    thinking_tokens: Option<i64>,
+    legacy_v1_shape: bool,
+) -> CanonicalTokenCounts {
+    let canonical_slug =
+        franken_agent_detection::canonical_connector_slug(agent_slug).unwrap_or(agent_slug);
+    let (cache_read_tokens, cache_creation_tokens) = if canonical_slug == "codex"
+        && (cache_read_tokens.is_some() || cache_creation_tokens.is_some())
+    {
+        (
+            Some(cache_read_tokens.unwrap_or(0)),
+            Some(cache_creation_tokens.unwrap_or(0)),
+        )
+    } else {
+        (cache_read_tokens, cache_creation_tokens)
+    };
+
+    let cache_sum = cache_read_tokens
+        .unwrap_or(0)
+        .saturating_add(cache_creation_tokens.unwrap_or(0));
+    let input_tokens = if legacy_v1_shape && canonical_slug == "codex" {
+        input_tokens.map(|raw| raw.saturating_sub(cache_sum).max(0))
+    } else {
+        input_tokens
+    };
+
+    let output_tokens = if legacy_v1_shape && canonical_slug == "opencode" {
+        if output_tokens.is_some() || thinking_tokens.is_some() {
+            Some(
+                output_tokens
+                    .unwrap_or(0)
+                    .saturating_add(thinking_tokens.unwrap_or(0)),
+            )
+        } else {
+            None
+        }
+    } else {
+        match (output_tokens, thinking_tokens) {
+            (Some(output), Some(thinking)) => Some(output.max(thinking)),
+            (Some(output), None) => Some(output),
+            (None, Some(thinking)) => Some(thinking),
+            (None, None) => None,
+        }
+    };
+
+    let mut counts = CanonicalTokenCounts {
+        input_tokens,
+        output_tokens,
+        cache_read_tokens,
+        cache_creation_tokens,
+        thinking_tokens,
+        total_tokens: None,
+    };
+    counts.total_tokens = total_tokens(&counts);
+    counts
+}
+
+fn canonical_counts_for_row(row: &TokenUsageMigrationRow) -> (CanonicalTokenCounts, String) {
+    let extraction_role = if row.role == "agent" {
+        "assistant"
+    } else {
+        row.role.as_str()
+    };
+    let extracted = crate::connectors::extract_tokens_for_agent(
+        &row.agent_slug,
+        &row.extra,
+        &row.content,
+        extraction_role,
+    );
+    let extracted_is_api = extracted.data_source == franken_agent_detection::TokenDataSource::Api
+        && extracted.has_token_data();
+
+    if extracted_is_api {
+        let counts = canonicalize_counts(
+            &row.agent_slug,
+            extracted.input_tokens,
+            extracted.output_tokens,
+            extracted.cache_read_tokens,
+            extracted.cache_creation_tokens,
+            extracted.thinking_tokens,
+            !extractor_is_token_semantics_v2(),
+        );
+        return (counts, "api".to_string());
+    }
+
+    (
+        canonicalize_counts(
+            &row.agent_slug,
+            row.input_tokens,
+            row.output_tokens,
+            row.cache_read_tokens,
+            row.cache_creation_tokens,
+            row.thinking_tokens,
+            true,
+        ),
+        row.data_source.clone(),
+    )
+}
+
+fn migrate_token_usage_rows_in_tx(
+    tx: &FrankenTransaction<'_>,
+    pricing: &PricingTable,
+    migrated_rows: &mut usize,
+) -> Result<()> {
+    let mut last_id = 0_i64;
+    loop {
+        let rows = tx.query_map_collect(
+            "SELECT tu.id, tu.message_id, tu.conversation_id, tu.day_id,
+                    tu.model_name, tu.input_tokens, tu.output_tokens, tu.cache_read_tokens,
+                    tu.cache_creation_tokens, tu.thinking_tokens, tu.total_tokens,
+                    tu.data_source, tu.role, a.slug, m.content, m.extra_json, m.extra_bin,
+                    tu.timestamp_ms, tu.workspace_id, tu.source_id, tu.model_family,
+                    tu.model_tier, tu.provider, tu.service_tier, tu.tool_call_count
+             FROM token_usage tu
+             JOIN agents a ON a.id = tu.agent_id
+             JOIN messages m ON m.id = tu.message_id
+             WHERE tu.id > ?1
+             ORDER BY tu.id
+             LIMIT ?2",
+            fparams![last_id, TOKEN_ROW_BATCH_SIZE],
+            |row| {
+                Ok(TokenUsageMigrationRow {
+                    id: row.get_typed(0)?,
+                    message_id: row.get_typed(1)?,
+                    day_id: row.get_typed(3)?,
+                    model_name: row.get_typed(4)?,
+                    input_tokens: row.get_typed(5)?,
+                    output_tokens: row.get_typed(6)?,
+                    cache_read_tokens: row.get_typed(7)?,
+                    cache_creation_tokens: row.get_typed(8)?,
+                    thinking_tokens: row.get_typed(9)?,
+                    data_source: row.get_typed(11)?,
+                    role: row.get_typed(12)?,
+                    agent_slug: row.get_typed(13)?,
+                    content: row.get_typed(14)?,
+                    extra: franken_read_message_extra_compat(row, 15, 16),
+                    timestamp_ms: row.get_typed(17)?,
+                    workspace_id: row.get_typed(18)?,
+                    source_id: row.get_typed(19)?,
+                    model_family: row.get_typed(20)?,
+                    model_tier: row.get_typed(21)?,
+                    provider: row.get_typed(22)?,
+                    service_tier: row.get_typed(23)?,
+                    tool_call_count: row.get_typed(24)?,
+                })
+            },
+        )?;
+        if rows.is_empty() {
+            break;
+        }
+        last_id = rows.last().map_or(last_id, |row| row.id);
+
+        for row in rows {
+            let (counts, data_source) = canonical_counts_for_row(&row);
+            let cost = pricing.compute_cost(
+                row.model_name.as_deref(),
+                row.day_id,
+                counts.input_tokens,
+                counts.output_tokens,
+                counts.cache_read_tokens,
+                counts.cache_creation_tokens,
+            );
+            tx.execute_compat(
+                "UPDATE token_usage SET
+                    input_tokens = ?2,
+                    output_tokens = ?3,
+                    cache_read_tokens = ?4,
+                    cache_creation_tokens = ?5,
+                    thinking_tokens = ?6,
+                    total_tokens = ?7,
+                    estimated_cost_usd = ?8,
+                    data_source = ?9
+                 WHERE id = ?1",
+                fparams![
+                    row.id,
+                    counts.input_tokens,
+                    counts.output_tokens,
+                    counts.cache_read_tokens,
+                    counts.cache_creation_tokens,
+                    counts.thinking_tokens,
+                    counts.total_tokens,
+                    cost,
+                    data_source.clone()
+                ],
+            )?;
+            let content_chars = row.content.len() as i64;
+            let model_info = row
+                .model_name
+                .as_deref()
+                .map(crate::connectors::normalize_model);
+            let model_family = row
+                .model_family
+                .clone()
+                .or_else(|| model_info.as_ref().map(|info| info.family.clone()))
+                .unwrap_or_else(|| "unknown".to_string());
+            let model_tier = row
+                .model_tier
+                .clone()
+                .or_else(|| model_info.as_ref().map(|info| info.tier.clone()))
+                .unwrap_or_else(|| "unknown".to_string());
+            let provider = row
+                .provider
+                .clone()
+                .or_else(|| model_info.as_ref().map(|info| info.provider.clone()))
+                .unwrap_or_else(|| "unknown".to_string());
+            let tool_call_count = row.tool_call_count.max(0);
+            let has_plan = i64::from(has_plan_for_role(&row.role, &row.content));
+            tx.execute_compat(
+                "INSERT INTO message_metrics(
+                    message_id, created_at_ms, hour_id, day_id, agent_slug, workspace_id,
+                    source_id, role, content_chars, content_tokens_est,
+                    api_input_tokens, api_output_tokens, api_cache_read_tokens,
+                    api_cache_creation_tokens, api_thinking_tokens, api_service_tier,
+                    api_data_source, tool_call_count, has_tool_calls, has_plan,
+                    model_name, model_family, model_tier, provider)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)
+                 ON CONFLICT(message_id) DO UPDATE SET
+                    api_input_tokens = excluded.api_input_tokens,
+                    api_output_tokens = excluded.api_output_tokens,
+                    api_cache_read_tokens = excluded.api_cache_read_tokens,
+                    api_cache_creation_tokens = excluded.api_cache_creation_tokens,
+                    api_thinking_tokens = excluded.api_thinking_tokens,
+                    api_data_source = excluded.api_data_source",
+                fparams![
+                    row.message_id,
+                    row.timestamp_ms,
+                    FrankenStorage::hour_id_from_millis(row.timestamp_ms),
+                    row.day_id,
+                    row.agent_slug,
+                    row.workspace_id.unwrap_or(0),
+                    row.source_id,
+                    row.role,
+                    content_chars,
+                    content_chars / 4,
+                    counts.input_tokens,
+                    counts.output_tokens,
+                    counts.cache_read_tokens,
+                    counts.cache_creation_tokens,
+                    counts.thinking_tokens,
+                    row.service_tier,
+                    data_source,
+                    tool_call_count,
+                    i64::from(tool_call_count > 0),
+                    has_plan,
+                    row.model_name,
+                    model_family,
+                    model_tier,
+                    provider
+                ],
+            )?;
+            *migrated_rows += 1;
+        }
+    }
+    Ok(())
+}
+
+fn refresh_conversation_token_summaries_in_tx(tx: &FrankenTransaction<'_>) -> Result<()> {
+    tx.execute_compat(
+        "UPDATE conversations SET
+            total_input_tokens = (SELECT SUM(input_tokens) FROM token_usage WHERE conversation_id = conversations.id),
+            total_output_tokens = (SELECT SUM(output_tokens) FROM token_usage WHERE conversation_id = conversations.id),
+            total_cache_read_tokens = (SELECT SUM(cache_read_tokens) FROM token_usage WHERE conversation_id = conversations.id),
+            total_cache_creation_tokens = (SELECT SUM(cache_creation_tokens) FROM token_usage WHERE conversation_id = conversations.id),
+            grand_total_tokens = (SELECT SUM(total_tokens) FROM token_usage WHERE conversation_id = conversations.id),
+            estimated_cost_usd = (SELECT SUM(estimated_cost_usd) FROM token_usage WHERE conversation_id = conversations.id),
+            primary_model = (SELECT model_name FROM token_usage WHERE conversation_id = conversations.id
+                             AND model_name IS NOT NULL
+                             GROUP BY model_name ORDER BY COUNT(*) DESC LIMIT 1),
+            api_call_count = (SELECT COUNT(*) FROM token_usage WHERE conversation_id = conversations.id
+                              AND data_source = 'api'),
+            tool_call_count = (SELECT SUM(tool_call_count) FROM token_usage WHERE conversation_id = conversations.id),
+            user_message_count = (SELECT COUNT(*) FROM token_usage WHERE conversation_id = conversations.id
+                                  AND role = 'user'),
+            assistant_message_count = (SELECT COUNT(*) FROM token_usage WHERE conversation_id = conversations.id
+                                       AND role IN ('assistant', 'agent'))
+         WHERE EXISTS (SELECT 1 FROM token_usage WHERE conversation_id = conversations.id)",
+        fparams![],
+    )?;
+    Ok(())
+}
+
+fn rebuild_usage_rollups_in_tx(tx: &FrankenTransaction<'_>) -> Result<()> {
+    let mut agg = AnalyticsRollupAggregator::new();
+    let mut last_message_id = 0_i64;
+    loop {
+        let entries = tx.query_map_collect(
+            "SELECT message_id, created_at_ms, hour_id, day_id,
+                    agent_slug, workspace_id, source_id, role, content_chars, content_tokens_est,
+                    model_name, model_family, model_tier, provider,
+                    api_input_tokens, api_output_tokens, api_cache_read_tokens,
+                    api_cache_creation_tokens, api_thinking_tokens, api_service_tier,
+                    api_data_source, tool_call_count, has_tool_calls, has_plan
+             FROM message_metrics
+             WHERE message_id > ?1
+             ORDER BY message_id
+             LIMIT ?2",
+            fparams![last_message_id, METRICS_ROW_BATCH_SIZE],
+            |row| {
+                Ok(MessageMetricsEntry {
+                    message_id: row.get_typed(0)?,
+                    created_at_ms: row.get_typed(1)?,
+                    hour_id: row.get_typed(2)?,
+                    day_id: row.get_typed(3)?,
+                    agent_slug: row.get_typed(4)?,
+                    workspace_id: row.get_typed(5)?,
+                    source_id: row.get_typed(6)?,
+                    role: row.get_typed(7)?,
+                    content_chars: row.get_typed(8)?,
+                    content_tokens_est: row.get_typed(9)?,
+                    model_name: row.get_typed(10)?,
+                    model_family: row.get_typed(11)?,
+                    model_tier: row.get_typed(12)?,
+                    provider: row.get_typed(13)?,
+                    api_input_tokens: row.get_typed(14)?,
+                    api_output_tokens: row.get_typed(15)?,
+                    api_cache_read_tokens: row.get_typed(16)?,
+                    api_cache_creation_tokens: row.get_typed(17)?,
+                    api_thinking_tokens: row.get_typed(18)?,
+                    api_service_tier: row.get_typed(19)?,
+                    api_data_source: row.get_typed(20)?,
+                    tool_call_count: row.get_typed(21)?,
+                    has_tool_calls: row.get_typed::<i64>(22)? != 0,
+                    has_plan: row.get_typed::<i64>(23)? != 0,
+                })
+            },
+        )?;
+        if entries.is_empty() {
+            break;
+        }
+        last_message_id = entries
+            .last()
+            .map_or(last_message_id, |entry| entry.message_id);
+        for entry in entries {
+            agg.record(&entry);
+        }
+    }
+
+    tx.execute_compat("DELETE FROM usage_hourly", fparams![])?;
+    tx.execute_compat("DELETE FROM usage_daily", fparams![])?;
+    tx.execute_compat("DELETE FROM usage_models_daily", fparams![])?;
+    franken_flush_analytics_rollups_in_tx(tx, &agg)?;
+    Ok(())
+}
+
+fn rebuild_token_daily_stats_in_tx(tx: &FrankenTransaction<'_>) -> Result<()> {
+    let mut agg = TokenStatsAggregator::new();
+    let mut last_conversation_id = 0_i64;
+    loop {
+        let conversations = tx.query_map_collect(
+            "SELECT c.id, c.started_at, c.source_id, a.slug
+             FROM conversations c
+             JOIN agents a ON a.id = c.agent_id
+             WHERE c.id > ?1
+             ORDER BY c.id
+             LIMIT ?2",
+            fparams![last_conversation_id, CONVERSATION_BATCH_SIZE],
+            |row| {
+                Ok((
+                    row.get_typed::<i64>(0)?,
+                    row.get_typed::<Option<i64>>(1)?,
+                    row.get_typed::<String>(2)?,
+                    row.get_typed::<String>(3)?,
+                ))
+            },
+        )?;
+        if conversations.is_empty() {
+            break;
+        }
+        last_conversation_id = conversations
+            .last()
+            .map_or(last_conversation_id, |(id, _, _, _)| *id);
+
+        for (conversation_id, started_at, source_id, agent_slug) in conversations {
+            let day_id = started_at
+                .map(FrankenStorage::day_id_from_millis)
+                .unwrap_or(0);
+            let rows = tx.query_map_collect(
+                "SELECT id, day_id, model_family, role, input_tokens, output_tokens,
+                        cache_read_tokens, cache_creation_tokens, thinking_tokens,
+                        total_tokens, estimated_cost_usd, content_chars, tool_call_count
+                 FROM token_usage
+                 WHERE conversation_id = ?1
+                 ORDER BY id",
+                fparams![conversation_id],
+                |row| {
+                    Ok((
+                        row.get_typed::<i64>(0)?,
+                        row.get_typed::<i64>(1)?,
+                        row.get_typed::<Option<String>>(2)?,
+                        row.get_typed::<String>(3)?,
+                        row.get_typed::<Option<i64>>(4)?,
+                        row.get_typed::<Option<i64>>(5)?,
+                        row.get_typed::<Option<i64>>(6)?,
+                        row.get_typed::<Option<i64>>(7)?,
+                        row.get_typed::<Option<i64>>(8)?,
+                        row.get_typed::<Option<i64>>(9)?,
+                        row.get_typed::<Option<f64>>(10)?,
+                        row.get_typed::<i64>(11)?,
+                        row.get_typed::<i64>(12)?,
+                    ))
+                },
+            )?;
+
+            let mut session_model_family = "unknown".to_string();
+            for (
+                _id,
+                row_day_id,
+                model_family,
+                role,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_creation_tokens,
+                thinking_tokens,
+                _row_total_tokens,
+                estimated_cost_usd,
+                content_chars,
+                tool_call_count,
+            ) in rows
+            {
+                let family = model_family.unwrap_or_else(|| "unknown".to_string());
+                if family != "unknown" {
+                    session_model_family.clone_from(&family);
+                }
+                let usage = crate::connectors::ExtractedTokenUsage {
+                    model_name: None,
+                    provider: None,
+                    input_tokens,
+                    output_tokens,
+                    cache_read_tokens,
+                    cache_creation_tokens,
+                    thinking_tokens,
+                    service_tier: None,
+                    has_tool_calls: tool_call_count > 0,
+                    tool_call_count: u32::try_from(tool_call_count.max(0)).unwrap_or(0),
+                    data_source: franken_agent_detection::TokenDataSource::Api,
+                };
+                agg.record(
+                    &agent_slug,
+                    &source_id,
+                    row_day_id,
+                    &family,
+                    &role,
+                    &usage,
+                    content_chars,
+                    estimated_cost_usd.unwrap_or(0.0),
+                );
+            }
+            agg.record_session(&agent_slug, &source_id, day_id, &session_model_family);
+        }
+    }
+
+    tx.execute_compat("DELETE FROM token_daily_stats", fparams![])?;
+    franken_update_token_daily_stats_batched_in_tx(tx, &agg.expand())?;
+    Ok(())
+}
+
+pub(super) fn ensure_token_semantics_v2_for_writable_open(storage: &FrankenStorage) -> Result<()> {
+    storage
+        .migrate_token_semantics_to_v2_if_needed()
+        .context("token_semantics_version=2 migration failed")?;
+    Ok(())
+}

@@ -1033,8 +1033,13 @@ impl FrankenStorage {
                     .as_ref()
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
-                let mut usage =
-                    crate::connectors::extract_tokens_for_agent(agent_slug, &extra, content, role);
+                let extraction_role = if role == "agent" { "assistant" } else { role };
+                let mut usage = crate::connectors::extract_tokens_for_agent(
+                    agent_slug,
+                    &extra,
+                    content,
+                    extraction_role,
+                );
                 if agent_slug == "codebuff" {
                     usage.tool_call_count = codebuff_tool_count(&extra);
                     usage.has_tool_calls = usage.tool_call_count > 0;
