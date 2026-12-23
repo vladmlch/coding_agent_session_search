@@ -341,10 +341,17 @@ fn permission_child() -> Result<()> {
             fs::read_dir(home.join("sessions/b")).unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
         );
-        // The incumbent live in this invocation exhibits the original loss:
-        // its inventory succeeds while omitting the inaccessible active file.
-        let incumbent = FadConnector::new().discover_source_files(&ctx)?;
-        assert_eq!(incumbent.len(), 2);
+        // The Wave-D incumbent fails closed on the same walk error instead of
+        // silently certifying the surviving active files as a complete scan.
+        let incumbent_error = FadConnector::new().discover_source_files(&ctx).unwrap_err();
+        assert_eq!(
+            incumbent_error.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        let incumbent_report = format!("{incumbent_error:#}");
+        assert!(incumbent_report.contains("Codex discovery scan incomplete: 1 source(s) failed"));
+        let denied_active = home.join("sessions/b").to_string_lossy().into_owned();
+        assert!(incumbent_report.contains(&denied_active));
         let error = result.unwrap_err();
         assert_eq!(
             error.downcast_ref::<io::Error>().unwrap().kind(),
@@ -428,14 +435,18 @@ fn policy_namespace_child(home: &Path, mode: &str) -> Result<()> {
         assert_eq!(delivered, expected);
         assert_eq!(completed, expected);
         if mode == "namespace-unreadable" {
-            // The incumbent in this invocation still silently omits the
-            // inaccessible selection under an unrelated, valid exclusion.
-            let incumbent: Vec<_> = FadConnector::new()
-                .discover_source_files(&ctx)?
-                .into_iter()
-                .map(|source| source.source_path)
-                .collect();
-            assert_eq!(incumbent, expected);
+            // The pinned FAD incumbent fails closed on the same unresolved
+            // selection instead of silently certifying the surviving roots.
+            let incumbent_error = FadConnector::new().discover_source_files(&ctx).unwrap_err();
+            assert_eq!(
+                incumbent_error.downcast_ref::<io::Error>().unwrap().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+            let incumbent_report = format!("{incumbent_error:#}");
+            assert!(
+                incumbent_report.contains("Codex discovery scan incomplete: 1 source(s) failed")
+            );
+            assert!(incumbent_report.contains(selected.to_string_lossy().as_ref()));
             for error in [
                 result.unwrap_err(),
                 connector.discover_source_files(&ctx).unwrap_err(),

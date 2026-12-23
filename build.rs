@@ -72,17 +72,14 @@ const CONTRACTS: &[DependencyContract] = &[
         dep_key: "franken-agent-detection",
         crate_package_name: "franken-agent-detection",
         manifest_package_field: None,
-        // Fork pin on vladmlch/franken_agent_detection (branch agent/FAD-R29/2.3b at
-        // 0821edad, on top of main b44f0b5d): Phase-0 pruned to the 10 active connectors and migrated
-        // off fsqlite onto the same bundled rusqlite =0.40.2 engine cass pins
-        // directly, reimplementing the strict never-write read-only policy on
-        // rusqlite (`open_external_strict_in_place` /
-        // `open_read_only_with_snapshot_fallback` in `sqlite_sync.rs`), plus
-        // the F7-F19 wave and the hermetic `allow_local_default_stores` flag.
+        // Fork pin on vladmlch/franken_agent_detection (branch release/wave-e
+        // at a60d0f126037): the rusqlite migration and Wave-D scan-failure
+        // closure, plus canonical token extraction for token_semantics_version=2
+        // (uncached input tokens and reasoning-inclusive output tokens).
         // See that repo's LOCAL_FIXES.md. Return to the upstream URL/rev once
         // upstream carries every row there.
         expected_git: "https://github.com/vladmlch/franken_agent_detection",
-        expected_rev: "0821edad49b474efa92eaa30c0a2293578c3d042",
+        expected_rev: "a60d0f126037230a649c7d7ee923d1c42954a270",
         expected_version: "0.3.11",
         // Match the always-on SQLite transcript readers in Cargo.toml. Their
         // features are required even for --no-default-features CASS builds.
@@ -136,13 +133,13 @@ const CONTRACTS: &[DependencyContract] = &[
         dep_key: "frankensearch",
         crate_package_name: "frankensearch",
         manifest_package_field: None,
-        // Registry release on asupersync 0.5. Preserve explicit native
-        // MiniLM, Quill and cass-compat lexical behavior; a manifest pin
-        // alone is not runtime acceptance.
-        // Empty `expected_git` signals `validate_manifest_dependency_spec`
-        // to skip git/rev checks.
-        expected_git: "",
-        expected_rev: "",
+        // Whole-repository owner-fork Git pin on asupersync 0.5. Preserve
+        // explicit native MiniLM, Quill and cass-compat lexical behavior; a
+        // manifest pin alone is not runtime acceptance. The complete family
+        // resolves from this one repository revision so Cargo cannot split
+        // sibling crates between Git and crates.io identities.
+        expected_git: "https://github.com/vladmlch/frankensearch",
+        expected_rev: "4abd2531077970e2582d0cbbecddcd47fbee9aca",
         expected_version: "0.7.1",
         // cass #308: the ort/ONNX `fastembed` stack was removed; semantic
         // embedding + reranking are now pure-Rust via frankensearch's `native`
@@ -385,38 +382,12 @@ fn validate_path_dependency_contracts(
 }
 
 fn validate_quill_source_pin(manifest_dir: &Path, manifest: &Value, packaged_manifest: bool) {
-    // `frankensearch-quill` resolves exclusively from the owner's
-    // frankensearch fork at the exact rev below (owner decision,
-    // 2026-11-10; rev moved 2026-11-11 for the follow-up cost fix, then
-    // again the same day for the measured parity fix). The rev is
-    // upstream frankensearch-quill-v0.4.1 (735701af) plus the
-    // query-side prefix-expansion commits — 1c80882f (family-registry
-    // split so a git pin patches only this crate), 1dd678f9 (per-leaf
-    // glob expansion; the typed GlobExpansionLimitExceeded carries the
-    // pattern), ce5f1bd6 (the two-arm Exact/Prefix lowering:
-    // `Term(searchable) OR Glob(content, term*)`, so a bare term finds
-    // tokens past the 4 KiB content_prefix window; an over-broad prefix
-    // refuses typed instead of silently under-matching), ab64bddd
-    // (the bulk glob-arm doc-id merge: the arm's constant score comes
-    // from one ascending k-way merge over the same validated cursors
-    // instead of draining a per-term union, which profiled at ~98% of
-    // the arm's walk on the owner archive) and bb7d899a (the parity fix
-    // the B2 follow-up measured in: the two-arm glob drops its own
-    // literal term — the exact Term arm already matches every document
-    // it names, so decoding it again was the largest posting list of a
-    // common-term expansion — and the merge consumes its smallest head
-    // in place through `peek_mut`, whose sift-down early-exits while
-    // the same stream stays the minimum, where the pop-then-reinsert
-    // loop paid two full heap sifts per posting; the drop changes no
-    // matched document, it removes the arm's flat boost from documents
-    // whose only globset membership was the literal itself). The crate
-    // keeps version 0.4.1 and the CASS schema hash stays v9-quill, so
-    // the registry-shaped frankensearch requirements still converge and
-    // no reindex is needed. Every other frankensearch family crate
-    // keeps its crates.io resolution. The fork is the owner's pushed
-    // GitHub fork (branch main, pushed 2026-11-11).
+    // The complete frankensearch family resolves from the owner's fork at
+    // one exact whole-repository revision. This is the full-Git-graph
+    // contract: no per-crate `[patch.crates-io]` redirect remains, and the
+    // lockfile must contain exactly one resolution for each family package.
     const EXPECTED_FORK_GIT: &str = "https://github.com/vladmlch/frankensearch";
-    const EXPECTED_FORK_REV: &str = "f75d1d551c5fe73d0d4870a26b723faf6921de33";
+    const EXPECTED_FORK_REV: &str = "4abd2531077970e2582d0cbbecddcd47fbee9aca";
     const EXPECTED_VERSION: &str = "0.4.1";
     // A full-sha `rev = "<sha>"` git source serializes in Cargo.lock as
     // `git+<url>?rev=<sha>#<sha>`; with a full-sha rev the resolved
@@ -424,67 +395,31 @@ fn validate_quill_source_pin(manifest_dir: &Path, manifest: &Value, packaged_man
     let expected_lock_source =
         format!("git+{EXPECTED_FORK_GIT}?rev={EXPECTED_FORK_REV}#{EXPECTED_FORK_REV}");
 
-    // 1. The [patch.crates-io] table must carry exactly one
-    //    frankensearch-family redirect: `frankensearch-quill` as a table
-    //    pinning exactly the fork's git URL and rev — never a path
-    //    source, another remote, a floating branch/tag, or a stale rev.
-    //    Any other family member in the table means the family stopped
-    //    resolving from crates.io; a missing quill entry is not caught
-    //    here — it would resolve from the registry, and check 2 fails on
-    //    the registry source.
+    // 1. The [patch.crates-io] table must carry zero frankensearch-family
+    //    redirects. The whole family enters through the frankensearch Git
+    //    dependency itself; a per-crate patch can only split package identity.
     let mut violations: Vec<String> = Vec::new();
     if !packaged_manifest
         && let Some(patch_tables) = manifest.get("patch")
         && let Some(crates_io) = patch_tables.get("crates-io").and_then(Value::as_table)
     {
-        for (dependency, spec) in crates_io {
+        for dependency in crates_io.keys() {
             let dependency = dependency.as_str();
-            if dependency != "frankensearch-quill"
-                && !dependency.starts_with("frankensearch")
-                && !dependency.starts_with("frankentorch")
-                && dependency != "frankenhnsw"
-            {
-                continue;
-            }
-            if dependency != "frankensearch-quill" {
-                violations.push(format!(
-                    "dependency source contract violation for {dependency}: only \
-                     frankensearch-quill may be redirected; every other frankensearch \
-                     family crate resolves from crates.io"
-                ));
-                continue;
-            }
-            let Some(spec) = spec.as_table() else {
-                violations.push(format!(
-                    "dependency source contract violation for {dependency}: the \
-                     [patch.crates-io] entry must be a table pinning the owner fork"
-                ));
-                continue;
-            };
-            let actual_git = spec.get("git").and_then(Value::as_str).unwrap_or("");
-            let actual_rev = spec.get("rev").and_then(Value::as_str).unwrap_or("");
-            let floating = spec.contains_key("branch") || spec.contains_key("tag");
-            if actual_git != EXPECTED_FORK_GIT
-                || actual_rev != EXPECTED_FORK_REV
-                || floating
-                || spec.contains_key("path")
-            {
+            if dependency.starts_with("frankensearch") {
                 violations.push(format!(
                     "dependency source contract violation for {dependency}: \
-                     frankensearch-quill resolves from the owner fork at git = \
-                     `{EXPECTED_FORK_GIT}`, rev = `{EXPECTED_FORK_REV}`; found git = \
-                     `{actual_git}`, rev = `{actual_rev}`"
+                     [patch.crates-io] must carry zero frankensearch* redirects; \
+                     the whole family resolves through the frankensearch Git dependency"
                 ));
             }
         }
     }
 
     // 2. Lockfile convergence: `frankensearch-quill` must resolve exactly
-    //    once, at 0.4.1, from the pinned fork rev, and no other package may
-    //    resolve from the fork's git source (a family sibling accidentally
-    //    added to the patch table would show up here by source). Cargo
-    //    resolves the lockfile before running build scripts, so the
-    //    lockfile is authoritative here. Packaged manifests re-resolve
+    //    once at 0.4.1, and every frankensearch* package present in the
+    //    lockfile must resolve exactly once from the pinned whole-repository
+    //    Git source. Cargo resolves the lockfile before running build scripts,
+    //    so the lockfile is authoritative here. Packaged manifests re-resolve
     //    into a fresh lockfile that inherits the same requirements.
     let lock_path = manifest_dir.join("Cargo.lock");
     println!("cargo:rerun-if-changed={}", lock_path.display());
@@ -515,36 +450,44 @@ fn validate_quill_source_pin(manifest_dir: &Path, manifest: &Value, packaged_man
         });
     // Collect every off-pin problem before failing: report the whole drift
     // in one build, not one member at a time.
-    let fork_git_prefix = format!("git+{EXPECTED_FORK_GIT}");
-    let mut quill_resolutions = 0_usize;
+    let mut family_counts: std::collections::BTreeMap<&str, usize> =
+        std::collections::BTreeMap::new();
     for package in packages {
         let name = package.get("name").and_then(Value::as_str).unwrap_or("");
-        let source = package.get("source").and_then(Value::as_str).unwrap_or("");
-        if source.starts_with(&fork_git_prefix) && name != "frankensearch-quill" {
-            violations.push(format!(
-                "`{name}` resolves from the frankensearch fork's git source; only \
-                 frankensearch-quill may resolve from the owner fork"
-            ));
-        }
-        if name != "frankensearch-quill" {
+        if !name.starts_with("frankensearch") {
             continue;
         }
-        quill_resolutions += 1;
-        let version = package.get("version").and_then(Value::as_str).unwrap_or("");
-        if version != EXPECTED_VERSION {
-            violations.push(format!(
-                "`frankensearch-quill` resolves at `{version}`, expected \
-                 `{EXPECTED_VERSION}`; the owner fork must publish 0.4.1 so the \
-                 frankensearch family requirements converge on one resolution"
-            ));
-        }
+        *family_counts.entry(name).or_insert(0) += 1;
+        let source = package.get("source").and_then(Value::as_str).unwrap_or("");
         if source != expected_lock_source {
             violations.push(format!(
-                "`frankensearch-quill` resolves from `{source}`, expected the pinned \
+                "`{name}` resolves from `{source}`, expected the pinned whole-repository \
                  owner fork (`{expected_lock_source}`)"
             ));
         }
+        if name == "frankensearch-quill" {
+            let version = package.get("version").and_then(Value::as_str).unwrap_or("");
+            if version != EXPECTED_VERSION {
+                violations.push(format!(
+                    "`frankensearch-quill` resolves at `{version}`, expected \
+                     `{EXPECTED_VERSION}`; the owner fork must publish 0.4.1 so the \
+                     frankensearch family requirements converge on one resolution"
+                ));
+            }
+        }
     }
+    for (name, count) in &family_counts {
+        if *count != 1 {
+            violations.push(format!(
+                "`{name}` resolves {count} times in Cargo.lock; every frankensearch* \
+                 package must resolve exactly once"
+            ));
+        }
+    }
+    let quill_resolutions = family_counts
+        .get("frankensearch-quill")
+        .copied()
+        .unwrap_or(0);
     if quill_resolutions == 0 {
         violations.push(
             "Cargo.lock does not resolve `frankensearch-quill`; the lexical engine \
@@ -552,16 +495,9 @@ fn validate_quill_source_pin(manifest_dir: &Path, manifest: &Value, packaged_man
                 .to_owned(),
         );
     }
-    if quill_resolutions > 1 {
-        violations.push(
-            "`frankensearch-quill` resolves more than once; the patch must converge on \
-             a single resolution per package"
-                .to_owned(),
-        );
-    }
     if !violations.is_empty() {
         let mut message = format!(
-            "dependency source contract violation: {} frankensearch-quill pin \
+            "dependency source contract violation: {} frankensearch family source \
              problem(s):\n",
             violations.len()
         );

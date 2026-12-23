@@ -78,8 +78,8 @@ proptest = "1.11.0"
 serial_test = "4.0.1"
 asupersync = { version = "=0.5.0" }
 rusqlite = { version = "=0.40.2", features = ["bundled", "modern_sqlite"] }
-frankensearch = { version = "=0.7.1", default-features = false, features = ["hash", "cass-compat", "quill", "ann", "native"] }
-franken-agent-detection = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "0821edad49b474efa92eaa30c0a2293578c3d042", features = ["connectors", "cursor", "chatgpt", "opencode", "devin", "codex-zstd", "qoder-sqlite"] }
+frankensearch = { version = "=0.7.1", git = "https://github.com/vladmlch/frankensearch", rev = "4abd2531077970e2582d0cbbecddcd47fbee9aca", default-features = false, features = ["hash", "cass-compat", "quill", "ann", "native"] }
+franken-agent-detection = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "a60d0f126037230a649c7d7ee923d1c42954a270", features = ["connectors", "cursor", "chatgpt", "opencode", "devin", "codex-zstd", "qoder-sqlite"] }
 toon = { version = "=0.2.4", package = "tru" }
 
 [workspace.lints.clippy]
@@ -218,11 +218,12 @@ frankensearch = { workspace = true }
 # crush, goose, hermes and openclaw declare their live -wal/-shm in source
 # boundaries (as shelley does), so cass's durable-source ledger never skips
 # a WAL-only commit — upstream 27a5429 turned boundaries on without them.
-# Fork rev 0821edad (agent/FAD-R29/2.3b, on top of main b44f0b5d) migrates the SQLite-backed connectors and
-# fixtures off fsqlite onto the same bundled rusqlite =0.40.2 engine cass
-# pins above; the enabled 7-feature set is unchanged.
+# Fork rev a60d0f126037 (release/wave-e, on top of the rusqlite migration
+# and the Wave-D scan-failure fixes) canonicalizes provider token extraction
+# for token_semantics_version=2: uncached input tokens and reasoning-inclusive
+# output tokens. The enabled 7-feature set is unchanged.
 # Source: the owner's pushed FAD fork https://github.com/vladmlch/franken_agent_detection
-# (branch agent/FAD-R29/2.3b at 0821edad; the b44f0b5d main pin stays as rollback).
+# (branch release/wave-e at a60d0f126037; the b44f0b5d main pin stays as rollback).
 franken-agent-detection = { workspace = true }
 wide = "1.4.0"  # Portable SIMD for P0 Opt 2: SIMD dot product
 arrayvec = "0.7.6"  # Stack-based arrays for P1 Opt 1.4: Edge N-gram optimization
@@ -453,41 +454,12 @@ strip = false
 # The fsqlite family [patch.crates-io] redirects were removed with the
 # rusqlite migration: every SQLite consumer (cass and FAD's connectors) now
 # resolves the crates.io `rusqlite =0.40.2` release with the bundled
-# amalgamation, so no family redirect is needed. The only remaining patch
-# is frankensearch-quill.
+# amalgamation, so no family redirect is needed. The frankensearch family
+# likewise carries no per-crate redirect: the facade dependency above pins
+# the owner's whole-repository fork revision, so all eight frankensearch*
+# packages share one git identity. build.rs rejects any frankensearch*
+# entry in this table.
 [patch.crates-io]
-# frankensearch-quill resolves from the owner's frankensearch fork
-# https://github.com/vladmlch/frankensearch (branch main,
-# pushed 2026-11-11) by exact rev (owner decision, 2026-11-10;
-# rev moved 2026-11-11 for the follow-up cost fix, then again the same day
-# for the measured parity fix). The rev is upstream
-# frankensearch-quill-v0.4.1 (735701af) plus the query-side
-# prefix-expansion commits: 1c80882f (family-registry split so a git pin
-# patches only this crate), 1dd678f9 (per-leaf glob expansion; the typed
-# GlobExpansionLimitExceeded carries the pattern), ce5f1bd6 (the two-arm
-# Exact/Prefix lowering, so bare terms find tokens past the 4 KiB
-# content_prefix window with a typed over-broad-prefix refusal), ab64bddd
-# (the bulk glob-arm doc-id merge: the arm's constant score is built from
-# one ascending k-way merge over the same validated cursors instead of
-# draining a per-term union — owner-archive profile put ~98% of the arm's
-# walk in that drain chain) and bb7d899a (the parity fix the B2 follow-up
-# measured in: the two-arm glob drops its own literal term — the exact
-# Term arm already matches every document it names, so decoding it again
-# was the single largest posting list of a common-term expansion — and
-# the merge consumes its smallest head in place through `peek_mut`, whose
-# sift-down early-exits while the same stream stays the minimum, where
-# the pop-then-reinsert loop paid two full heap sifts per posting; the
-# drop changes no matched document, it removes the arm's flat boost
-# from documents whose only globset membership was the literal itself).
-# The version stays 0.4.1 and the CASS schema hash stays v9-quill:
-# query-side only, no index-format change, no reindex. Patching crates.io
-# (rather than rewriting the [dependencies] entry) keeps one resolution
-# per package; every other frankensearch family crate keeps its crates.io
-# resolution. build.rs (validate_quill_source_pin) refuses a missing or
-# redirected entry, a branch/tag/path pin, a duplicate or off-source
-# lockfile resolution, and any other family crate resolving from the
-# fork's git source. Rollback: delete the entry and re-run `cargo fetch`.
-frankensearch-quill = { git = "https://github.com/vladmlch/frankensearch", rev = "f75d1d551c5fe73d0d4870a26b723faf6921de33" }
 
 # The dependency graph is pinned to the asupersync 0.5.x line (0.5.0). Keep
 # the rusqlite, frankensearch, and franken-agent-detection pins aligned so
