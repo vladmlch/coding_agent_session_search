@@ -21,6 +21,7 @@ use super::orphan_fk_cleanup::{
     error_indicates_missing_table,
 };
 use super::schema_v1::{CASS_APPLICATION_ID, SCHEMA_V1_USER_VERSION};
+use super::token_semantics::ensure_token_semantics_v2_for_writable_open;
 use crate::franken_sync::{
     Connection as FrankenConnection, FrankenError,
     compat::{
@@ -482,6 +483,7 @@ impl FrankenStorage {
                 storage.apply_open_stage_busy_timeout();
                 retry_transient_storage_op("run_migrations", || storage.run_migrations())?;
                 storage.apply_config()?;
+                ensure_token_semantics_v2_for_writable_open(&storage)?;
                 Ok(storage)
             }
             ArchiveDisposition::Current => {
@@ -505,6 +507,7 @@ impl FrankenStorage {
                     }));
                 }
                 storage.apply_config()?;
+                ensure_token_semantics_v2_for_writable_open(&storage)?;
                 Ok(storage)
             }
         }
@@ -571,11 +574,12 @@ impl FrankenStorage {
         Ok(storage)
     }
 
-    /// Open a writer connection that skips migration (assumes DB already migrated).
+    /// Open a writer connection that skips schema bootstrap (the primary
+    /// connection owns that) but still verifies the token-semantics contract.
     ///
     /// Used by the parallel writer pool: each writer needs its
-    /// own connection with config applied, but migrations have already been run
-    /// by the primary connection.
+    /// own connection with config applied. The token-semantics check is a
+    /// no-op once the primary writable open has migrated the archive.
     pub fn open_writer(path: &Path) -> Result<Self> {
         Self::open_writer_with_shared_caches(
             path,
@@ -612,6 +616,7 @@ impl FrankenStorage {
         )
         .retain_doctor_mutation_guard(_doctor_guard);
         storage.apply_config()?;
+        ensure_token_semantics_v2_for_writable_open(&storage)?;
         // Canonical schema readiness does not imply an FTS shadow exists.
         Ok(storage)
     }

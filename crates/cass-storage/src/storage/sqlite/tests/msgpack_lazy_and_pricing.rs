@@ -1122,12 +1122,12 @@ fn pricing_table_compute_cost_with_cache() {
         Some(200_000),
     );
     assert!(cost.is_some());
-    // input excludes cache tokens to avoid double-charging them at both the
-    // full input rate and the cache-specific rates.
-    // non-cache input: 300K * 15/1M = 4.5, output: 100K * 75/1M = 7.5
+    // token_semantics_version=2 input is already uncached, so every input
+    // token is charged exactly once at the full input rate.
+    // input: 1M * 15/1M = 15, output: 100K * 75/1M = 7.5
     // cache_read: 500K * 1.5/1M = 0.75, cache_creation: 200K * 18.75/1M = 3.75
-    // total = 16.5
-    assert!((cost.unwrap() - 16.5).abs() < 1e-10);
+    // total = 27.0
+    assert!((cost.unwrap() - 27.0).abs() < 1e-10);
 }
 
 #[test]

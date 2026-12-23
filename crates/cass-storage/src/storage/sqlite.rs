@@ -42,6 +42,7 @@ mod reconcile_and_codebuff;
 mod schema_v1;
 mod source_and_historical_import;
 mod storage_core;
+mod token_semantics;
 mod tx_analytics_rollups;
 mod tx_conversation_insert;
 mod tx_message_insert;

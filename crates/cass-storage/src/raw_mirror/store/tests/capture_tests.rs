@@ -1,8 +1,33 @@
 use super::super::*;
 use super::RawMirrorTraceBuffer;
 
+fn run_trace_test_in_fresh_process(env_key: &str, test_name: &str) -> Result<bool> {
+    if std::env::var_os(env_key).is_some() {
+        return Ok(false);
+    }
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    cass_connectors::test_support::sanitize_cass_env(&mut command);
+    let output = command
+        .args(["--exact", test_name, "--nocapture"])
+        .env(env_key, "1")
+        .output()?;
+    assert!(
+        output.status.success(),
+        "isolated raw-mirror trace child failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(true)
+}
+
 #[test]
 fn gh33_storage_trace_keeps_legacy_target() -> Result<()> {
+    if run_trace_test_in_fresh_process(
+        "CASS_TEST_GH33_TRACE_CHILD",
+        "raw_mirror::store::tests::capture_tests::gh33_storage_trace_keeps_legacy_target",
+    )? {
+        return Ok(());
+    }
     let temp = tempfile::tempdir()?;
     let data = temp.path().join("data");
     let source = temp.path().join("gh33-session.jsonl");
@@ -56,6 +81,12 @@ fn gh33_storage_trace_keeps_legacy_target() -> Result<()> {
 
 #[test]
 fn gh538_capture_and_link_publication_trace_real_operation_paths() -> Result<()> {
+    if run_trace_test_in_fresh_process(
+        "CASS_TEST_GH538_TRACE_CHILD",
+        "raw_mirror::store::tests::capture_tests::gh538_capture_and_link_publication_trace_real_operation_paths",
+    )? {
+        return Ok(());
+    }
     let temp = tempfile::tempdir()?;
     let data = temp.path().join("data");
     let source = temp.path().join("session.jsonl");

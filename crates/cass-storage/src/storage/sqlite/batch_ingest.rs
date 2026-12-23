@@ -531,19 +531,24 @@ impl FrankenStorage {
 
                 for &(message_id, msg) in &inserted_messages {
                     let role_s = role_str(&msg.role);
+                    let extraction_role = if role_s == "agent" {
+                        "assistant"
+                    } else {
+                        role_s.as_str()
+                    };
                     let mut usage = if historical_raw_json(&msg.extra_json).is_some() {
                         crate::connectors::extract_tokens_for_agent(
                             &conv.agent_slug,
                             &serde_json::Value::Null,
                             &msg.content,
-                            &role_s,
+                            extraction_role,
                         )
                     } else {
                         crate::connectors::extract_tokens_for_agent(
                             &conv.agent_slug,
                             &msg.extra_json,
                             &msg.content,
-                            &role_s,
+                            extraction_role,
                         )
                     };
                     if conv.agent_slug == "codebuff" {

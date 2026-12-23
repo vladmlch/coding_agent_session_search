@@ -526,6 +526,7 @@ END;
 
 -- Durable schema marker read by status/doctor/logical-archive surfaces.
 INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '1');
+INSERT OR REPLACE INTO meta (key, value) VALUES ('token_semantics_version', '2');
 ";
 
 #[cfg(test)]
