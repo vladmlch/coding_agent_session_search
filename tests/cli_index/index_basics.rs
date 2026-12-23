@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn index_help_prints_usage() {
-
     let tmp = TempDir::new().unwrap();
     let mut cmd = base_cmd(tmp.path());
     cmd.args(["index", "--help"]);
