@@ -7,6 +7,15 @@
 #![forbid(unsafe_code)]
 
 fn main() -> std::process::ExitCode {
-    coding_agent_search::ensure_runtime_hooks_registered();
+    cass_model::dependency_pin_correlation::build_metadata::BuildMetadata::register_idempotent(
+        cass_model::dependency_pin_correlation::build_metadata::BuildMetadata {
+            ingest_contract: "viewer-bridge-standalone",
+            ingest_reuse: false,
+            ingest_reuse_blocker: "viewer-bridge-standalone",
+            build_commit: option_env!("CASS_BUILD_COMMIT"),
+            build_commit_date: option_env!("CASS_BUILD_COMMIT_DATE"),
+            git_sha: option_env!("CASS_BUILD_COMMIT"),
+        },
+    );
     cass_viewer_bridge::viewer_bridge::run(std::env::args_os().collect())
 }
