@@ -320,20 +320,8 @@ fn emit_build_commit_metadata(manifest_dir: &Path) {
 
     // Rebuild when HEAD moves or the checked-out branch's ref advances, so a
     // cached build script cannot pin a stale SHA into a fresh binary.
-    let git_dir = manifest_dir.join(".git");
-    if git_dir.exists() {
-        let head = git_dir.join("HEAD");
-        if head.exists() {
-            println!("cargo:rerun-if-changed={}", head.display());
-        }
-        if let Ok(head_contents) = fs::read_to_string(&head)
-            && let Some(reference) = head_contents.trim().strip_prefix("ref: ")
-        {
-            let ref_path = git_dir.join(reference);
-            if ref_path.exists() {
-                println!("cargo:rerun-if-changed={}", ref_path.display());
-            }
-        }
+    for watch_path in source_ingest_contract::resolve_git_watch_paths(manifest_dir) {
+        println!("cargo:rerun-if-changed={}", watch_path.display());
     }
 
     let state = git_state(manifest_dir).ok();
