@@ -7,7 +7,8 @@ license-file = "../../LICENSE"
 publish = false
 
 [features]
-default = []
+default = ["cli"]
+cli = ["dep:clap"]
 test-support = []
 
 [dependencies]
@@ -17,7 +18,7 @@ cass-provenance.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 chrono.workspace = true
-clap.workspace = true
+clap = { workspace = true, optional = true }
 crc32fast.workspace = true
 crossbeam-channel.workspace = true
 dirs.workspace = true

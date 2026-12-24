@@ -8,6 +8,7 @@ use std::path::Path;
 use anyhow::{Result, anyhow, bail, ensure};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+#[cfg(feature = "cli")]
 use clap::ValueEnum;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -19,7 +20,8 @@ const IO_BYTES: usize = 64 * 1024;
 // Aligned base64 blocks: no full decoded BLOB allocation in addition to the row.
 const BLOB_BYTES: usize = IO_BYTES / 4 * 3;
 
-#[derive(Clone, Copy, Debug, ValueEnum)]
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "cli", derive(ValueEnum))]
 pub(super) enum Field {
     Content,
     ExtraJson,

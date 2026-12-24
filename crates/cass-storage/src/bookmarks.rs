@@ -7,6 +7,7 @@ use crate::franken_sync::Connection;
 use crate::franken_sync::compat::{ConnectionExt, OptionalExtension, RowExt, TransactionBehavior};
 use crate::franken_sync::params;
 use anyhow::{Context, Result};
+#[cfg(feature = "cli")]
 use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -429,6 +430,7 @@ const DEFAULT_BOOKMARK_AGENT: &str = "unknown";
 /// The dispatcher only needs to hand this struct to
 /// [`run_bookmarks_command`]; every subcommand resolves its own data
 /// directory and output mode.
+#[cfg(feature = "cli")]
 #[derive(Debug, Clone, Args)]
 pub struct BookmarksArgs {
     /// Bookmark operation to run.
@@ -441,6 +443,7 @@ pub struct BookmarksArgs {
 /// Every variant accepts `--json` (alias `--robot`) for a single machine
 /// readable document on stdout, and `--data-dir` to override where
 /// `bookmarks.db` lives (default: the crate's data directory).
+#[cfg(feature = "cli")]
 #[derive(Debug, Clone, Subcommand)]
 pub enum BookmarksCommand {
     /// Save a bookmark pointing at a source file (optionally a specific line).
@@ -541,6 +544,7 @@ pub enum BookmarksCommand {
     },
 }
 
+#[cfg(feature = "cli")]
 impl BookmarksCommand {
     /// Whether the subcommand was invoked with `--json`/`--robot`.
     pub fn json(&self) -> bool {
@@ -651,6 +655,7 @@ type BookmarkCliResult<T> = std::result::Result<T, BookmarkCliError>;
 /// envelope under `--json`) and surfaced through the exit code rather than
 /// as `Err`, so callers can dispatch this uniformly with the other command
 /// entry points.
+#[cfg(feature = "cli")]
 pub fn run_bookmarks_command(args: BookmarksArgs) -> Result<i32> {
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
@@ -661,6 +666,7 @@ pub fn run_bookmarks_command(args: BookmarksArgs) -> Result<i32> {
 ///
 /// Same contract as [`run_bookmarks_command`]; diagnostics still go to the
 /// real stderr. Exposed so tests and embedders can capture the output.
+#[cfg(feature = "cli")]
 pub fn run_bookmarks_command_to(args: BookmarksArgs, out: &mut dyn Write) -> Result<i32> {
     let json = args.command.json();
     match execute(&args.command, out) {
@@ -672,6 +678,7 @@ pub fn run_bookmarks_command_to(args: BookmarksArgs, out: &mut dyn Write) -> Res
     }
 }
 
+#[cfg(feature = "cli")]
 fn execute(command: &BookmarksCommand, out: &mut dyn Write) -> BookmarkCliResult<i32> {
     let json = command.json();
     let db_path = bookmarks_path_in(&command.resolved_data_dir());
@@ -1253,6 +1260,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "cli")]
     fn command_file_export_cannot_overwrite_its_bookmark_database() -> Result<()> {
         let dir = tempdir()?;
         let database = bookmarks_path_in(dir.path());
@@ -1279,6 +1287,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "cli")]
     fn command_file_export_round_trips_and_refuses_repeated_destination() -> Result<()> {
         let dir = tempdir()?;
         let store = BookmarkStore::open(&bookmarks_path_in(dir.path()))?;

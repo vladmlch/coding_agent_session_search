@@ -8,13 +8,13 @@ publish = false
 
 [features]
 default = []
-test-support = []
+test-support = ["dep:cass-env-test-support"]
 
 [dependencies]
 cass-provenance.workspace = true
 cass-model.workspace = true
 cass-source-policy.workspace = true
-cass-env-test-support.workspace = true
+cass-env-test-support = { workspace = true, optional = true }
 cass-runtime-support.workspace = true
 cass-codex-format.workspace = true
 anyhow.workspace = true
@@ -36,6 +36,7 @@ walkdir.workspace = true
 wait-timeout.workspace = true
 
 [dev-dependencies]
+cass-env-test-support.workspace = true
 serial_test.workspace = true
 zstd.workspace = true
 tracing-subscriber.workspace = true

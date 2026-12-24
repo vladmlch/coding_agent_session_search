@@ -20,8 +20,10 @@ use anyhow::Result;
 use crate::archive_rebuild::ArchiveIndexPlan;
 use cass_storage::franken_sync::FrankenError;
 use cass_storage::storage::run_lock::IndexRunBusy;
+#[cfg(feature = "cli")]
 use clap::{Parser, Subcommand};
 
+#[cfg(feature = "cli")]
 #[derive(Parser)]
 #[command(name = "cass", disable_version_flag = true)]
 struct Cli {
@@ -38,6 +40,7 @@ struct Cli {
     command: Root,
 }
 
+#[cfg(feature = "cli")]
 #[derive(Subcommand)]
 enum Root {
     /// Export, verify or restore a bounded, versioned logical canonical archive.
@@ -47,6 +50,7 @@ enum Root {
     },
 }
 
+#[cfg(feature = "cli")]
 #[derive(Subcommand)]
 enum Operation {
     /// Stream a read-only snapshot to a NEW private JSONL file.
@@ -356,6 +360,7 @@ fn index_rebuild_failure(
 /// adds clap's own `help` subcommand (a duplicate under the main CLI) and
 /// freezes the subtree, so the main CLI's propagated `--robot-format` stays
 /// unbuilt and `cass help archive` panics inside clap.
+#[cfg(feature = "cli")]
 pub fn clap_commands() -> Vec<clap::Command> {
     use clap::CommandFactory;
     let root = Cli::command();
@@ -371,6 +376,7 @@ pub fn clap_commands() -> Vec<clap::Command> {
         .collect()
 }
 
+#[cfg(feature = "cli")]
 pub fn run(args: Vec<String>) -> Result<()> {
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
@@ -549,7 +555,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "cli"))]
 mod tests {
     use super::*;
     use anyhow::anyhow;
