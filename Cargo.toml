@@ -279,6 +279,7 @@ workspace = true
 
 [dependencies.cass-search]
 workspace = true
+features = ["answer-pack"]
 
 [dependencies.cass-pages]
 workspace = true

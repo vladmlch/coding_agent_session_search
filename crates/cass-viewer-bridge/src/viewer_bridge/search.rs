@@ -85,7 +85,7 @@ pub fn engine_filters(filters: &BridgeFilters) -> CassQueryFilters {
             .map_or(CassSourceFilter::All, |id| {
                 // Match the reserved local spelling accepted by CASS lexical
                 // filters; remote source identifiers retain their exact case.
-                let local = cass_connectors::sources::provenance::LOCAL_SOURCE_ID;
+                let local = cass_model::LOCAL_SOURCE_ID;
                 CassSourceFilter::SourceId(if id.eq_ignore_ascii_case(local) {
                     local.to_owned()
                 } else {

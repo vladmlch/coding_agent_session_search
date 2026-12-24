@@ -14,7 +14,7 @@ test-support = []
 cass-model.workspace = true
 cass-connectors.workspace = true
 cass-storage.workspace = true
-cass-search.workspace = true
+cass-search = { workspace = true, features = ["answer-pack"] }
 cass-pages.workspace = true
 cass-export.workspace = true
 cass-indexer.workspace = true

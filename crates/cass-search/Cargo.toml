@@ -13,10 +13,11 @@ test = true
 default = []
 test-support = []
 cass-layer-b-conformance = []
+answer-pack = ["dep:toon"]
 
 [dependencies]
 cass-model.workspace = true
-cass-connectors.workspace = true
+cass-provenance.workspace = true
 cass-storage.workspace = true
 cass-viewer-extensions.workspace = true
 anyhow.workspace = true
@@ -52,7 +53,7 @@ serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-toon.workspace = true
+toon = { workspace = true, optional = true }
 tracing.workspace = true
 unicode-normalization.workspace = true
 walkdir.workspace = true
@@ -61,7 +62,6 @@ xxhash-rust.workspace = true
 [dev-dependencies]
 # Internal context constructors are available only to cass-search test targets.
 asupersync = { workspace = true, features = ["test-internals"] }
-cass-connectors = { workspace = true, features = ["test-support"] }
 cass-env-test-support.workspace = true
 cass-storage = { workspace = true, features = ["test-support"] }
 cass-viewer-extensions = { workspace = true, features = ["test-support"] }

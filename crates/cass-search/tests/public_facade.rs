@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::Result;
-use cass_connectors::sources::SourceFilter;
+use cass_provenance::SourceFilter;
 use cass_model::model::types::Conversation;
 use cass_search::search::query::SearchFilters;
 use cass_viewer_extensions::viewer_extensions::search_regions;

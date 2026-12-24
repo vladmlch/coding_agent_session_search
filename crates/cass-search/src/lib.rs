@@ -2,8 +2,12 @@
 #![cfg_attr(not(test), deny(unsafe_code))]
 
 #[cfg(test)]
-use cass_connectors::connectors;
-use cass_connectors::sources;
+mod connectors {
+    pub use franken_agent_types::{NormalizedConversation, NormalizedMessage, NormalizedSnippet};
+}
+mod sources {
+    pub use cass_provenance as provenance;
+}
 use cass_model::model::paths::{path_identities_match, stored_path_identity_matches};
 #[cfg(test)]
 use cass_model::subsystem_coverage_matrix;

@@ -13,7 +13,6 @@ viewer-test-hooks = ["test-support", "cass-viewer-extensions/viewer-test-hooks"]
 
 [dependencies]
 cass-model.workspace = true
-cass-connectors.workspace = true
 cass-storage.workspace = true
 cass-viewer-extensions.workspace = true
 cass-search.workspace = true
@@ -30,7 +29,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 cass-model = { workspace = true, features = ["test-support"] }
-cass-connectors = { workspace = true, features = ["test-support"] }
 cass-storage = { workspace = true, features = ["test-support"] }
 cass-viewer-extensions = { workspace = true, features = ["test-support"] }
 cass-search = { workspace = true, features = ["test-support"] }
