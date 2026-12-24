@@ -102,36 +102,45 @@ pub fn generation_markers_visible(
     if !structure_present {
         return Ok(false);
     }
-    // The Task-5 region lane is the third marker `complete` must bind: a
-    // receipt over a missing/stale region inventory is divergence the
-    // republish below repairs in the same commit. The marks table only
-    // exists at schema v7+; profiles at v6 return false here too (the
-    // `sqlite_master` probe keeps the check engine-safe), so an upgraded
-    // binary republishes every session once and converges.
-    let marks_table = !db
-        .facts_query_map(
-            "SELECT 1 FROM sqlite_master WHERE type='table' \
-             AND name='viewer_search_region_marks' LIMIT 1",
-            &[],
-            |_| Ok(()),
-        )?
-        .is_empty();
-    if !marks_table {
-        return Ok(false);
+    // The Task-5 region lane is the third marker `complete` must bind when
+    // compiled with the `quill` feature: a receipt over a missing/stale region
+    // inventory is divergence the republish below repairs in the same commit.
+    // Non-Quill builds never publish search regions, so gating this check
+    // under `#[cfg(feature = "quill")]` ensures non-Quill -> non-Quill and
+    // Quill -> non-Quill backfills converge without infinite republishing,
+    // while upgrading from non-Quill -> Quill still detects the missing mark
+    // and republishes once.
+    #[cfg(feature = "quill")]
+    {
+        let marks_table = !db
+            .facts_query_map(
+                "SELECT 1 FROM sqlite_master WHERE type='table' \
+                 AND name='viewer_search_region_marks' LIMIT 1",
+                &[],
+                |_| Ok(()),
+            )?
+            .is_empty();
+        if !marks_table {
+            return Ok(false);
+        }
+        Ok(!db
+            .facts_query_map(
+                "SELECT 1 FROM viewer_search_region_marks \
+                 WHERE conversation_id = ?1 AND source_revision = ?2 \
+                 AND region_version = ?3 LIMIT 1",
+                &[
+                    ParamValue::from(conversation_id),
+                    ParamValue::from(source_revision),
+                    ParamValue::from(crate::viewer_extensions::search_regions::REGION_VERSION),
+                ],
+                |_| Ok(()),
+            )?
+            .is_empty())
     }
-    Ok(!db
-        .facts_query_map(
-            "SELECT 1 FROM viewer_search_region_marks \
-             WHERE conversation_id = ?1 AND source_revision = ?2 \
-             AND region_version = ?3 LIMIT 1",
-            &[
-                ParamValue::from(conversation_id),
-                ParamValue::from(source_revision),
-                ParamValue::from(crate::viewer_extensions::search_regions::REGION_VERSION),
-            ],
-            |_| Ok(()),
-        )?
-        .is_empty())
+    #[cfg(not(feature = "quill"))]
+    {
+        Ok(true)
+    }
 }
 
 /// Deterministic crash injection for the receipt protocol's restart path:
