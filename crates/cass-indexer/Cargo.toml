@@ -12,6 +12,8 @@ test-support = []
 
 [dependencies]
 cass-model.workspace = true
+cass-source-policy.workspace = true
+cass-normalized-bridge.workspace = true
 cass-connectors.workspace = true
 cass-storage.workspace = true
 cass-viewer-extensions.workspace = true

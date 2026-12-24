@@ -185,13 +185,13 @@ mod tests {
 
     fn child(script: &str) -> Child {
         let mut command = Command::new("sh");
-        crate::test_support::sanitize_cass_env(&mut command);
+        crate::test_sanitize_cass_env(&mut command);
         command
             .args(["-c", script])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        crate::sources::configure_child_process_group(&mut command);
+        crate::child_process::configure_child_process_group(&mut command);
         command.spawn().expect("spawn capture child")
     }
 
@@ -306,13 +306,13 @@ mod tests {
     #[test]
     fn closes_owned_stdin_before_waiting_for_eof() {
         let mut command = Command::new("sh");
-        crate::test_support::sanitize_cass_env(&mut command);
+        crate::test_sanitize_cass_env(&mut command);
         command
             .args(["-c", "cat"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        crate::sources::configure_child_process_group(&mut command);
+        crate::child_process::configure_child_process_group(&mut command);
         let mut child = command.spawn().unwrap();
         child
             .stdin

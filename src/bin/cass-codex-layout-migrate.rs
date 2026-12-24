@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Parser;
-use coding_agent_search::storage::codex_layout_migration::{MigrationOptions, migrate};
+use cass_cli::codex_layout_migration::{MigrationOptions, migrate};
 
 #[derive(Parser)]
 #[command(about = "Prove and register a same-source Codex layout migration; dry-run by default")]

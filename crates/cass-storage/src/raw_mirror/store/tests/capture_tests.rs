@@ -6,7 +6,7 @@ fn run_trace_test_in_fresh_process(env_key: &str, test_name: &str) -> Result<boo
         return Ok(false);
     }
     let mut command = std::process::Command::new(std::env::current_exe()?);
-    cass_connectors::test_support::sanitize_cass_env(&mut command);
+    cass_env_test_support::sanitize_cass_env(&mut command);
     let output = command
         .args(["--exact", test_name, "--nocapture"])
         .env(env_key, "1")

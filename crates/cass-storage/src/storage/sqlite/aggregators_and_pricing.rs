@@ -344,7 +344,7 @@ impl TokenStatsAggregator {
         day_id: i64,
         model_family: &str,
         role: &str,
-        usage: &crate::connectors::ExtractedTokenUsage,
+        usage: &franken_agent_token_usage::ExtractedTokenUsage,
         content_chars: i64,
         estimated_cost_usd: f64,
     ) {

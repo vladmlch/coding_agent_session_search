@@ -39,12 +39,12 @@ pub fn diagnostics_connector_paths(
     _home: &std::path::Path,
     _config_dir: &std::path::Path,
 ) -> Vec<(String, PathBuf)> {
-    let opts = franken_agent_detection::AgentDetectOptions {
+    let opts = franken_agent_discovery::AgentDetectOptions {
         include_undetected: true,
         ..Default::default()
     };
     let mut roots: Vec<(String, PathBuf)> =
-        match franken_agent_detection::detect_installed_agents(&opts) {
+        match franken_agent_discovery::detect_installed_agents(&opts) {
             Ok(report) => report
                 .installed_agents
                 .into_iter()

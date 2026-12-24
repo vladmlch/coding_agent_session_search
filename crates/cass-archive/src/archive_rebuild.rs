@@ -13,8 +13,13 @@ use anyhow::{Context, Result, ensure};
 use same_file::Handle;
 use serde::Serialize;
 
-use crate::search::tantivy::expected_index_dir;
-use crate::storage::sqlite::FrankenStorage;
+use cass_storage::storage::sqlite::FrankenStorage;
+
+pub const CASS_SCHEMA_VERSION: &str = "v11-quill";
+
+pub fn expected_index_dir(base: &Path) -> PathBuf {
+    base.join("index").join(CASS_SCHEMA_VERSION)
+}
 
 pub type ArchiveLexicalRepairHook = fn(&Path, &Path) -> Result<usize>;
 

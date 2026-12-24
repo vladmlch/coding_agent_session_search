@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use frankensearch::quill::query::CassQueryFilters;
+use frankensearch_quill::query::CassQueryFilters;
 use serde_json::{Value, json};
 
 use super::deadline::Deadline;

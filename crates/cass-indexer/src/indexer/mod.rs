@@ -107,7 +107,7 @@ pub(in crate::indexer) use cass_connectors::sources::provenance::LOCAL_SOURCE_ID
 pub(in crate::indexer) use cass_connectors::sources::provenance::Origin;
 pub(in crate::indexer) use cass_connectors::sources::provenance::Source;
 pub(in crate::indexer) use cass_connectors::sources::provenance::SourceKind;
-pub(in crate::indexer) use cass_connectors::sources::provenance::path_to_safe_dirname;
+pub(in crate::indexer) use cass_model::path_to_safe_dirname;
 pub(in crate::indexer) use cass_model::model::conversation_packet::CONVERSATION_PACKET_VERSION;
 pub(in crate::indexer) use cass_model::model::conversation_packet::ConversationPacket;
 pub(in crate::indexer) use cass_model::model::conversation_packet::ConversationPacketHashes;

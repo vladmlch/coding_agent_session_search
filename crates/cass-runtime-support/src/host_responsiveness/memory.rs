@@ -78,11 +78,11 @@ pub(super) fn run_bounded_telemetry_probe(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    crate::sources::configure_child_process_group(&mut command);
+    crate::child_process::configure_child_process_group(&mut command);
     let Ok(child) = command.spawn() else {
         return TelemetryProbe::Failed;
     };
-    match crate::sources::wait_for_child_output_with_limit(
+    match crate::child_process::wait_for_child_output_with_limit(
         child,
         timeout,
         Some(OS_TELEMETRY_PROBE_MAX_OUTPUT_BYTES),

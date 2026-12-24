@@ -12,6 +12,10 @@ test-support = []
 
 [dependencies]
 cass-model.workspace = true
+cass-source-policy.workspace = true
+cass-env-test-support.workspace = true
+cass-runtime-support.workspace = true
+cass-codex-format.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 chrono.workspace = true

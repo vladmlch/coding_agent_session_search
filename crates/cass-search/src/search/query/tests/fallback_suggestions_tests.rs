@@ -830,7 +830,7 @@ fn generate_suggestions_includes_recent_alternate_agents() -> Result<()> {
                 extra_json: json!({}),
                 snippets: Vec::new(),
             }],
-            source_id: crate::sources::provenance::LOCAL_SOURCE_ID.to_string(),
+            source_id: cass_model::LOCAL_SOURCE_ID.to_string(),
             origin_host: None,
         };
         storage.insert_conversation_tree(agent_id, Some(workspace_id), &conversation)?;

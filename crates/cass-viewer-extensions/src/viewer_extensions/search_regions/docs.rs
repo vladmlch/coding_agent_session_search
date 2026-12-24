@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result, bail};
-use frankensearch::quill::cass::CassDocument;
+use frankensearch_quill::cass::CassDocument;
 
 use crate::franken_sync::compat::{ParamValue, RowExt};
 use crate::viewer_extensions::facts::FactsDb;
@@ -374,9 +374,9 @@ pub fn region_doc_stage(
         if serde_json::from_str::<Vec<String>>(&pending_json).is_ok_and(|q| !q.is_empty()) {
             docs.iter()
                 .map(|doc| {
-                    frankensearch::quill::cass::cass_document_identity(
+                    frankensearch_quill::cass::cass_document_identity(
                         &doc.source_id,
-                        frankensearch::quill::cass::CassConversationKey {
+                        frankensearch_quill::cass::CassConversationKey {
                             source_path: &doc.source_path,
                             id: doc.conversation_id,
                         },

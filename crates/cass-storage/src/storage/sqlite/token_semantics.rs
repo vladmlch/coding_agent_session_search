@@ -139,7 +139,7 @@ fn extractor_is_token_semantics_v2() -> bool {
                 }
             }
         });
-        crate::connectors::extract_tokens_for_agent("codex", &probe, "probe", "assistant")
+        franken_agent_token_usage::extract_tokens_for_agent("codex", &probe, "probe", "assistant")
             .input_tokens
             == Some(40)
     })
@@ -168,7 +168,7 @@ fn canonicalize_counts(
     legacy_v1_shape: bool,
 ) -> CanonicalTokenCounts {
     let canonical_slug =
-        franken_agent_detection::canonical_connector_slug(agent_slug).unwrap_or(agent_slug);
+        franken_agent_types::canonical_connector_slug(agent_slug).unwrap_or(agent_slug);
     let (cache_read_tokens, cache_creation_tokens) = if canonical_slug == "codex"
         && (cache_read_tokens.is_some() || cache_creation_tokens.is_some())
     {
@@ -226,13 +226,13 @@ fn canonical_counts_for_row(row: &TokenUsageMigrationRow) -> (CanonicalTokenCoun
     } else {
         row.role.as_str()
     };
-    let extracted = crate::connectors::extract_tokens_for_agent(
+    let extracted = franken_agent_token_usage::extract_tokens_for_agent(
         &row.agent_slug,
         &row.extra,
         &row.content,
         extraction_role,
     );
-    let extracted_is_api = extracted.data_source == franken_agent_detection::TokenDataSource::Api
+    let extracted_is_api = extracted.data_source == franken_agent_token_usage::TokenDataSource::Api
         && extracted.has_token_data();
 
     if extracted_is_api {
@@ -352,7 +352,7 @@ fn migrate_token_usage_rows_in_tx(
             let model_info = row
                 .model_name
                 .as_deref()
-                .map(crate::connectors::normalize_model);
+                .map(franken_agent_token_usage::normalize_model);
             let model_family = row
                 .model_family
                 .clone()
@@ -587,7 +587,7 @@ fn rebuild_token_daily_stats_in_tx(tx: &FrankenTransaction<'_>) -> Result<()> {
                 if family != "unknown" {
                     session_model_family.clone_from(&family);
                 }
-                let usage = crate::connectors::ExtractedTokenUsage {
+                let usage = franken_agent_token_usage::ExtractedTokenUsage {
                     model_name: None,
                     provider: None,
                     input_tokens,
@@ -598,7 +598,7 @@ fn rebuild_token_daily_stats_in_tx(tx: &FrankenTransaction<'_>) -> Result<()> {
                     service_tier: None,
                     has_tool_calls: tool_call_count > 0,
                     tool_call_count: u32::try_from(tool_call_count.max(0)).unwrap_or(0),
-                    data_source: franken_agent_detection::TokenDataSource::Api,
+                    data_source: franken_agent_token_usage::TokenDataSource::Api,
                 };
                 agg.record(
                     &agent_slug,

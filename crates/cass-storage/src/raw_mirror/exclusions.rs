@@ -3,7 +3,7 @@
 use std::fmt;
 use std::path::Path;
 
-use crate::connectors::codex::path_policy::ScanExclusions;
+use cass_source_policy::ScanExclusions;
 
 /// Capture was intentionally refused by the operator's scan-path policy.
 /// This error deliberately contains neither source contents nor source paths.

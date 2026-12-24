@@ -31,6 +31,8 @@ mod timeline_json;
 #[doc(hidden)]
 pub mod codex_layout_cli;
 #[doc(hidden)]
+pub mod codex_layout_migration;
+#[doc(hidden)]
 pub mod lexical_quarantine_cli;
 #[doc(hidden)]
 pub mod search_service;
@@ -56,14 +58,12 @@ pub use cass_search::search::quill_bridge::shutdown_thread_local_bridge_runtimes
 /// [`ensure_runtime_hooks_registered_with_metadata`]. Calling this hook more
 /// than once is harmless because the downstream registrations are OnceLocks.
 pub fn ensure_runtime_hooks_registered() {
-    cass_search::search::archive_rebuild::register_archive_lexical_repair_hook(
-        |db_path, data_dir| {
-            cass_indexer::indexer::repair_lexical_index_from_canonical_db_for_search(
-                db_path, data_dir, None,
-            )
-            .map(|outcome| outcome.indexed_docs)
-        },
-    );
+    cass_archive::archive_rebuild::register_archive_lexical_repair_hook(|db_path, data_dir| {
+        cass_indexer::indexer::repair_lexical_index_from_canonical_db_for_search(
+            db_path, data_dir, None,
+        )
+        .map(|outcome| outcome.indexed_docs)
+    });
 }
 
 /// Register root-minted build metadata, then the metadata-free runtime hooks.

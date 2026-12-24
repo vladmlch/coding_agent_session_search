@@ -64,7 +64,7 @@ fn tantivy_search_hydrates_long_content_when_content_field_is_not_stored() -> Re
                 snippets: Vec::new(),
             },
         ],
-        source_id: crate::sources::provenance::LOCAL_SOURCE_ID.to_string(),
+        source_id: cass_model::LOCAL_SOURCE_ID.to_string(),
         origin_host: None,
     };
     storage.insert_conversation_tree(agent_id, Some(workspace_id), &conversation)?;
@@ -1469,7 +1469,7 @@ fn forget_derived_pending_strips_stale_lexical_ghosts_until_marker_clears() -> R
             extra_json: json!({}),
             snippets: Vec::new(),
         }],
-        source_id: crate::sources::provenance::LOCAL_SOURCE_ID.to_string(),
+        source_id: cass_model::LOCAL_SOURCE_ID.to_string(),
         origin_host: None,
     };
     let survivor = make_conversation(

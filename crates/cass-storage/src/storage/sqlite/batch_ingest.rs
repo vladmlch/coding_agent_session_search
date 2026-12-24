@@ -47,7 +47,8 @@ use crate::franken_sync::{
     },
 };
 use crate::model::types::{Conversation, Message};
-use crate::sources::provenance::{LOCAL_SOURCE_ID, Source, SourceKind};
+use crate::sources::provenance::{Source, SourceKind};
+use cass_model::model::origin_identity::LOCAL_SOURCE_ID;
 use anyhow::{Context, Result, bail};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -524,7 +525,7 @@ impl FrankenStorage {
                         .iter()
                         .filter(|m| !inserted_idx.contains(&m.idx))
                     {
-                        let stored_usage = crate::connectors::extract_tokens_for_agent(
+                        let stored_usage = franken_agent_token_usage::extract_tokens_for_agent(
                             &conv.agent_slug,
                             &stored.extra_json,
                             &stored.content,
@@ -546,14 +547,14 @@ impl FrankenStorage {
                         role_s.as_str()
                     };
                     let mut usage = if historical_raw_json(&msg.extra_json).is_some() {
-                        crate::connectors::extract_tokens_for_agent(
+                        franken_agent_token_usage::extract_tokens_for_agent(
                             &conv.agent_slug,
                             &serde_json::Value::Null,
                             &msg.content,
                             extraction_role,
                         )
                     } else {
-                        crate::connectors::extract_tokens_for_agent(
+                        franken_agent_token_usage::extract_tokens_for_agent(
                             &conv.agent_slug,
                             &msg.extra_json,
                             &msg.content,
@@ -581,7 +582,7 @@ impl FrankenStorage {
                     let model_info = usage
                         .model_name
                         .as_deref()
-                        .map(crate::connectors::normalize_model);
+                        .map(franken_agent_token_usage::normalize_model);
 
                     let model_family = model_info
                         .as_ref()

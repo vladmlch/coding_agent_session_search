@@ -69,7 +69,7 @@ fn std_child_environment_is_sanitized_before_fixture_env() {
     command.env("CASS_W33_COMMAND_POISON", "1");
     #[cfg(unix)]
     command.env(non_utf8_cass_key(), "1");
-    cass_connectors::test_support::sanitize_cass_env(&mut command);
+    cass_env_test_support::sanitize_cass_env(&mut command);
     command
         .args([
             "--ignored",

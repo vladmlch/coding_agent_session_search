@@ -217,7 +217,7 @@ impl FrankenStorage {
                         if model_family != "unknown" {
                             session_model_family = Some(model_family.clone());
                         }
-                        let usage = crate::connectors::ExtractedTokenUsage {
+                        let usage = franken_agent_token_usage::ExtractedTokenUsage {
                             model_name: None,
                             provider: None,
                             input_tokens,
@@ -228,7 +228,7 @@ impl FrankenStorage {
                             service_tier: None,
                             has_tool_calls: has_tool_calls != 0,
                             tool_call_count: u32::try_from(tool_call_count.max(0)).unwrap_or(0),
-                            data_source: franken_agent_detection::TokenDataSource::Api,
+                            data_source: franken_agent_token_usage::TokenDataSource::Api,
                         };
                         aggregate.record(
                             &agent_slug,
@@ -1034,7 +1034,7 @@ impl FrankenStorage {
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
                 let extraction_role = if role == "agent" { "assistant" } else { role };
-                let mut usage = crate::connectors::extract_tokens_for_agent(
+                let mut usage = franken_agent_token_usage::extract_tokens_for_agent(
                     agent_slug,
                     &extra,
                     content,
@@ -1050,7 +1050,7 @@ impl FrankenStorage {
                 let model_info = usage
                     .model_name
                     .as_deref()
-                    .map(crate::connectors::normalize_model);
+                    .map(franken_agent_token_usage::normalize_model);
                 let model_family = model_info
                     .as_ref()
                     .map(|i| i.family.clone())

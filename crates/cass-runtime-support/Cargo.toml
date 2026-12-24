@@ -1,0 +1,23 @@
+[package]
+name = "cass-runtime-support"
+version = "0.11.0"
+edition = "2024"
+description = "Shared machine-responsiveness governor and bounded child-process utilities for CASS"
+license-file = "../../LICENSE"
+publish = false
+
+[dependencies]
+cass-model.workspace = true
+dotenvy.workspace = true
+libc.workspace = true
+serde.workspace = true
+tracing.workspace = true
+wait-timeout.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+serial_test.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

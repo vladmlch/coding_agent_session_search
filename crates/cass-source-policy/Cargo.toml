@@ -1,0 +1,16 @@
+[package]
+name = "cass-source-policy"
+version = "0.11.0"
+edition = "2024"
+description = "Provider-free CASS source path exclusion and admission policy"
+license-file = "../../LICENSE"
+publish = false
+
+[dependencies]
+dotenvy.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

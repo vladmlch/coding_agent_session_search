@@ -389,7 +389,7 @@ pub(crate) fn build_doctor_source_inventory_report(
         );
         let origin_kind =
             normalized_provenance_origin_kind(source_id.as_str(), row.origin_kind.as_deref());
-        let is_remote = origin_kind != cass_connectors::sources::provenance::LOCAL_SOURCE_ID;
+        let is_remote = origin_kind != cass_model::LOCAL_SOURCE_ID;
         let local_path_missing = !is_remote
             && source_path
                 .as_deref()

@@ -1,8 +1,8 @@
 use anyhow::Result;
 use std::sync::Arc;
 
+use cass_model::SearchHit;
 use cass_model::model::types::{Conversation, Workspace};
-use cass_search::search::query::SearchHit;
 use cass_storage::franken_sync::compat::{ConnectionExt, RowExt};
 use cass_storage::franken_sync::{FrankenError, Row};
 use cass_storage::storage::sqlite::FrankenStorage;
@@ -137,7 +137,7 @@ fn load_conversation_uncached(
                  ORDER BY CASE WHEN {normalized_origin_kind_sql} = '{local}' THEN 0 ELSE 1 END,
                           c.started_at DESC
                  LIMIT 1",
-                local = cass_connectors::sources::provenance::LOCAL_SOURCE_ID,
+                local = cass_model::model::origin_identity::LOCAL_SOURCE_ID,
             ),
             cass_storage::franken_sync::params![source_path],
         )
@@ -206,7 +206,7 @@ fn cached_conversation_matches_lookup_head(
                  WHERE c.source_path = ?1
                  ORDER BY CASE WHEN {normalized_origin_kind_sql} = '{local}' THEN 0 ELSE 1 END,
                           c.started_at DESC LIMIT 1",
-                local = cass_connectors::sources::provenance::LOCAL_SOURCE_ID,
+                local = cass_model::model::origin_identity::LOCAL_SOURCE_ID,
             ),
             cass_storage::franken_sync::params![source_path],
         )

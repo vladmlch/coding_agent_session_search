@@ -298,7 +298,7 @@ fn bounded_telemetry_probe_kills_a_hung_command_at_its_deadline() {
     let marker = tempfile::tempdir().unwrap();
     let grandchild_pid = marker.path().join("grandchild.pid");
     let mut command = std::process::Command::new("sh");
-    crate::test_support::sanitize_cass_env(&mut command);
+    crate::test_sanitize_cass_env(&mut command);
     // The grandchild inherits the pipes; only a group kill ends it.
     command.args([
         "-c",
@@ -326,7 +326,7 @@ fn bounded_telemetry_probe_kills_a_hung_command_at_its_deadline() {
         // `kill -0` fails once the grandchild is gone (killed and reaped
         // by init after its parent group was SIGKILLed).
         let mut kill_probe = std::process::Command::new("kill");
-        crate::test_support::sanitize_cass_env(&mut kill_probe);
+        crate::test_sanitize_cass_env(&mut kill_probe);
         let alive = kill_probe
             .args(["-0", &pid.to_string()])
             .status()
@@ -348,7 +348,7 @@ fn bounded_telemetry_probe_kills_a_hung_command_at_its_deadline() {
 #[test]
 fn bounded_telemetry_probe_returns_prompt_output() {
     let mut command = std::process::Command::new("sh");
-    crate::test_support::sanitize_cass_env(&mut command);
+    crate::test_sanitize_cass_env(&mut command);
     command.args(["-c", "printf 'phys_footprint: 4096 B\\n'; exit 0"]);
     let outcome = run_bounded_telemetry_probe(command, Duration::from_secs(10));
     assert!(
@@ -362,7 +362,7 @@ fn bounded_telemetry_probe_returns_prompt_output() {
         );
     }
     let mut missing = std::process::Command::new("/nonexistent/cass-telemetry-probe");
-    crate::test_support::sanitize_cass_env(&mut missing);
+    crate::test_sanitize_cass_env(&mut missing);
     assert!(matches!(
         run_bounded_telemetry_probe(missing, Duration::from_secs(10)),
         TelemetryProbe::Failed
@@ -404,7 +404,7 @@ fn footprint_timeout_disables_later_probes() {
     #[cfg(unix)]
     {
         let mut command = std::process::Command::new("sh");
-        crate::test_support::sanitize_cass_env(&mut command);
+        crate::test_sanitize_cass_env(&mut command);
         command.args(["-c", "printf 'phys_footprint: 8192 B\\n'"]);
         assert_eq!(
             phys_footprint_bytes_via_probe(&healthy, || run_bounded_telemetry_probe(

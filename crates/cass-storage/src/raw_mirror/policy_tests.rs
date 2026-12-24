@@ -51,15 +51,15 @@ fn assert_staging_empty(data: &Path) {
 
 fn run_usage_peer(test_name: &str, root_variable: &str, fixture: &Path) -> Result<()> {
     let mut command = std::process::Command::new(std::env::current_exe()?);
-    cass_connectors::test_support::sanitize_cass_env(&mut command);
+    cass_env_test_support::sanitize_cass_env(&mut command);
     command
         .args(["--exact", test_name, "--nocapture"])
         .env(root_variable, fixture)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    crate::sources::configure_child_process_group(&mut command);
-    let output = crate::sources::wait_for_child_output_with_limit(
+    cass_runtime_support::child_process::configure_child_process_group(&mut command);
+    let output = cass_runtime_support::child_process::wait_for_child_output_with_limit(
         command.spawn()?,
         Duration::from_secs(30),
         Some(1024 * 1024),

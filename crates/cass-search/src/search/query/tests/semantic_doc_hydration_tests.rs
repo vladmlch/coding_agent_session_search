@@ -141,7 +141,7 @@ fn cass_layer_b_projection_uses_alias_safe_real_sqlite_identity() -> Result<()> 
                 extra_json: json!({}),
                 snippets: Vec::new(),
             }],
-            source_id: crate::sources::provenance::LOCAL_SOURCE_ID.to_string(),
+            source_id: cass_model::LOCAL_SOURCE_ID.to_string(),
             origin_host: None,
         };
 

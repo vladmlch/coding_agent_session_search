@@ -233,7 +233,7 @@ fn large_codex_session_keeps_full_extras_end_to_end_and_is_not_extra_compacted()
     // Viewer-facts half: the session must not be classified as
     // `extra_compacted`, the text inventory must be complete and the
     // tool call must pair with its recorded result.
-    let packet = cass_connectors::connectors::packet_bridge::conversation_packet_from_normalized(
+    let packet = cass_normalized_bridge::conversation_packet_from_normalized(
         &conv,
         cass_model::model::conversation_packet::ConversationPacketProvenance::local(),
     );

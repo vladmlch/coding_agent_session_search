@@ -2,7 +2,7 @@ use super::*;
 use crate::franken_sync::SqliteValue;
 use crate::franken_sync::compat::{ConnectionExt as FrankenConnectionExt, RowExt as FrankenRowExt};
 use crate::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
-use crate::sources::provenance::LOCAL_SOURCE_ID;
+use cass_model::model::origin_identity::LOCAL_SOURCE_ID;
 use serial_test::serial;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -958,7 +958,7 @@ fn gh497_current_fts_retirement_is_not_rewritten_but_a_stale_one_is() {
         let mut command = std::process::Command::new(
             std::env::current_exe().expect("current library test executable"),
         );
-        cass_connectors::test_support::sanitize_cass_env(&mut command);
+        cass_env_test_support::sanitize_cass_env(&mut command);
         let output = command
             .args(["--exact", &test_name, "--nocapture"])
             .env(CHILD_ENV, "1")
@@ -1071,7 +1071,7 @@ fn fts_shadow_recreation_enforces_bound_with_and_without_retirement_marker() {
         let mut command = std::process::Command::new(
             std::env::current_exe().expect("current library test executable"),
         );
-        cass_connectors::test_support::sanitize_cass_env(&mut command);
+        cass_env_test_support::sanitize_cass_env(&mut command);
         let output = command
             .args([
                 "--exact",

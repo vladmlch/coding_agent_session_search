@@ -154,4 +154,6 @@ allow-git = [
     "https://github.com/Dicklesworthstone/franken_agent_detection",
     "https://github.com/Dicklesworthstone/asupersync",
     "https://github.com/Dicklesworthstone/toon",
+    "https://github.com/vladmlch/frankensearch",
+    "https://github.com/vladmlch/franken_agent_detection",
 ]

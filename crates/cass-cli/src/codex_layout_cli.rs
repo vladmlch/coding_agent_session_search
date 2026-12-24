@@ -5,7 +5,7 @@
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-use crate::storage::codex_layout_migration::{MigrationOptions, MigrationReport, migrate};
+use crate::codex_layout_migration::{MigrationOptions, MigrationReport, migrate};
 use crate::{CliError, CliResult};
 use clap::{Args, CommandFactory, Parser, Subcommand};
 

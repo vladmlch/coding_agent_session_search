@@ -450,7 +450,7 @@ fn pack_trust_source_kind(
     use crate::search::trust_scoring::SourceTrustKind;
     if matches!(readiness, PackSourceReadiness::Unavailable) {
         SourceTrustKind::ArchiveOnly
-    } else if origin_kind.eq_ignore_ascii_case(crate::sources::provenance::LOCAL_SOURCE_ID) {
+    } else if origin_kind.eq_ignore_ascii_case(cass_model::LOCAL_SOURCE_ID) {
         SourceTrustKind::LocalPresent
     } else {
         SourceTrustKind::RemoteMirror

@@ -845,7 +845,7 @@ if sys.argv[2] == 'writer':
                 fs::create_dir(&case_dir).unwrap();
                 let path = case_dir.join("archive.db");
                 let mut fixture_command = Command::new("python3");
-                cass_connectors::test_support::sanitize_cass_env(&mut fixture_command);
+                cass_env_test_support::sanitize_cass_env(&mut fixture_command);
                 let mut fixture = Fixture(
                     fixture_command
                         .args(["-c", script])
@@ -880,7 +880,7 @@ except BlockingIOError:
 sys.exit('stock writer does not own WAL_WRITE_LOCK')
 "#;
                     let mut probe_command = Command::new("python3");
-                    cass_connectors::test_support::sanitize_cass_env(&mut probe_command);
+                    cass_env_test_support::sanitize_cass_env(&mut probe_command);
                     let probe_output = probe_command
                         .args(["-c", probe])
                         .arg(database_sidecar_path(&path, "-shm"))
@@ -1186,7 +1186,7 @@ fn schema_version_returns_current() {
 #[test]
 fn legacy_fts_config_shadow_fixture_open_insert_and_read_without_missing_index() {
     use crate::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
-    use crate::sources::provenance::LOCAL_SOURCE_ID;
+    use cass_model::model::origin_identity::LOCAL_SOURCE_ID;
     use crate::storage::sqlite::SchemaRebuildRequired;
 
     let fixture_db = crate::subsystem_coverage_matrix::workspace_paths::workspace_root()

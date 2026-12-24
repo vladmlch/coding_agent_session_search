@@ -313,9 +313,9 @@ fn live_region_doc_bound_without_marks_table_is_zero() -> Result<()> {
 
 fn fixture_doc_identity(conversation_id: i64, slot: i64) -> String {
     let source_path = format!("/fixture/{conversation_id}.jsonl");
-    frankensearch::quill::cass::cass_document_identity(
+    frankensearch_quill::cass::cass_document_identity(
         "local",
-        frankensearch::quill::cass::CassConversationKey {
+        frankensearch_quill::cass::CassConversationKey {
             source_path: &source_path,
             id: Some(conversation_id),
         },

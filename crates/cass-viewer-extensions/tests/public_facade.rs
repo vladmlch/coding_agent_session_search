@@ -17,7 +17,7 @@ struct RecordingSink {
 impl search_regions::RegionDocSink for RecordingSink {
     fn upsert_cass_documents(
         &mut self,
-        documents: &[frankensearch::quill::cass::CassDocument],
+        documents: &[frankensearch_quill::cass::CassDocument],
     ) -> Result<()> {
         self.batches += 1;
         self.docs += documents.len();

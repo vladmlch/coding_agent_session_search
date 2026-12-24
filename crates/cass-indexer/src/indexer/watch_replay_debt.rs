@@ -313,7 +313,7 @@ pub(in crate::indexer) fn recover_absent_watch_roots(
     if roots.is_empty() || !opts.watch {
         return Ok(outcome);
     }
-    cass_connectors::connectors::codex::path_policy::ScanExclusions::from_env().validate()?;
+    cass_source_policy::ScanExclusions::from_env().validate()?;
     if scan_path_exclusions_active()
         || skip_subagents_active()
         || !WorkspaceExclusions::from_env()?.patterns.is_empty()

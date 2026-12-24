@@ -1,0 +1,17 @@
+[package]
+name = "cass-normalized-bridge"
+version = "0.11.0"
+edition = "2024"
+description = "Minimal bridge converting normalized conversations into ConversationPacket values"
+license-file = "../../LICENSE"
+publish = false
+
+[dependencies]
+cass-model.workspace = true
+franken-agent-types = { workspace = true, features = ["normalized"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

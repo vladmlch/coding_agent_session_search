@@ -480,7 +480,7 @@ pub(crate) fn doctor_raw_mirror_backfill_candidate_receipt(
     );
     let origin_kind =
         normalized_provenance_origin_kind(source_id.as_str(), candidate.origin_kind.as_deref());
-    let is_remote = origin_kind != cass_connectors::sources::provenance::LOCAL_SOURCE_ID;
+    let is_remote = origin_kind != cass_model::LOCAL_SOURCE_ID;
     let source_path = doctor_normalized_source_path(candidate.source_path.as_deref());
     let mut receipt = doctor_raw_mirror_backfill_receipt_base(
         data_dir,

@@ -44,7 +44,7 @@ pub(in crate::search::query) fn normalized_search_source_id_sql_expr(
             WHEN TRIM(COALESCE({origin_host_column}, '')) != '' THEN TRIM(COALESCE({origin_host_column}, '')) \
             ELSE '{local}' \
          END",
-        local = crate::sources::provenance::LOCAL_SOURCE_ID,
+        local = cass_model::LOCAL_SOURCE_ID,
     )
 }
 
@@ -68,14 +68,14 @@ pub(in crate::search::query) fn normalized_search_origin_kind_sql_expr(
             WHEN TRIM(COALESCE({origin_host_column}, '')) != '' THEN 'remote' \
             ELSE '{local}' \
          END",
-        local = crate::sources::provenance::LOCAL_SOURCE_ID,
+        local = cass_model::LOCAL_SOURCE_ID,
     )
 }
 
 pub(in crate::search::query) fn normalize_search_source_filter_value(source_id: &str) -> String {
     let trimmed = source_id.trim();
-    if trimmed.eq_ignore_ascii_case(crate::sources::provenance::LOCAL_SOURCE_ID) {
-        crate::sources::provenance::LOCAL_SOURCE_ID.to_string()
+    if trimmed.eq_ignore_ascii_case(cass_model::LOCAL_SOURCE_ID) {
+        cass_model::LOCAL_SOURCE_ID.to_string()
     } else {
         trimmed.to_string()
     }
@@ -88,8 +88,8 @@ pub(in crate::search::query) fn normalized_search_hit_source_id_parts(
 ) -> String {
     let trimmed_source_id = source_id.trim();
     if !trimmed_source_id.is_empty() {
-        if trimmed_source_id.eq_ignore_ascii_case(crate::sources::provenance::LOCAL_SOURCE_ID) {
-            return crate::sources::provenance::LOCAL_SOURCE_ID.to_string();
+        if trimmed_source_id.eq_ignore_ascii_case(cass_model::LOCAL_SOURCE_ID) {
+            return cass_model::LOCAL_SOURCE_ID.to_string();
         }
         return trimmed_source_id.to_string();
     }
@@ -105,7 +105,7 @@ pub(in crate::search::query) fn normalized_search_hit_source_id_parts(
         return origin_host.to_string();
     }
 
-    crate::sources::provenance::LOCAL_SOURCE_ID.to_string()
+    cass_model::LOCAL_SOURCE_ID.to_string()
 }
 
 pub(in crate::search::query) fn normalized_search_hit_origin_kind(
@@ -114,7 +114,7 @@ pub(in crate::search::query) fn normalized_search_hit_origin_kind(
 ) -> String {
     if let Some(kind) = origin_kind.map(str::trim).filter(|value| !value.is_empty()) {
         if kind.eq_ignore_ascii_case("local") {
-            return crate::sources::provenance::LOCAL_SOURCE_ID.to_string();
+            return cass_model::LOCAL_SOURCE_ID.to_string();
         }
         if kind.eq_ignore_ascii_case("ssh") || kind.eq_ignore_ascii_case("remote") {
             return "remote".to_string();
@@ -122,8 +122,8 @@ pub(in crate::search::query) fn normalized_search_hit_origin_kind(
         return kind.to_ascii_lowercase();
     }
 
-    if source_id == crate::sources::provenance::LOCAL_SOURCE_ID {
-        crate::sources::provenance::LOCAL_SOURCE_ID.to_string()
+    if source_id == cass_model::LOCAL_SOURCE_ID {
+        cass_model::LOCAL_SOURCE_ID.to_string()
     } else {
         "remote".to_string()
     }
@@ -227,29 +227,7 @@ pub(in crate::search::query) struct FusedHit {
     pub(in crate::search::query) hit: SearchHit,
 }
 
-/// Whitespace-invariant content hash used for search-hit dedup.
-///
-/// Uses xxhash3-64 (via `xxhash-rust`) for ~4-10x throughput over the prior
-/// hand-rolled FNV-1a byte loop on the 1-2 KB tool-output bodies that
-/// dominate the corpus. The hash value is in-memory only (dedup keys), never
-/// persisted, so switching algorithms requires no migration. The canonical
-/// byte stream fed to the hasher is: each whitespace-separated token
-/// followed by a single 0x20 space between tokens — identical tokenization
-/// rules as the former FNV implementation, so dedup semantics are preserved.
-#[doc(hidden)]
-pub fn stable_content_hash(content: &str) -> u64 {
-    use xxhash_rust::xxh3::Xxh3;
-    let mut hasher = Xxh3::new();
-    let mut first = true;
-    for token in content.split_whitespace() {
-        if !first {
-            hasher.update(b" ");
-        }
-        hasher.update(token.as_bytes());
-        first = false;
-    }
-    hasher.digest()
-}
+pub use cass_model::stable_content_hash;
 
 pub(in crate::search::query) fn stable_hit_hash(
     content: &str,

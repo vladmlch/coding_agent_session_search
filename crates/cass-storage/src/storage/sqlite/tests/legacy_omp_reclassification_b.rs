@@ -1,7 +1,7 @@
 use super::*;
 use crate::franken_sync::compat::{ConnectionExt as FrankenConnectionExt, RowExt as FrankenRowExt};
 use crate::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
-use crate::sources::provenance::LOCAL_SOURCE_ID;
+use cass_model::model::origin_identity::LOCAL_SOURCE_ID;
 use serial_test::serial;
 use std::path::PathBuf;
 use tempfile::TempDir;
@@ -341,7 +341,7 @@ fn legacy_remote_omp_reclassification_rejects_non_mirror_lookalikes() -> anyhow:
         fparams![PREVIOUS_LEGACY_OMP_RECLASSIFICATION_META_KEY],
     )?;
 
-    let safe_name = crate::sources::provenance::path_to_safe_dirname("~/.omp/agent/sessions");
+    let safe_name = cass_model::path_to_safe_dirname("~/.omp/agent/sessions");
     let remote_external_id = "-projects-cass/remote-legacy-omp";
     let mut remote = Conversation {
         id: None,

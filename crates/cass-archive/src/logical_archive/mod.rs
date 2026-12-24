@@ -17,7 +17,7 @@ mod reimport;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use cass_search::search::archive_rebuild::ArchiveIndexPlan;
+use crate::archive_rebuild::ArchiveIndexPlan;
 use cass_storage::franken_sync::FrankenError;
 use cass_storage::storage::run_lock::IndexRunBusy;
 use clap::{Parser, Subcommand};

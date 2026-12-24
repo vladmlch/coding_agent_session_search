@@ -72,14 +72,15 @@ const CONTRACTS: &[DependencyContract] = &[
         dep_key: "franken-agent-detection",
         crate_package_name: "franken-agent-detection",
         manifest_package_field: None,
-        // Fork pin on vladmlch/franken_agent_detection (branch release/wave-e
-        // at a60d0f126037): the rusqlite migration and Wave-D scan-failure
-        // closure, plus canonical token extraction for token_semantics_version=2
-        // (uncached input tokens and reasoning-inclusive output tokens).
+        // Fork pin on vladmlch/franken_agent_detection (branch decomp/wave-f
+        // at 9ff154cc62cc): the rusqlite migration, Wave-D scan-failure
+        // closure, canonical token extraction for token_semantics_version=2
+        // (uncached input tokens and reasoning-inclusive output tokens), and
+        // Wave 1 workspace crate extraction.
         // See that repo's LOCAL_FIXES.md. Return to the upstream URL/rev once
         // upstream carries every row there.
         expected_git: "https://github.com/vladmlch/franken_agent_detection",
-        expected_rev: "a60d0f126037230a649c7d7ee923d1c42954a270",
+        expected_rev: "9ff154cc62cc0d87217374791185e602a6eed0ba",
         expected_version: "0.3.11",
         // Match the always-on SQLite transcript readers in Cargo.toml. Their
         // features are required even for --no-default-features CASS builds.
@@ -139,7 +140,7 @@ const CONTRACTS: &[DependencyContract] = &[
         // resolves from this one repository revision so Cargo cannot split
         // sibling crates between Git and crates.io identities.
         expected_git: "https://github.com/vladmlch/frankensearch",
-        expected_rev: "4abd2531077970e2582d0cbbecddcd47fbee9aca",
+        expected_rev: "6836a9486d2e6def27f6839722d432ccaaab5055",
         expected_version: "0.7.1",
         // cass #308: the ort/ONNX `fastembed` stack was removed; semantic
         // embedding + reranking are now pure-Rust via frankensearch's `native`
@@ -387,7 +388,7 @@ fn validate_quill_source_pin(manifest_dir: &Path, manifest: &Value, packaged_man
     // contract: no per-crate `[patch.crates-io]` redirect remains, and the
     // lockfile must contain exactly one resolution for each family package.
     const EXPECTED_FORK_GIT: &str = "https://github.com/vladmlch/frankensearch";
-    const EXPECTED_FORK_REV: &str = "4abd2531077970e2582d0cbbecddcd47fbee9aca";
+    const EXPECTED_FORK_REV: &str = "6836a9486d2e6def27f6839722d432ccaaab5055";
     const EXPECTED_VERSION: &str = "0.4.1";
     // A full-sha `rev = "<sha>"` git source serializes in Cargo.lock as
     // `git+<url>?rev=<sha>#<sha>`; with a full-sha rev the resolved

@@ -1280,19 +1280,19 @@ fn cargo_manifest_and_lockfile_carry_no_remote_deps() {
     report(&violations, "cargo-remote-deps");
 
     // Prove the only `url` consumer in the lockfile is
-    // franken-agent-detection.
+    // franken-agent-detection or another franken-agent-* family package.
     if banned_name_re("url").is_match(&lock) {
         let fad_re = Regex::new(
-            r#"(?ms)^\[\[package\]\]\nname = "franken-agent-detection".*?^dependencies = \[(.*?)\]"#,
+            r#"(?ms)^\[\[package\]\]\nname = "franken-agent-[^"]+".*?^dependencies = \[(.*?)\]"#,
         )
         .unwrap();
-        let fad_deps = fad_re
-            .captures(&lock)
-            .and_then(|c| c.get(1).map(|m| m.as_str().to_string()))
-            .unwrap_or_default();
+        let has_fad_url_dep = fad_re
+            .captures_iter(&lock)
+            .filter_map(|c| c.get(1))
+            .any(|m| m.as_str().contains("\"url\""));
         assert!(
-            fad_deps.contains("\"url\""),
-            "audit: `url` is locked but not a franken-agent-detection dep — \
+            has_fad_url_dep,
+            "audit: `url` is locked but not a franken-agent-* dep — \
              find what reintroduced it"
         );
     }

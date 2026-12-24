@@ -12,7 +12,6 @@ test-support = []
 
 [dependencies]
 cass-storage.workspace = true
-cass-search.workspace = true
 anyhow.workspace = true
 base64.workspace = true
 chrono.workspace = true
@@ -20,6 +19,7 @@ clap.workspace = true
 hex.workspace = true
 libc.workspace = true
 rusqlite.workspace = true
+same-file.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -29,7 +29,6 @@ thiserror.workspace = true
 [dev-dependencies]
 cass-model = { workspace = true, features = ["test-support"] }
 cass-storage = { workspace = true, features = ["test-support"] }
-cass-search = { workspace = true, features = ["test-support"] }
 dotenvy.workspace = true
 
 [lints]

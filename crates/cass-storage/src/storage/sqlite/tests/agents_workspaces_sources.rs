@@ -1,7 +1,8 @@
 use super::*;
 use crate::franken_sync::compat::{ConnectionExt as FrankenConnectionExt, RowExt as FrankenRowExt};
 use crate::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
-use crate::sources::provenance::{LOCAL_SOURCE_ID, Source, SourceKind};
+use crate::sources::provenance::{Source, SourceKind};
+use cass_model::model::origin_identity::LOCAL_SOURCE_ID;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 

@@ -8,18 +8,18 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
-use super::sqlite::SqliteStorage;
-use crate::connectors::codex::CodexConnector;
-use crate::connectors::codex::layout_identity::{
+use cass_connectors::connectors::codex::CodexConnector;
+use cass_connectors::connectors::codex::layout_identity::{
     LayoutPair, Receipt, ReceiptLock, Snapshot, read_snapshot, receipt_path,
 };
-use crate::connectors::{
+use cass_connectors::connectors::{
     Connector, NormalizedConversation, NormalizedMessage, ScanContext, ScanRoot,
 };
-use crate::franken_sync::compat::{ConnectionExt, RowExt};
-use crate::franken_sync::{Connection, params};
-use crate::model::types::{Message, MessageRole};
-use crate::sources::config::SourcesConfig;
+use cass_connectors::sources::config::SourcesConfig;
+use cass_model::model::types::{Message, MessageRole};
+use cass_storage::franken_sync::compat::{ConnectionExt, RowExt};
+use cass_storage::franken_sync::{Connection, params};
+use cass_storage::storage::sqlite::SqliteStorage;
 
 #[derive(Debug)]
 pub struct MigrationOptions {

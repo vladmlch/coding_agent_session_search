@@ -433,7 +433,7 @@ pub fn extract_text_content(msg: &Value) -> String {
         if let Some(result) = flatten_pi_family_text_content(content) {
             return Some(result);
         }
-        let result = cass_connectors::connectors::flatten_content(content);
+        let result = cass_model::flatten_content(content);
         if result.is_empty() {
             None
         } else {

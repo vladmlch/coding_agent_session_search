@@ -38,8 +38,8 @@ pub fn canonical_followup_source_id(source_id: Option<&str>) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.eq_ignore_ascii_case(cass_connectors::sources::provenance::LOCAL_SOURCE_ID) {
-        Some(cass_connectors::sources::provenance::LOCAL_SOURCE_ID.to_string())
+    if trimmed.eq_ignore_ascii_case(cass_model::LOCAL_SOURCE_ID) {
+        Some(cass_model::LOCAL_SOURCE_ID.to_string())
     } else {
         Some(trimmed.to_string())
     }
@@ -48,7 +48,7 @@ pub fn canonical_followup_source_id(source_id: Option<&str>) -> Option<String> {
 #[doc(hidden)]
 pub fn followup_source_is_local(source_id: Option<&str>) -> bool {
     canonical_followup_source_id(source_id).as_deref()
-        == Some(cass_connectors::sources::provenance::LOCAL_SOURCE_ID)
+        == Some(cass_model::LOCAL_SOURCE_ID)
 }
 
 #[doc(hidden)]
@@ -79,7 +79,7 @@ pub fn normalized_provenance_source_id(
         return "remote".to_string();
     }
 
-    cass_connectors::sources::provenance::LOCAL_SOURCE_ID.to_string()
+    cass_model::LOCAL_SOURCE_ID.to_string()
 }
 
 #[doc(hidden)]
@@ -89,7 +89,7 @@ pub fn normalized_provenance_origin_kind(
 ) -> String {
     if let Some(kind) = origin_kind.map(str::trim).filter(|value| !value.is_empty()) {
         if kind.eq_ignore_ascii_case("local") {
-            return cass_connectors::sources::provenance::LOCAL_SOURCE_ID.to_string();
+            return cass_model::LOCAL_SOURCE_ID.to_string();
         }
         if kind.eq_ignore_ascii_case("ssh") || kind.eq_ignore_ascii_case("remote") {
             return "remote".to_string();
@@ -98,7 +98,7 @@ pub fn normalized_provenance_origin_kind(
     }
 
     if followup_source_is_local(Some(normalized_source_id)) {
-        cass_connectors::sources::provenance::LOCAL_SOURCE_ID.to_string()
+        cass_model::LOCAL_SOURCE_ID.to_string()
     } else {
         "remote".to_string()
     }

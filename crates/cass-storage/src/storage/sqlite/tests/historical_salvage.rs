@@ -3,7 +3,7 @@ use crate::franken_sync::{
     Connection as FrankenConnection,
     compat::{ConnectionExt as FrankenConnectionExt, RowExt as FrankenRowExt},
 };
-use crate::sources::provenance::LOCAL_SOURCE_ID;
+use cass_model::model::origin_identity::LOCAL_SOURCE_ID;
 use serial_test::serial;
 use std::fs;
 use std::path::PathBuf;

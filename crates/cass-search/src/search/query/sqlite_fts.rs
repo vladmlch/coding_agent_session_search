@@ -431,8 +431,8 @@ impl SearchClient {
             SourceFilter::All => true,
             // Kind, not id: a named local-kind source (backup root,
             // chatgpt-import) is local too (bead 5bf29).
-            SourceFilter::Local => hit.origin_kind == crate::sources::provenance::LOCAL_SOURCE_ID,
-            SourceFilter::Remote => hit.origin_kind != crate::sources::provenance::LOCAL_SOURCE_ID,
+            SourceFilter::Local => hit.origin_kind == cass_model::LOCAL_SOURCE_ID,
+            SourceFilter::Remote => hit.origin_kind != cass_model::LOCAL_SOURCE_ID,
             SourceFilter::SourceId(id) => {
                 let normalized = normalize_search_source_filter_value(id);
                 matches!(
@@ -1065,11 +1065,11 @@ impl SearchClient {
             SourceFilter::All => {}
             SourceFilter::Local => sql.push_str(&format!(
                 " AND {origin_kind_sql} = '{local}'",
-                local = crate::sources::provenance::LOCAL_SOURCE_ID,
+                local = cass_model::LOCAL_SOURCE_ID,
             )),
             SourceFilter::Remote => sql.push_str(&format!(
                 " AND {origin_kind_sql} != '{local}'",
-                local = crate::sources::provenance::LOCAL_SOURCE_ID,
+                local = cass_model::LOCAL_SOURCE_ID,
             )),
             SourceFilter::SourceId(id) => {
                 sql.push_str(&format!(" AND {normalized_source_sql} = ?"));

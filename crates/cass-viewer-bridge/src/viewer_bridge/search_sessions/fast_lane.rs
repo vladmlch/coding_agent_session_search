@@ -34,7 +34,7 @@ pub(super) type FastClaim = (String, (String, bool));
 fn enumerate_literal(
     readers: &ReaderSet,
     literal_text: &str,
-    filters: &frankensearch::quill::query::CassQueryFilters,
+    filters: &frankensearch_quill::query::CassQueryFilters,
     deadline: &Deadline,
 ) -> Result<(LiteralHits, Vec<String>)> {
     let mut hits: LiteralHits = HashMap::new();
@@ -204,7 +204,7 @@ pub(super) fn classify_fast_shape(
 pub(super) fn enumerate_session_doc_hits(
     readers: &ReaderSet,
     literal: (&str, bool),
-    filters: &frankensearch::quill::query::CassQueryFilters,
+    filters: &frankensearch_quill::query::CassQueryFilters,
     deadline: &Deadline,
 ) -> Result<HashMap<i64, f32>> {
     let text = literal_query_text(literal.0, literal.1);
@@ -288,7 +288,7 @@ pub(super) type WitnessGates = [HashMap<String, Option<HashMap<i64, HashSet<i64>
 pub(super) fn enumerate_witness_gate(
     readers: &ReaderSet,
     literal: (&str, bool),
-    filters: &frankensearch::quill::query::CassQueryFilters,
+    filters: &frankensearch_quill::query::CassQueryFilters,
     deadline: &Deadline,
 ) -> Result<Option<HashMap<i64, HashSet<i64>>>> {
     let text = literal_query_text(literal.0, literal.1);
@@ -347,7 +347,7 @@ pub(super) struct LegacyLiteralEvidence {
 pub(super) fn legacy_literal_evidence(
     readers: &ReaderSet,
     plan: &Plan,
-    engine_filters: &frankensearch::quill::query::CassQueryFilters,
+    engine_filters: &frankensearch_quill::query::CassQueryFilters,
     deadline: &Deadline,
 ) -> Result<LegacyLiteralEvidence> {
     let mut scores: HashMap<(String, bool), LiteralHits> = HashMap::new();

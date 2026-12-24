@@ -26,8 +26,12 @@ chrono.workspace = true
 clap.workspace = true
 crc32fast.workspace = true
 crossbeam-channel.workspace = true
+cass-codex-format.workspace = true
+cass-runtime-support.workspace = true
+cass-normalized-bridge.workspace = true
 dotenvy.workspace = true
-franken-agent-detection.workspace = true
+franken-agent-sqlite.workspace = true
+franken-agent-types = { workspace = true, features = ["normalized"] }
 frankensearch.workspace = true
 fs2.workspace = true
 half.workspace = true
@@ -58,6 +62,7 @@ xxhash-rust.workspace = true
 # Internal context constructors are available only to cass-search test targets.
 asupersync = { workspace = true, features = ["test-internals"] }
 cass-connectors = { workspace = true, features = ["test-support"] }
+cass-env-test-support.workspace = true
 cass-storage = { workspace = true, features = ["test-support"] }
 cass-viewer-extensions = { workspace = true, features = ["test-support"] }
 proptest.workspace = true

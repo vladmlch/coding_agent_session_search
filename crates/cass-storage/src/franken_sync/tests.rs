@@ -529,7 +529,7 @@ fn file_identity_detects_rename_and_preserves_writer_lock() {
 
     let probe_child = |db_path: &std::path::Path| -> String {
         let mut command = std::process::Command::new(std::env::current_exe().expect("current_exe"));
-        cass_connectors::test_support::sanitize_cass_env(&mut command);
+        cass_env_test_support::sanitize_cass_env(&mut command);
         let output = command
             .args(["--exact", TEST_NAME, "--test-threads=1", "--nocapture"])
             .env(CHILD_ENV, db_path)
@@ -914,7 +914,7 @@ fn p0_8_stamp_probe_preserves_live_writer_posix_locks() {
 
     let probe_child = |db_path: &std::path::Path| -> String {
         let mut command = std::process::Command::new(std::env::current_exe().expect("current_exe"));
-        cass_connectors::test_support::sanitize_cass_env(&mut command);
+        cass_env_test_support::sanitize_cass_env(&mut command);
         let output = command
             .args(["--exact", TEST_NAME, "--test-threads=1", "--nocapture"])
             .env(CHILD_ENV, db_path)

@@ -391,27 +391,28 @@ fsqlite family guard is removed; the quill source-pin guard and the
 per-dependency manifest contracts (now including a StrictOptIn rusqlite
 contract) remain.
 
-Dependency update (2026-12-23, owner decision): the Wave E release line
-moves both ecosystem git pins to the published `release/wave-e` revisions.
-FAD moves to git rev `a60d0f126037230a649c7d7ee923d1c42954a270`
-of `https://github.com/vladmlch/franken_agent_detection`: the rusqlite
-migration, Wave-D scan-failure closure, and canonical token extraction
-for `token_semantics_version=2` (uncached input tokens and
-reasoning-inclusive output tokens). frankensearch moves from the
-crates.io facade plus quill-only patch redirect to a direct
-whole-repository pin at git rev
-`4abd2531077970e2582d0cbbecddcd47fbee9aca` of
-`https://github.com/vladmlch/frankensearch`: all eight `frankensearch*`
-packages resolve exactly once from that revision, the root and fuzz
-`[patch.crates-io]` tables carry zero frankensearch-family redirects,
-and `build.rs` enforces the single-resolution lockfile contract.
+Dependency update (2026-12-23, Wave F): both ecosystem git pins move to
+the pushed `decomp/wave-f` revisions. FAD moves to git rev
+`9ff154cc62cc0d87217374791185e602a6eed0ba` of
+`https://github.com/vladmlch/franken_agent_detection`: the rusqlite
+migration, Wave-D scan-failure closure, canonical token extraction for
+`token_semantics_version=2` (uncached input tokens and reasoning-inclusive
+output tokens), and Wave 1 extracted workspace crates (`franken-agent-types`,
+`franken-agent-discovery`, `franken-agent-scan-core`,
+`franken-agent-token-usage`, `franken-agent-sqlite`). frankensearch moves to
+git rev `6836a9486d2e6def27f6839722d432ccaaab5055` of
+`https://github.com/vladmlch/frankensearch`: all nine `frankensearch*`
+packages resolve exactly once from that revision (including
+`frankensearch-quill =0.4.1`), the root and fuzz `[patch.crates-io]` tables
+carry zero frankensearch-family redirects, and `build.rs` enforces the
+single-resolution lockfile contract.
 
 | Dependency | Pinned source |
 |------------|-----------------|
 | `rusqlite` | crates.io `=0.40.2` (features `bundled` + `modern_sqlite`; `bundled` compiles the SQLite C amalgamation into the binary — the sole SQLite engine after the rusqlite migration. cass and franken-agent-detection's SQLite connectors both resolve the same `=0.40.2` release through feature unification, so `Cargo.lock` carries exactly one rusqlite and no fsqlite package; `build.rs` enforces the exact version and feature set) |
-| `franken-agent-detection` | `=0.3.11` at git rev `a60d0f126037230a649c7d7ee923d1c42954a270` of the owner's fork `https://github.com/vladmlch/franken_agent_detection` (branch `release/wave-e`; rusqlite migration, Wave-D scan-failure closure, and canonical token extraction for `token_semantics_version=2`: uncached input tokens and reasoning-inclusive output tokens), features `connectors`, `cursor`, `chatgpt`, `opencode`, `devin`, `codex-zstd`, `qoder-sqlite` |
+| `franken-agent-detection` | `=0.3.11` at git rev `9ff154cc62cc0d87217374791185e602a6eed0ba` of the owner's fork `https://github.com/vladmlch/franken_agent_detection` (branch `decomp/wave-f`; rusqlite migration, Wave-D scan-failure closure, canonical token extraction for `token_semantics_version=2`: uncached input tokens and reasoning-inclusive output tokens, and Wave 1 extracted workspace crates `franken-agent-types`, `franken-agent-discovery`, `franken-agent-scan-core`, `franken-agent-token-usage`, `franken-agent-sqlite`), features `connectors`, `cursor`, `chatgpt`, `opencode`, `devin`, `codex-zstd`, `qoder-sqlite` |
 | `asupersync` | crates.io `=0.5.0` (the shared async runtime line for cass, FAD and frankensearch) |
-| `frankensearch` | git rev `4abd2531077970e2582d0cbbecddcd47fbee9aca` of the owner's fork `https://github.com/vladmlch/frankensearch` (branch `release/wave-e`, whole-repository pin; facade version `0.7.1`; all eight `frankensearch*` packages resolve exactly once from this revision: core/embed/fusion/index/lexical `0.4.0`, quill `0.4.1`, rerank `0.5.0`; root and fuzz `[patch.crates-io]` carry zero family redirects), `frankenhnsw 0.3.5` and the `frankentorch-*` family as registry transitive dependencies; features `hash`, `cass-compat`, `quill`, `ann`, `native` |
+| `frankensearch` | git rev `6836a9486d2e6def27f6839722d432ccaaab5055` of the owner's fork `https://github.com/vladmlch/frankensearch` (branch `decomp/wave-f`, whole-repository pin; facade version `0.7.1`; all nine `frankensearch*` packages resolve exactly once from this revision: core/embed/fusion/index/lexical/mmap `0.4.0`, `frankensearch-quill` `=0.4.1`, rerank `0.5.0`; root and fuzz `[patch.crates-io]` carry zero family redirects), `frankenhnsw 0.3.5` and the `frankentorch-*` family as registry transitive dependencies; features `hash`, `cass-compat`, `quill`, `ann`, `native` |
 | `toon` (`tru`) | crates.io `=0.2.4` (2026-08-24; production sources byte-identical to the previously pinned git rev `d7185c78` — registry 0.2.3 was rejected because its tree differs from the rev in real source despite the matching version field) |
 
 ### Release Profile

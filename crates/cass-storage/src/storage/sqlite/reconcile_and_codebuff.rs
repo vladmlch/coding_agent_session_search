@@ -1217,7 +1217,7 @@ pub(super) fn franken_apply_codebuff_revision_projections(
         )
         .optional()?;
     let message = &revision.message;
-    let mut usage = crate::connectors::extract_tokens_for_agent(
+    let mut usage = franken_agent_token_usage::extract_tokens_for_agent(
         "codebuff",
         &message.extra_json,
         &message.content,

@@ -371,7 +371,7 @@ impl LexicalRebuildConversationPacket {
     pub(in crate::indexer) fn from_normalized_conversation(conv: &NormalizedConversation) -> Self {
         let (provenance, provenance_mode) = lexical_rebuild_packet_provenance_from_metadata(conv);
         let contract =
-            cass_connectors::connectors::packet_bridge::conversation_packet_from_normalized(
+            cass_normalized_bridge::conversation_packet_from_normalized(
                 conv,
                 lexical_rebuild_contract_provenance(&provenance),
             );

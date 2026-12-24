@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::connectors::ExtractedTokenUsage;
+use franken_agent_token_usage::ExtractedTokenUsage;
 
 fn nonblank_str<'a>(extra: &'a Value, pointers: [&str; 2]) -> Option<&'a str> {
     pointers
@@ -112,7 +112,7 @@ mod tests {
     }
 
     fn extracted(extra: &Value) -> ExtractedTokenUsage {
-        crate::connectors::extract_tokens_for_agent("claude_code", extra, "x", "assistant")
+        franken_agent_token_usage::extract_tokens_for_agent("claude_code", extra, "x", "assistant")
     }
 
     #[test]

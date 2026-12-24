@@ -1,7 +1,7 @@
 use super::super::loader::{canonical_message_number, conversation_view_matches_hit};
 use super::super::*;
 use cass_model::model::types::{Conversation, Message, MessageRole};
-use cass_search::search::query::{MatchType, SearchHit};
+use cass_model::{MatchType, SearchHit};
 use cass_storage::franken_sync::compat::ConnectionExt;
 use cass_storage::storage::sqlite::FrankenStorage;
 use tempfile::tempdir;

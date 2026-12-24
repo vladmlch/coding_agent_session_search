@@ -21,7 +21,7 @@ use crate::search::semantic_manifest::TierKind;
 use crate::search::semantic_reader::publication::SelectedSemanticBatch;
 use crate::search::semantic_reader::{SemanticPassageHit, SemanticSearchBatch};
 use crate::search::vector_index::{ROLE_USER, SemanticDocId, role_code_from_str};
-use crate::sources::provenance::LOCAL_SOURCE_ID;
+use cass_model::LOCAL_SOURCE_ID;
 
 pub mod query;
 

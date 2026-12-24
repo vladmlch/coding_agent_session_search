@@ -378,7 +378,7 @@ pub(super) fn build_semantic_test_fixture_with_options(
                 extra_json: json!({}),
                 snippets: Vec::new(),
             }],
-            source_id: crate::sources::provenance::LOCAL_SOURCE_ID.to_string(),
+            source_id: cass_model::LOCAL_SOURCE_ID.to_string(),
             origin_host: None,
         };
 
@@ -405,7 +405,7 @@ pub(super) fn build_semantic_test_fixture_with_options(
 
     let filter_maps = SemanticFilterMaps::from_storage(&storage)?;
     let embedder = Arc::new(FixedTestEmbedder::new("test-fixed-2d", &[1.0, 0.0]));
-    let source_hash = crc32fast::hash(crate::sources::provenance::LOCAL_SOURCE_ID.as_bytes());
+    let source_hash = crc32fast::hash(cass_model::LOCAL_SOURCE_ID.as_bytes());
     let vector_dir = dir.path().join("vector_index");
     std::fs::create_dir_all(&vector_dir)?;
     let mut vector_records = Vec::with_capacity(documents.len());
@@ -535,7 +535,7 @@ pub(super) fn build_progressive_hybrid_fixture() -> Result<ProgressiveHybridFixt
     std::fs::create_dir_all(&workspace_path)?;
     let agent_id = 1_i64;
     let workspace_id = 1_i64;
-    let source_id = crate::sources::provenance::LOCAL_SOURCE_ID;
+    let source_id = cass_model::LOCAL_SOURCE_ID;
     let source_hash = crc32fast::hash(source_id.as_bytes());
     let conn = SearchSqliteFixture::in_memory()?;
     conn.execute_batch(
@@ -1022,7 +1022,7 @@ pub(super) fn build_semantic_forget_refill_fixture(
                 extra_json: json!({}),
                 snippets: Vec::new(),
             }],
-            source_id: crate::sources::provenance::LOCAL_SOURCE_ID.to_string(),
+            source_id: cass_model::LOCAL_SOURCE_ID.to_string(),
             origin_host: None,
         };
         storage.insert_conversation_tree(agent_id, Some(workspace_id), &conversation)?;
@@ -1044,7 +1044,7 @@ pub(super) fn build_semantic_forget_refill_fixture(
 
     let filter_maps = SemanticFilterMaps::from_storage(&storage)?;
     let embedder = Arc::new(FixedTestEmbedder::new("test-fixed-2d", &[1.0, 0.0]));
-    let source_hash = crc32fast::hash(crate::sources::provenance::LOCAL_SOURCE_ID.as_bytes());
+    let source_hash = crc32fast::hash(cass_model::LOCAL_SOURCE_ID.as_bytes());
     let vector_dir = dir.path().join("vector_index");
     std::fs::create_dir_all(&vector_dir)?;
     let vector_path = vector_dir.join("index-test-fixed-2d.fsvi");

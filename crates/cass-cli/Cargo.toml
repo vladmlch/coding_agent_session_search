@@ -18,6 +18,7 @@ cass-search.workspace = true
 cass-pages.workspace = true
 cass-export.workspace = true
 cass-indexer.workspace = true
+cass-archive.workspace = true
 cass-daemon.workspace = true
 cass-doctor.workspace = true
 anyhow.workspace = true

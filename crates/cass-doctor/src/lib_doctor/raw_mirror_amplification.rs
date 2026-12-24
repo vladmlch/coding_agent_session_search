@@ -100,7 +100,7 @@ pub(crate) fn doctor_raw_mirror_source_amplification_reports_from_versions(
             normalized_source_id.as_str(),
             Some(version.origin_kind.as_str()),
         );
-        if normalized_origin_kind != cass_connectors::sources::provenance::LOCAL_SOURCE_ID {
+        if normalized_origin_kind != cass_model::LOCAL_SOURCE_ID {
             continue;
         }
         let key = (

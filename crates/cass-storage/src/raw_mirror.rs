@@ -130,7 +130,7 @@ mod tests {
         const TARGET: &str = "raw_mirror::store::tests::gh461_capture_cache_survives_fresh_process";
         let cache_root = std::env::var_os("CASS_TEST_GH461_CACHE_ROOT");
         let mut command = Command::new(std::env::current_exe().expect("test executable"));
-        cass_connectors::test_support::sanitize_cass_env(&mut command);
+        cass_env_test_support::sanitize_cass_env(&mut command);
         if let Some(cache_root) = cache_root {
             command.env("CASS_TEST_GH461_CACHE_ROOT", cache_root);
         }
@@ -189,7 +189,7 @@ mod tests {
                 .expect("switch fixture source");
             let mut command =
                 std::process::Command::new(std::env::current_exe().expect("test executable"));
-            cass_connectors::test_support::sanitize_cass_env(&mut command);
+            cass_env_test_support::sanitize_cass_env(&mut command);
             command
                 .args(["--exact", SWITCH_CHILD, "--nocapture"])
                 .current_dir(root.path())

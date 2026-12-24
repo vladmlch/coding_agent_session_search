@@ -905,7 +905,7 @@ pub(crate) fn doctor_raw_mirror_invalid_manifest_report(
         chunk_count: 0,
         verified_stored_blobs: Vec::new(),
         provider: "unknown".to_string(),
-        source_id: cass_connectors::sources::provenance::LOCAL_SOURCE_ID.to_string(),
+        source_id: cass_model::LOCAL_SOURCE_ID.to_string(),
         origin_kind: "unknown".to_string(),
         origin_host: None,
         original_path: String::new(),

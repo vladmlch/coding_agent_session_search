@@ -148,7 +148,7 @@ fn sharded_publication_restarts_in_a_fresh_process_with_both_tiers() -> TestResu
     let manifest = partitioned(root.path(), "fresh-multi", 1, Some(QUALITY));
     let pointer = select(root.path(), &manifest, None);
     let mut command = Command::new(std::env::current_exe()?);
-    cass_connectors::test_support::sanitize_cass_env(&mut command);
+    cass_env_test_support::sanitize_cass_env(&mut command);
     let mut child = command
         .args(["--exact", "search::semantic_reader::publication::tests::sharded::coverage::fresh_process_multi_shard_child", "--nocapture", "--test-threads=1"])
         .env("CASS_TEST_SHARD_RESTART_ROOT", root.path())

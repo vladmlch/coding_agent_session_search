@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use cass_search::search::query::SearchHit;
+use cass_model::SearchHit;
 
 #[doc(hidden)]
 pub mod indexed;
@@ -710,7 +710,7 @@ mod tests {
             title: "Test Result".to_string(),
             snippet: "This is a test snippet".to_string(),
             content: "Full content here".to_string(),
-            content_hash: cass_search::search::query::stable_content_hash("Full content here"),
+            content_hash: cass_model::stable_content_hash("Full content here"),
             conversation_id: None,
             score: 8.5,
             source_path: "/path/to/file.jsonl".to_string(),
@@ -719,7 +719,7 @@ mod tests {
             workspace_original: None,
             created_at: Some(1700000000000),
             line_number: Some(42),
-            match_type: cass_search::search::query::MatchType::Exact,
+            match_type: cass_model::MatchType::Exact,
             source_id: "local".to_string(),
             origin_kind: "local".to_string(),
             origin_host: None,

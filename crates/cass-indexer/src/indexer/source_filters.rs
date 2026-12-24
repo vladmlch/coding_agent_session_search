@@ -197,7 +197,7 @@ pub(in crate::indexer) fn should_skip_active_session_source(
 /// (`scan_watermark_preservation_active`), so a skipped source is picked up
 /// once its exclusion is removed.
 pub(in crate::indexer) fn should_skip_excluded_source(source_path: &Path) -> bool {
-    let excluded = cass_connectors::connectors::codex::path_policy::ScanExclusions::from_env()
+    let excluded = cass_source_policy::ScanExclusions::from_env()
         .excludes(source_path);
     if excluded {
         tracing::debug!(target: "coding_agent_search::indexer::source_filters",

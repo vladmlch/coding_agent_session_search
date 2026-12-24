@@ -5,7 +5,7 @@ use frankensearch::quill::cass::{
     CassDocument as FsCassDocument, CassDocumentRef as FsCassDocumentRef,
 };
 
-use crate::connectors::{NormalizedConversation, NormalizedMessage};
+use franken_agent_types::{NormalizedConversation, NormalizedMessage};
 use crate::model::conversation_packet::{ConversationPacket, ConversationPacketMessage};
 use crate::search::canonicalize::is_hard_message_noise;
 

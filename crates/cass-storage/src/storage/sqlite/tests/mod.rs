@@ -68,7 +68,7 @@ pub(in crate::storage::sqlite::tests) use super::tx_message_insert::franken_batc
 
 use crate::franken_sync::compat::{ConnectionExt as FrankenConnectionExt, RowExt as FrankenRowExt};
 use crate::model::types::{Agent, AgentKind, Conversation, Message, MessageRole, Snippet};
-use crate::sources::provenance::LOCAL_SOURCE_ID;
+use cass_model::model::origin_identity::LOCAL_SOURCE_ID;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -91,7 +91,7 @@ pub(super) fn exact_child_test_name(module_path_str: &str, fn_name: &str) -> Str
 /// skip, not a green claim (fleet receipt 2026-09-02, bead hyqjz).
 pub(super) fn sqlite3_cli_available_or_skip(test: &str) -> bool {
     let mut command = Command::new("sqlite3");
-    cass_connectors::test_support::sanitize_cass_env(&mut command);
+    cass_env_test_support::sanitize_cass_env(&mut command);
     let available = command
         .arg("-version")
         .output()

@@ -763,7 +763,7 @@ impl SearchClient {
             }
         }
         if remote_source_filter_is_post_applied(&filters.source_filter) {
-            hits.retain(|hit| hit.origin_kind != crate::sources::provenance::LOCAL_SOURCE_ID);
+            hits.retain(|hit| hit.origin_kind != cass_model::LOCAL_SOURCE_ID);
         }
         Ok(postprocess_hits_page_core(
             hits,

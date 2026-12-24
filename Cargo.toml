@@ -12,7 +12,7 @@ default-run = "cass"
 publish = false
 
 [workspace]
-members = [".", "crates/cass-model", "crates/cass-connectors", "crates/cass-storage", "crates/cass-test-support", "crates/cass-viewer-extensions", "crates/cass-search", "crates/cass-pages", "crates/cass-export", "crates/cass-viewer-bridge", "crates/cass-indexer", "crates/cass-archive", "crates/cass-daemon", "crates/cass-doctor", "crates/cass-cli"]
+members = [".", "crates/cass-model", "crates/cass-connectors", "crates/cass-storage", "crates/cass-test-support", "crates/cass-viewer-extensions", "crates/cass-search", "crates/cass-pages", "crates/cass-export", "crates/cass-viewer-bridge", "crates/cass-indexer", "crates/cass-archive", "crates/cass-daemon", "crates/cass-doctor", "crates/cass-cli", "crates/cass-source-policy", "crates/cass-env-test-support", "crates/cass-runtime-support", "crates/cass-codex-format", "crates/cass-normalized-bridge"]
 default-members = ["."]
 exclude = ["fuzz"]
 resolver = "2"
@@ -32,6 +32,11 @@ cass-archive = { path = "crates/cass-archive", version = "0.11.0" }
 cass-daemon = { path = "crates/cass-daemon", version = "0.11.0" }
 cass-doctor = { path = "crates/cass-doctor", version = "0.11.0" }
 cass-cli = { path = "crates/cass-cli", version = "0.11.0" }
+cass-source-policy = { path = "crates/cass-source-policy", version = "0.11.0" }
+cass-env-test-support = { path = "crates/cass-env-test-support", version = "0.11.0" }
+cass-runtime-support = { path = "crates/cass-runtime-support", version = "0.11.0" }
+cass-codex-format = { path = "crates/cass-codex-format", version = "0.11.0" }
+cass-normalized-bridge = { path = "crates/cass-normalized-bridge", version = "0.11.0" }
 base64 = ">=0.21"
 half = { version = "2.7.1", features = ["bytemuck"] }
 lru = "0.18"
@@ -78,8 +83,14 @@ proptest = "1.11.0"
 serial_test = "4.0.1"
 asupersync = { version = "=0.5.0" }
 rusqlite = { version = "=0.40.2", features = ["bundled", "modern_sqlite"] }
-frankensearch = { version = "=0.7.1", git = "https://github.com/vladmlch/frankensearch", rev = "4abd2531077970e2582d0cbbecddcd47fbee9aca", default-features = false, features = ["hash", "cass-compat", "quill", "ann", "native"] }
-franken-agent-detection = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "a60d0f126037230a649c7d7ee923d1c42954a270", features = ["connectors", "cursor", "chatgpt", "opencode", "devin", "codex-zstd", "qoder-sqlite"] }
+frankensearch = { version = "=0.7.1", git = "https://github.com/vladmlch/frankensearch", rev = "6836a9486d2e6def27f6839722d432ccaaab5055", default-features = false, features = ["hash", "cass-compat", "quill", "ann", "native"] }
+frankensearch-quill = { version = "=0.4.1", git = "https://github.com/vladmlch/frankensearch", rev = "6836a9486d2e6def27f6839722d432ccaaab5055" }
+franken-agent-detection = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "9ff154cc62cc0d87217374791185e602a6eed0ba", features = ["connectors", "cursor", "chatgpt", "opencode", "devin", "codex-zstd", "qoder-sqlite"] }
+franken-agent-types = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "9ff154cc62cc0d87217374791185e602a6eed0ba" }
+franken-agent-discovery = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "9ff154cc62cc0d87217374791185e602a6eed0ba" }
+franken-agent-scan-core = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "9ff154cc62cc0d87217374791185e602a6eed0ba" }
+franken-agent-token-usage = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "9ff154cc62cc0d87217374791185e602a6eed0ba" }
+franken-agent-sqlite = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "9ff154cc62cc0d87217374791185e602a6eed0ba" }
 toon = { version = "=0.2.4", package = "tru" }
 
 [workspace.lints.clippy]
@@ -218,12 +229,12 @@ frankensearch = { workspace = true }
 # crush, goose, hermes and openclaw declare their live -wal/-shm in source
 # boundaries (as shelley does), so cass's durable-source ledger never skips
 # a WAL-only commit — upstream 27a5429 turned boundaries on without them.
-# Fork rev a60d0f126037 (release/wave-e, on top of the rusqlite migration
-# and the Wave-D scan-failure fixes) canonicalizes provider token extraction
-# for token_semantics_version=2: uncached input tokens and reasoning-inclusive
-# output tokens. The enabled 7-feature set is unchanged.
+# Fork rev 9ff154cc62cc (decomp/wave-f, on top of the rusqlite migration,
+# Wave-D scan-failure fixes, and canonical token extraction for
+# token_semantics_version=2: uncached input tokens and reasoning-inclusive
+# output tokens). The enabled 7-feature set is unchanged.
 # Source: the owner's pushed FAD fork https://github.com/vladmlch/franken_agent_detection
-# (branch release/wave-e at a60d0f126037; the b44f0b5d main pin stays as rollback).
+# (branch decomp/wave-f at 9ff154cc62cc; the b44f0b5d main pin stays as rollback).
 franken-agent-detection = { workspace = true }
 wide = "1.4.0"  # Portable SIMD for P0 Opt 2: SIMD dot product
 arrayvec = "0.7.6"  # Stack-based arrays for P1 Opt 1.4: Edge N-gram optimization
@@ -456,7 +467,7 @@ strip = false
 # resolves the crates.io `rusqlite =0.40.2` release with the bundled
 # amalgamation, so no family redirect is needed. The frankensearch family
 # likewise carries no per-crate redirect: the facade dependency above pins
-# the owner's whole-repository fork revision, so all eight frankensearch*
+# the owner's whole-repository fork revision, so all nine frankensearch*
 # packages share one git identity. build.rs rejects any frankensearch*
 # entry in this table.
 [patch.crates-io]

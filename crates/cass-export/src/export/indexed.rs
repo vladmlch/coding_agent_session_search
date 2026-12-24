@@ -115,7 +115,7 @@ fn normalized_source_identity_sql_expr(source_id_column: &str, origin_host_colum
         "CASE WHEN TRIM(COALESCE({source_id_column}, '')) = '' THEN CASE WHEN TRIM(COALESCE({origin_host_column}, '')) = '' THEN '{local}' ELSE TRIM(COALESCE({origin_host_column}, '')) END \
          WHEN LOWER(TRIM(COALESCE({source_id_column}, ''))) = '{local}' THEN '{local}' \
          ELSE TRIM(COALESCE({source_id_column}, '')) END",
-        local = cass_connectors::sources::provenance::LOCAL_SOURCE_ID,
+        local = cass_model::model::origin_identity::LOCAL_SOURCE_ID,
     )
 }
 
@@ -138,7 +138,7 @@ fn normalized_source_origin_kind_sql_expr(
             WHEN TRIM(COALESCE({origin_host_column}, '')) != '' THEN 'remote' \
             ELSE '{local}' \
          END",
-        local = cass_connectors::sources::provenance::LOCAL_SOURCE_ID,
+        local = cass_model::model::origin_identity::LOCAL_SOURCE_ID,
     )
 }
 
@@ -151,8 +151,8 @@ fn normalize_selector_source_id(source_id: Option<&str>) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.eq_ignore_ascii_case(cass_connectors::sources::provenance::LOCAL_SOURCE_ID) {
-        Some(cass_connectors::sources::provenance::LOCAL_SOURCE_ID.to_string())
+    if trimmed.eq_ignore_ascii_case(cass_model::model::origin_identity::LOCAL_SOURCE_ID) {
+        Some(cass_model::model::origin_identity::LOCAL_SOURCE_ID.to_string())
     } else {
         Some(trimmed.to_string())
     }
@@ -288,7 +288,7 @@ fn resolve_by_identity(
             .iter()
             .filter(|candidate| {
                 candidate.normalized_origin_kind
-                    == cass_connectors::sources::provenance::LOCAL_SOURCE_ID
+                    == cass_model::model::origin_identity::LOCAL_SOURCE_ID
             })
             .collect();
         if local.is_empty() {

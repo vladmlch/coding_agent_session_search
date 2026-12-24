@@ -173,7 +173,7 @@ fn sqlite_dependency_source_identity_is_exact_and_coherent() {
     const RUSQLITE_REQUIREMENT: &str = "=0.40.2";
     const EXPECTED_RUSQLITE_FEATURES: &[&str] = &["bundled", "modern_sqlite"];
     const EXPECTED_FRANKENSEARCH_GIT: &str = "https://github.com/vladmlch/frankensearch";
-    const EXPECTED_FRANKENSEARCH_REV: &str = "4abd2531077970e2582d0cbbecddcd47fbee9aca";
+    const EXPECTED_FRANKENSEARCH_REV: &str = "6836a9486d2e6def27f6839722d432ccaaab5055";
     let legacy_facade = concat!("franken", "sqlite");
     let legacy_engine = concat!("fsql", "ite");
     let legacy_engine_prefix = concat!("fsql", "ite-");
@@ -309,8 +309,8 @@ fn sqlite_dependency_source_identity_is_exact_and_coherent() {
         .collect();
     assert_eq!(
         frankensearch_packages.len(),
-        8,
-        "Cargo.lock must resolve all eight frankensearch* packages"
+        9,
+        "Cargo.lock must resolve all nine frankensearch* packages"
     );
     let mut family_names: Vec<&str> = frankensearch_packages
         .iter()
@@ -337,6 +337,24 @@ fn sqlite_dependency_source_identity_is_exact_and_coherent() {
             "{name} resolved away from the pinned whole-repository owner-fork rev"
         );
     }
+    let resolved_mmap: Vec<_> = frankensearch_packages
+        .iter()
+        .filter(|package| {
+            package.get("name").and_then(toml::Value::as_str) == Some("frankensearch-mmap")
+        })
+        .collect();
+    assert_eq!(
+        resolved_mmap.len(),
+        1,
+        "Cargo.lock must resolve exactly one frankensearch-mmap package"
+    );
+    assert_eq!(
+        resolved_mmap[0]
+            .get("version")
+            .and_then(toml::Value::as_str),
+        Some("0.4.0"),
+        "frankensearch-mmap version drifted in Cargo.lock"
+    );
     let resolved_quill: Vec<_> = frankensearch_packages
         .iter()
         .filter(|package| {

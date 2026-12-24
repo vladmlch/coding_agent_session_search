@@ -121,6 +121,10 @@ fn cass_selects_only_the_explicit_tantivy_compatibility_surface() {
         .iter()
         .map(|path| std::fs::read_to_string(path).expect("read Cargo.toml"))
         .collect();
+    // Match only the `frankensearch` facade crate declaration so direct
+    // member crate dependencies such as `frankensearch-quill.workspace = true`
+    // in `cass-viewer-extensions` and `cass-viewer-bridge` do not trigger
+    // false failures.
     let frankensearch_decls: Vec<&str> = manifests
         .iter()
         .flat_map(|manifest| manifest.lines())
@@ -146,43 +150,46 @@ fn cass_selects_only_the_explicit_tantivy_compatibility_surface() {
         "CASS must not select the facade's swappable generic lexical feature: {frankensearch_decls:?}"
     );
 
-    // gh#416: frankensearch resolves from crates.io behind an EXACT version
-    // pin (the registry holds stale same-version twins from an older tree, so
-    // a caret req could resolve wrong source; `=` fences that off). The old
-    // form of this contract pinned a git revision — that shape is now itself
-    // a defect, checked below via the absence of any git source.
+    const EXPECTED_FRANKENSEARCH_GIT: &str = "https://github.com/vladmlch/frankensearch";
+    const EXPECTED_FRANKENSEARCH_REV: &str = "6836a9486d2e6def27f6839722d432ccaaab5055";
+    let expected_lock_source = format!(
+        "git+{EXPECTED_FRANKENSEARCH_GIT}?rev={EXPECTED_FRANKENSEARCH_REV}#{EXPECTED_FRANKENSEARCH_REV}"
+    );
     let pinned_version = dependency
         .split_once("version = \"=")
         .and_then(|(_, suffix)| suffix.split_once('"'))
         .map(|(version, _)| version.to_owned())
-        .expect("frankensearch dependency must pin an exact registry version (= prefix)");
+        .expect("frankensearch dependency must pin an exact version (= prefix)");
     assert!(
-        frankensearch_decls
-            .iter()
-            .all(|line| !line.contains("git =")),
-        "frankensearch must not resolve from git; crates.io publishing forbids it: {frankensearch_decls:?}"
+        frankensearch_decls.iter().any(|line| {
+            line.contains(&format!("git = \"{EXPECTED_FRANKENSEARCH_GIT}\""))
+                && line.contains(&format!("rev = \"{EXPECTED_FRANKENSEARCH_REV}\""))
+        }),
+        "frankensearch must pin the active owner-fork git revision ({EXPECTED_FRANKENSEARCH_GIT} @ {EXPECTED_FRANKENSEARCH_REV}): {frankensearch_decls:?}"
     );
     let lockfile =
         std::fs::read_to_string(workspace_root.join("Cargo.lock")).expect("read Cargo.lock");
     let expected_lock = format!(
-        "name = \"frankensearch\"\nversion = \"{pinned_version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\""
+        "name = \"frankensearch\"\nversion = \"{pinned_version}\"\nsource = \"{expected_lock_source}\""
     );
     assert!(
         lockfile.contains(&expected_lock),
-        "Cargo.lock must resolve frankensearch {pinned_version} from the crates.io registry"
+        "Cargo.lock must resolve frankensearch {pinned_version} from {expected_lock_source}"
     );
     let build_contract =
         std::fs::read_to_string(workspace_root.join("build.rs")).expect("read build.rs");
     assert!(
-        build_contract.contains(&format!("expected_version: \"{pinned_version}\"")),
-        "build.rs must enforce the same exact FrankenSearch version as Cargo.toml"
+        build_contract.contains(&format!("expected_version: \"{pinned_version}\""))
+            && build_contract.contains(EXPECTED_FRANKENSEARCH_GIT)
+            && build_contract.contains(EXPECTED_FRANKENSEARCH_REV),
+        "build.rs must enforce the same exact FrankenSearch version and git rev as Cargo.toml"
     );
     let readme = std::fs::read_to_string(workspace_root.join("README.md")).expect("read README.md");
     assert!(
-        readme.contains(&format!("={pinned_version}"))
+        readme.contains(EXPECTED_FRANKENSEARCH_REV)
             && readme.contains("cass-compat")
             && readme.contains("lexical-tantivy"),
-        "README dependency contract must name the pinned registry version and explicit compatibility lane"
+        "README dependency contract must name the pinned git rev and explicit compatibility lane"
     );
     assert!(
         lockfile.contains("name = \"frankensearch-lexical\""),

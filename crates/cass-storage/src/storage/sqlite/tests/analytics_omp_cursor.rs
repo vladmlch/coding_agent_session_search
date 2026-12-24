@@ -4,7 +4,7 @@ use crate::franken_sync::compat::{
     ConnectionExt as FrankenConnectionExt, OptionalExtension as FrankenOptionalExtension,
     RowExt as FrankenRowExt,
 };
-use crate::sources::provenance::LOCAL_SOURCE_ID;
+use cass_model::model::origin_identity::LOCAL_SOURCE_ID;
 use anyhow::{Context, Result};
 use serial_test::serial;
 use tempfile::TempDir;

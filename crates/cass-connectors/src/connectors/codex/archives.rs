@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use franken_agent_detection::connectors::codex::rollout_session_path;
 
 use super::discovery::Inventory;
-use super::path_policy::ScanExclusions;
+use super::path_policy::{CodexScanExclusionsExt, ScanExclusions};
 use super::{Connector, DiscoveredSourceFile, Result, ScanContext, ScanRoot};
 
 const ARCHIVE: &str = "archived_sessions";

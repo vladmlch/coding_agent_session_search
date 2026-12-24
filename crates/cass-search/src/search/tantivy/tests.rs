@@ -262,7 +262,7 @@ fn gh423_lexical_packet(count: usize) -> ConversationPacket {
             })
             .collect(),
     };
-    crate::connectors::packet_bridge::conversation_packet_from_normalized(
+    cass_normalized_bridge::conversation_packet_from_normalized(
         &conv,
         ConversationPacketProvenance::local(),
     )
@@ -733,8 +733,8 @@ fn add_prebuilt_documents_streams_large_payloads_without_dropping_docs() {
             title: Some("Prebuilt Batch".to_string()),
             content: format!("prebuilt-msg-{msg_idx}-{content}"),
             conversation_id: Some(7),
-            source_id: crate::sources::provenance::LOCAL_SOURCE_ID.to_string(),
-            origin_kind: crate::sources::provenance::LOCAL_SOURCE_ID.to_string(),
+            source_id: cass_model::LOCAL_SOURCE_ID.to_string(),
+            origin_kind: cass_model::LOCAL_SOURCE_ID.to_string(),
             origin_host: None,
         })
         .collect();
@@ -829,7 +829,7 @@ fn packet_driven_lexical_pipeline_matches_legacy_for_normalized_conv() {
 
     let packet_dir = TempDir::new().expect("packet temp dir");
     let mut packet_idx = TantivyIndex::open_or_create(packet_dir.path()).expect("packet idx");
-    let packet = crate::connectors::packet_bridge::conversation_packet_from_normalized(
+    let packet = cass_normalized_bridge::conversation_packet_from_normalized(
         &conv,
         ConversationPacketProvenance::local(),
     );
@@ -1063,7 +1063,7 @@ fn cass026_stale_document_and_id() -> (FsCassDocument, String) {
         created_at: Some(1),
         title: Some("cass026".into()),
         content: "stale region document".into(),
-        source_id: crate::sources::provenance::LOCAL_SOURCE_ID.into(),
+        source_id: cass_model::LOCAL_SOURCE_ID.into(),
         origin_kind: "local".into(),
         origin_host: None,
         conversation_id: Some(1),

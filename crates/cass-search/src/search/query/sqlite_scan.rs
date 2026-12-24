@@ -397,11 +397,11 @@ impl SearchClient {
             SourceFilter::All => {}
             SourceFilter::Local => sql.push_str(&format!(
                 " AND {origin_kind_sql} = '{local}'",
-                local = crate::sources::provenance::LOCAL_SOURCE_ID,
+                local = cass_model::LOCAL_SOURCE_ID,
             )),
             SourceFilter::Remote => sql.push_str(&format!(
                 " AND {origin_kind_sql} != '{local}'",
-                local = crate::sources::provenance::LOCAL_SOURCE_ID,
+                local = cass_model::LOCAL_SOURCE_ID,
             )),
             SourceFilter::SourceId(id) => {
                 sql.push_str(&format!(" AND {normalized_source_sql} = ?"));

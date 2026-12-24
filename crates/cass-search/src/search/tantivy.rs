@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use crate::connectors::NormalizedConversation;
+use franken_agent_types::NormalizedConversation;
 use crate::model::conversation_packet::ConversationPacketProvenance;
 use anyhow::{Context, Result};
 // CASS->Quill flip: index open/create, ingest, read, and compaction are all on
@@ -75,7 +75,7 @@ fn positive_usize_env(name: &str) -> Option<usize> {
 fn host_memory_bytes_for_tantivy_default() -> Option<u64> {
     // GH #496: MemAvailable clamped to this process's cgroup headroom, so a
     // memory-capped unit does not size its writer heap from the whole host.
-    crate::connectors::host_responsiveness::available_memory_bytes()
+    cass_runtime_support::host_responsiveness::available_memory_bytes()
 }
 
 #[cfg(target_os = "macos")]
@@ -169,7 +169,7 @@ pub fn tantivy_writer_parallelism_hint_for_available_governed(
     available_parallelism: usize,
 ) -> usize {
     let raw = tantivy_writer_parallelism_hint_for_available(available_parallelism);
-    crate::connectors::host_responsiveness::effective_worker_count(raw).max(1)
+    cass_runtime_support::host_responsiveness::effective_worker_count(raw).max(1)
 }
 
 #[doc(hidden)]
@@ -427,7 +427,7 @@ impl TantivyIndex {
         // exclusive lock is released and they can migrate too.
         let provenance = ConversationPacketProvenance::local();
         let packet =
-            crate::connectors::packet_bridge::conversation_packet_from_normalized(conv, provenance);
+            cass_normalized_bridge::conversation_packet_from_normalized(conv, provenance);
         self.add_messages_from_packet(&packet, None, None, |_| Ok(()))
     }
 
@@ -438,7 +438,7 @@ impl TantivyIndex {
     ) -> Result<()> {
         let provenance = ConversationPacketProvenance::local();
         let mut packet =
-            crate::connectors::packet_bridge::conversation_packet_from_normalized(conv, provenance);
+            cass_normalized_bridge::conversation_packet_from_normalized(conv, provenance);
         // Stamp the canonical id onto the packet identity so the lexical
         // doc carries the same conversation_id the legacy path emitted.
         packet.payload.identity.conversation_id = conversation_id;

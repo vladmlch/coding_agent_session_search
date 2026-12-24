@@ -393,7 +393,7 @@ pub fn verify_pack_source_citations(plan: &mut PlannedAnswerPack, deadline: std:
             let Ok(raw) = serde_json::from_slice(line) else {
                 continue;
             };
-            let Some(message) = crate::connectors::codex::modern_codex_message(&raw) else {
+            let Some(message) = cass_codex_format::modern_codex_message(&raw) else {
                 continue;
             };
             let mut redacted_content = None;

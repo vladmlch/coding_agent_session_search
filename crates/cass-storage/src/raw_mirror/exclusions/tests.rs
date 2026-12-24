@@ -5,7 +5,7 @@ use crate::connectors::codex::CodexConnector;
 use crate::raw_mirror::{
     RawMirrorCaptureInput, capture_source_file, capture_source_file_with_chunk_policy,
 };
-use franken_agent_detection::{Connector, ScanContext, ScanRoot};
+use cass_connectors::connectors::{Connector, ScanContext, ScanRoot};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -43,7 +43,7 @@ fn snapshot(root: &Path) -> anyhow::Result<BTreeMap<PathBuf, Vec<u8>>> {
 
 fn run_child(root: &Path, mode: &str, exclusions: &str) -> anyhow::Result<()> {
     let mut command = Command::new(std::env::current_exe()?);
-    cass_connectors::test_support::sanitize_cass_env(&mut command);
+    cass_env_test_support::sanitize_cass_env(&mut command);
     let output = command
         .args([
             "--exact",

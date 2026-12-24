@@ -417,39 +417,7 @@ pub(in crate::search::query) fn hybrid_candidate_budget(
     }
 }
 
-/// Indicates how a search result matched the query.
-/// Used for ranking: exact matches rank higher than wildcard matches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MatchType {
-    /// No wildcards - matched via exact term or edge n-gram prefix
-    #[default]
-    Exact,
-    /// Matched via trailing wildcard (foo*)
-    Prefix,
-    /// Matched via leading wildcard (*foo) - uses regex
-    Suffix,
-    /// Matched via both wildcards (*foo*) - uses regex
-    Substring,
-    /// Matched via complex wildcard (e.g. f*o) - uses regex
-    Wildcard,
-    /// Matched via automatic wildcard fallback when exact search was sparse
-    ImplicitWildcard,
-}
-
-impl MatchType {
-    /// Returns a quality factor for ranking (1.0 = best, lower = less precise match)
-    pub fn quality_factor(self) -> f32 {
-        match self {
-            MatchType::Exact => 1.0,
-            MatchType::Prefix => 0.9,
-            MatchType::Suffix => 0.8,
-            MatchType::Substring => 0.7,
-            MatchType::Wildcard => 0.65,
-            MatchType::ImplicitWildcard => 0.6,
-        }
-    }
-}
+pub use cass_model::{MatchType, SearchHit};
 
 #[derive(Debug, Clone, Copy)]
 pub struct FieldMask {
@@ -520,43 +488,6 @@ impl FieldMask {
     pub fn preview_content_limit(self) -> Option<usize> {
         self.preview_content_chars
     }
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct SearchHit {
-    pub title: String,
-    pub snippet: String,
-    pub content: String,
-    #[serde(skip_serializing)]
-    pub content_hash: u64,
-    /// Canonical conversation identity in the archive used by search.
-    /// Keep this with source_id, source_path and line_number for exact follow-ups.
-    /// Null means no canonical conversation identity is available; never invent one.
-    pub conversation_id: Option<i64>,
-    pub score: f32,
-    pub source_path: String,
-    pub agent: String,
-    pub workspace: String,
-    /// Original workspace path before rewriting (P6.2)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub workspace_original: Option<String>,
-    pub created_at: Option<i64>,
-    /// Canonical message ordinal (`messages.idx + 1`), NOT a physical file line.
-    /// Pass unchanged to view/expand --message-index, with source_id and conversation_id.
-    pub line_number: Option<usize>,
-    /// How this result matched the query (exact, prefix wildcard, etc.)
-    #[serde(default)]
-    pub match_type: MatchType,
-    // Provenance fields (P3.3)
-    /// Source identifier (e.g., "local", "work-laptop")
-    #[serde(default = "default_source_id")]
-    pub source_id: String,
-    /// Origin kind ("local" or "remote"; legacy "ssh" normalizes to "remote")
-    #[serde(default = "default_source_id")]
-    pub origin_kind: String,
-    /// Origin host label for remote sources
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub origin_host: Option<String>,
 }
 
 /// One engine-ranked message admitted to the CASS lexical Layer-B hydrator.

@@ -220,7 +220,7 @@ pub fn shutdown_thread_local_bridge_runtimes() -> bool {
     // Windows process teardown terminates its worker threads (GH #519).
     // Evaluate every shutdown before combining results: a timeout in one
     // bridge must not leave another runtime cached until process exit.
-    let fad_shutdown = franken_agent_detection::connectors::sqlite_sync::shutdown_driver();
+    let fad_shutdown = franken_agent_sqlite::shutdown_driver();
     quill_shutdown && fad_shutdown
 }
 

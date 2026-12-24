@@ -10,12 +10,12 @@ use cass_search::search::tantivy::{
     expected_index_dir, open_federated_search_readers, searchable_index_fingerprint,
     validate_searchable_index_contract,
 };
-use frankensearch::quill::QuillSearchIndex;
-use frankensearch::quill::query::{
+use frankensearch_quill::QuillSearchIndex;
+use frankensearch_quill::query::{
     CassQueryFilters, CassQueryParser, CassSourceFilter, Query, QueryNode,
     cass_query_can_use_exact_term_fallback,
 };
-use frankensearch::quill::schema::CASS_SEMANTIC_SCHEMA;
+use frankensearch_quill::schema::CASS_SEMANTIC_SCHEMA;
 use serde::Serialize;
 
 use super::protocol::{BridgeFilters, refuse};
@@ -347,7 +347,7 @@ mod tests {
     use cass_search::search::quill_bridge::{
         QuillCassIndex, open_cass_reader_with_glob_expansion_limit,
     };
-    use frankensearch::quill::cass::CassDocument;
+    use frankensearch_quill::cass::CassDocument;
 
     /// Build one published CASS index whose single canonical document
     /// carries the exact `docker` token plus nine distinct `docker`-prefixed

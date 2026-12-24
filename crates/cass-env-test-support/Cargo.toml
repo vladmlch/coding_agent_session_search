@@ -1,0 +1,12 @@
+[package]
+name = "cass-env-test-support"
+version = "0.11.0"
+edition = "2024"
+description = "Pure-std CASS_* environment sanitization helpers for tests"
+license-file = "../../LICENSE"
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "cass-codex-format"
+version = "0.11.0"
+edition = "2024"
+description = "Pure parser for the modern Codex rollout message format"
+license-file = "../../LICENSE"
+publish = false
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

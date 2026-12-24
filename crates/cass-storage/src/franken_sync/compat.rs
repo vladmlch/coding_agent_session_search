@@ -377,7 +377,7 @@ pub mod compat {
     /// Orphan-legal: the `From` parameter (`FrankenError`) is a local type.
     /// The `Sqlite` variant preserves the primary/extended result code and
     /// rendered detail text.
-    impl From<FrankenError> for franken_agent_detection::connectors::sqlite_sync::SqliteError {
+    impl From<FrankenError> for franken_agent_sqlite::SqliteError {
         fn from(error: FrankenError) -> Self {
             Self::Sqlite(super::franken_error_to_rusqlite(error))
         }

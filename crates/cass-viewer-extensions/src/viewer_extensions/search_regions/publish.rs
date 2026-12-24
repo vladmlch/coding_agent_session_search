@@ -211,9 +211,9 @@ pub fn publish_search_regions(
             )
         });
     let doc_identity = |slot: i64| {
-        frankensearch::quill::cass::cass_document_identity(
+        frankensearch_quill::cass::cass_document_identity(
             &doc_source_id,
-            frankensearch::quill::cass::CassConversationKey {
+            frankensearch_quill::cass::CassConversationKey {
                 source_path: &doc_source_path,
                 id: Some(conversation_id),
             },
@@ -450,9 +450,9 @@ pub fn replace_meta_regions(db: &impl FactsDb, conversation_id: i64) -> Result<(
         .unwrap_or_default();
     if let Some((source_id, source_path)) = region_doc_identity_parts(db, conversation_id)? {
         let doc_identity = |slot: i64| {
-            frankensearch::quill::cass::cass_document_identity(
+            frankensearch_quill::cass::cass_document_identity(
                 &source_id,
-                frankensearch::quill::cass::CassConversationKey {
+                frankensearch_quill::cass::CassConversationKey {
                     source_path: &source_path,
                     id: Some(conversation_id),
                 },

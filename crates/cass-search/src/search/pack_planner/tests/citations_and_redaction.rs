@@ -433,7 +433,7 @@ fn source_citations_do_not_follow_symlinks_or_wait_for_fifo_writers() {
     std::os::unix::fs::symlink(&source, &link).unwrap();
     let fifo = temp.path().join("fifo.jsonl");
     let mut mkfifo = std::process::Command::new("mkfifo");
-    cass_connectors::test_support::sanitize_cass_env(&mut mkfifo);
+    cass_env_test_support::sanitize_cass_env(&mut mkfifo);
     assert!(mkfifo.arg(&fifo).status().unwrap().success());
     for path in [link, fifo] {
         let mut item = candidate("special", "local", path.to_str().unwrap(), 10.0);

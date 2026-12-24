@@ -18,7 +18,7 @@ use franken_agent_detection::connectors::codex::is_compressed_rollout;
 use serde::Serialize;
 use walkdir::WalkDir;
 
-use super::path_policy::ScanExclusions;
+use super::path_policy::{CodexScanExclusionsExt, ScanExclusions};
 use super::{DiscoveredSourceFile, ScanContext, ScanRoot};
 
 const MAX_FAILURE_SAMPLES: usize = 32;

@@ -305,9 +305,9 @@ pub fn gather_onboarding_observation(
 
     // Detected providers (default opts => detected-only) with per-provider
     // readability + a bounded session estimate + the config exclusion flag.
-    let opts = franken_agent_detection::AgentDetectOptions::default();
+    let opts = franken_agent_discovery::AgentDetectOptions::default();
     let providers: Vec<ProviderObservation> =
-        match franken_agent_detection::detect_installed_agents(&opts) {
+        match franken_agent_discovery::detect_installed_agents(&opts) {
             Ok(report) => report
                 .installed_agents
                 .into_iter()

@@ -12,6 +12,7 @@ test-support = []
 
 [dependencies]
 cass-model.workspace = true
+cass-source-policy.workspace = true
 cass-connectors.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
@@ -22,7 +23,9 @@ crossbeam-channel.workspace = true
 dirs.workspace = true
 dotenvy.workspace = true
 dunce.workspace = true
-franken-agent-detection.workspace = true
+franken-agent-sqlite.workspace = true
+franken-agent-token-usage.workspace = true
+franken-agent-types = { workspace = true, features = ["normalized"] }
 fs2.workspace = true
 glob.workspace = true
 itoa.workspace = true
@@ -40,6 +43,8 @@ tracing.workspace = true
 
 [dev-dependencies]
 cass-connectors = { workspace = true, features = ["test-support"] }
+cass-env-test-support.workspace = true
+cass-runtime-support.workspace = true
 rayon.workspace = true
 serial_test.workspace = true
 tracing-subscriber.workspace = true

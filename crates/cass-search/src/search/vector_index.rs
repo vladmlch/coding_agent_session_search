@@ -17,7 +17,8 @@ use half::f16;
 pub use frankensearch::index::{Quantization, SearchParams, VectorIndex, VectorIndexWriter};
 
 use crate::search::query::SearchFilters;
-use crate::sources::provenance::{LOCAL_SOURCE_ID, SourceFilter, SourceKind};
+use crate::sources::provenance::{SourceFilter, SourceKind};
+use cass_model::LOCAL_SOURCE_ID;
 use crate::storage::sqlite::FrankenStorage;
 
 /// Directory under the cass data dir where vector artifacts are stored.

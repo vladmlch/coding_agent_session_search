@@ -22,7 +22,6 @@
 //! - **[`pack_planner`]**: Deterministic answer-pack evidence selection core.
 
 pub mod ann_index;
-pub mod archive_rebuild;
 pub mod asset_state;
 #[doc(hidden)]
 pub mod bounded_discovery;

@@ -8,7 +8,8 @@ use crate::franken_sync::{
 };
 #[cfg(test)]
 use crate::model::types::Conversation;
-use crate::sources::provenance::{LOCAL_SOURCE_ID, Source, SourceKind};
+use crate::sources::provenance::{Source, SourceKind};
+use cass_model::model::origin_identity::LOCAL_SOURCE_ID;
 use anyhow::{Context, Result};
 use std::path::Path;
 
