@@ -331,6 +331,9 @@ fn truncate_tool_output(output: &str) -> String {
         truncated.push(ch);
     }
     let omitted = chars.count();
+    if omitted == 0 {
+        return output.to_string();
+    }
     truncated.push_str(&format!(
         "\n[truncated {omitted} additional chars from tool output]"
     ));
