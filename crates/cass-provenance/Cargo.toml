@@ -1,0 +1,15 @@
+[package]
+name = "cass-provenance"
+version = "0.11.0"
+edition = "2024"
+description = "Canonical conversation source provenance types for CASS"
+license-file = "../../LICENSE"
+publish = false
+
+[dependencies]
+franken-agent-types = { workspace = true, features = ["normalized"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

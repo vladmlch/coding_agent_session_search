@@ -13,7 +13,7 @@ test-support = []
 [dependencies]
 cass-model.workspace = true
 cass-source-policy.workspace = true
-cass-connectors.workspace = true
+cass-provenance.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 chrono.workspace = true

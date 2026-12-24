@@ -3,7 +3,13 @@
 
 #[cfg(test)]
 use cass_connectors::source_onboarding;
-pub use cass_connectors::{connectors, sources};
+#[cfg(test)]
+pub use cass_connectors::connectors;
+pub mod sources {
+    pub mod provenance {
+        pub use cass_provenance::{LOCAL_SOURCE_ID, Origin, Source, SourceFilter, SourceKind};
+    }
+}
 use cass_model::model::paths::default_data_dir;
 pub use cass_model::{model, search_defaults, subsystem_coverage_matrix};
 pub mod bookmarks;

@@ -590,6 +590,7 @@ dependencies = [
  "cass-codex-format",
  "cass-env-test-support",
  "cass-model",
+ "cass-provenance",
  "cass-runtime-support",
  "cass-source-policy",
  "chrono",
@@ -813,6 +814,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-provenance"
+version = "0.11.0"
+dependencies = [
+ "franken-agent-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cass-runtime-support"
 version = "0.11.0"
 dependencies = [
@@ -898,6 +908,7 @@ dependencies = [
  "cass-connectors",
  "cass-env-test-support",
  "cass-model",
+ "cass-provenance",
  "cass-runtime-support",
  "cass-source-policy",
  "chrono",

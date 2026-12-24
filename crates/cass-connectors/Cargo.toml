@@ -11,6 +11,7 @@ default = []
 test-support = []
 
 [dependencies]
+cass-provenance.workspace = true
 cass-model.workspace = true
 cass-source-policy.workspace = true
 cass-env-test-support.workspace = true
