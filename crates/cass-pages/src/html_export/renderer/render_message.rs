@@ -1,3 +1,4 @@
+use super::types::ToolStatusRenderExt;
 use std::time::Instant;
 
 use pulldown_cmark::{CowStr, Options, Parser, html};

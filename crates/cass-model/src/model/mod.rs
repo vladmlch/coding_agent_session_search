@@ -7,4 +7,5 @@ pub mod origin_identity;
 pub mod packet_audit;
 pub mod paths;
 pub mod search_hit;
+pub mod tool_call;
 pub mod types;

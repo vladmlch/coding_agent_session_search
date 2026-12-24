@@ -4,7 +4,7 @@ use chrono::{TimeZone, Utc};
 use serde_json::Value;
 use std::fmt::Write as _;
 
-use cass_pages::html_export;
+use cass_model::model::tool_call as html_export;
 
 pub fn format_as_markdown(
     messages: &[Value],

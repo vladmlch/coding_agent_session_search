@@ -13,7 +13,6 @@ test-support = []
 [dependencies]
 cass-model.workspace = true
 cass-storage.workspace = true
-cass-pages.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 dotenvy.workspace = true
@@ -29,7 +28,6 @@ tracing.workspace = true
 [dev-dependencies]
 cass-model = { workspace = true, features = ["test-support"] }
 cass-storage = { workspace = true, features = ["test-support"] }
-cass-pages = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 
 [lints]

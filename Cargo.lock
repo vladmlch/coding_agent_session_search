@@ -685,7 +685,6 @@ version = "0.11.0"
 dependencies = [
  "anyhow",
  "cass-model",
- "cass-pages",
  "cass-storage",
  "chrono",
  "dotenvy",

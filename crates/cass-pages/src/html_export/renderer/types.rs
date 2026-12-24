@@ -1,4 +1,5 @@
 use super::agent_identity::{ICON_CHECK, ICON_LOADER, ICON_X};
+pub use cass_model::model::tool_call::{ToolCall, ToolStatus};
 
 /// Errors that can occur during rendering.
 #[derive(Debug, thiserror::Error)]
@@ -73,35 +74,14 @@ pub struct Message {
     pub author: Option<String>,
 }
 
-/// Tool call information.
-#[derive(Debug, Clone)]
-pub struct ToolCall {
-    /// Tool name (e.g., "Bash", "Read", "Write")
-    pub name: String,
-
-    /// Tool input/arguments (usually JSON)
-    pub input: String,
-
-    /// Tool output/result
-    pub output: Option<String>,
-
-    /// Execution status (success, error, etc.)
-    pub status: Option<ToolStatus>,
-
-    /// Provider correlation ID linking a tool call to its later result.
-    pub correlation_id: Option<String>,
+pub(super) trait ToolStatusRenderExt {
+    fn css_class(&self) -> &'static str;
+    fn icon_svg(&self) -> &'static str;
+    fn label(&self) -> &'static str;
 }
 
-/// Status of a tool execution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolStatus {
-    Success,
-    Error,
-    Pending,
-}
-
-impl ToolStatus {
-    pub(super) fn css_class(&self) -> &'static str {
+impl ToolStatusRenderExt for ToolStatus {
+    fn css_class(&self) -> &'static str {
         match self {
             ToolStatus::Success => "tool-status-success",
             ToolStatus::Error => "tool-status-error",
@@ -109,7 +89,7 @@ impl ToolStatus {
         }
     }
 
-    pub(super) fn icon_svg(&self) -> &'static str {
+    fn icon_svg(&self) -> &'static str {
         match self {
             ToolStatus::Success => ICON_CHECK,
             ToolStatus::Error => ICON_X,
@@ -117,7 +97,7 @@ impl ToolStatus {
         }
     }
 
-    pub(super) fn label(&self) -> &'static str {
+    fn label(&self) -> &'static str {
         match self {
             ToolStatus::Success => "success",
             ToolStatus::Error => "error",

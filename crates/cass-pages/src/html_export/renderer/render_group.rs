@@ -13,6 +13,7 @@ use super::render_message::{
 };
 use super::types::{
     MessageGroup, MessageGroupType, RenderError, RenderOptions, ToolCallWithResult,
+    ToolStatusRenderExt,
 };
 
 // ============================================================================
