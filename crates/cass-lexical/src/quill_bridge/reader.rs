@@ -355,7 +355,7 @@ pub fn open_cass_reader(path: &Path) -> Result<QuillSearchIndex> {
 
 /// [`open_cass_reader`] with its own query-fuel ceiling, for tests that need a
 /// query to run out of fuel without a process-wide environment variable.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn open_cass_reader_with_query_fuel_budget(
     path: &Path,
     query_fuel_budget: u64,

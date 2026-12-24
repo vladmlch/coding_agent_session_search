@@ -1759,7 +1759,7 @@ fn schema_init_extensions_flag_uses_authorized_writer_then_exits() -> Result<()>
     let storage = FrankenStorage::open(&db)?;
     drop(storage);
 
-    let status = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let mut p = std::env::current_exe().expect("current_exe"); p.pop(); if p.ends_with("deps") { p.pop(); } p.push(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }); p }))
+    let status = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let base = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target")); base.join("debug").join(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }) }))
         .arg("--stdio")
         .arg("--init-extensions")
         .arg("--data-dir")
@@ -1790,7 +1790,7 @@ fn schema_init_extensions_flag_uses_authorized_writer_then_exits() -> Result<()>
 /// installs the `viewer_*` profile AND the canonical-observer triggers, then
 /// exits without serving.
 fn init_extensions(bridge: &BridgeHarness) -> Result<()> {
-    let status = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let mut p = std::env::current_exe().expect("current_exe"); p.pop(); if p.ends_with("deps") { p.pop(); } p.push(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }); p }))
+    let status = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let base = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target")); base.join("debug").join(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }) }))
         .arg("--stdio")
         .arg("--init-extensions")
         .arg("--data-dir")
@@ -6993,7 +6993,7 @@ fn backfill_viewer_extensions_flag_repairs_preexisting_archive() -> Result<()> {
     );
     drop(reader);
 
-    let status = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let mut p = std::env::current_exe().expect("current_exe"); p.pop(); if p.ends_with("deps") { p.pop(); } p.push(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }); p }))
+    let status = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let base = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target")); base.join("debug").join(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }) }))
         .arg("--stdio")
         .arg("--backfill-viewer-extensions")
         .arg("--data-dir")
@@ -7025,7 +7025,7 @@ fn backfill_viewer_extensions_flag_repairs_preexisting_archive() -> Result<()> {
     drop(reader);
 
     // Idempotent second run exits cleanly and changes nothing.
-    let status = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let mut p = std::env::current_exe().expect("current_exe"); p.pop(); if p.ends_with("deps") { p.pop(); } p.push(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }); p }))
+    let status = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let base = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target")); base.join("debug").join(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }) }))
         .arg("--stdio")
         .arg("--backfill-viewer-extensions")
         .arg("--data-dir")
@@ -7155,7 +7155,7 @@ fn run_cass_index_incremental(fixture: &IngestFixture, extra_env: &[(&str, &str)
 /// Production `--init-extensions` writer pass (schema + canonical
 /// observers), the same flag an operator runs.
 fn run_init_extensions(fixture: &IngestFixture) -> Result<()> {
-    let status = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let mut p = std::env::current_exe().expect("current_exe"); p.pop(); if p.ends_with("deps") { p.pop(); } p.push(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }); p }))
+    let status = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let base = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target")); base.join("debug").join(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }) }))
         .arg("--stdio")
         .arg("--init-extensions")
         .arg("--data-dir")
@@ -7174,7 +7174,7 @@ fn run_init_extensions(fixture: &IngestFixture) -> Result<()> {
 /// resumable reconcile path for pending/failed generations).
 #[cfg(feature = "viewer-test-hooks")]
 fn run_backfill(fixture: &IngestFixture) -> Result<()> {
-    let status = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let mut p = std::env::current_exe().expect("current_exe"); p.pop(); if p.ends_with("deps") { p.pop(); } p.push(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }); p }))
+    let status = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let base = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target")); base.join("debug").join(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }) }))
         .arg("--stdio")
         .arg("--backfill-viewer-extensions")
         .arg("--data-dir")
@@ -8873,7 +8873,7 @@ fn hard_backstop_still_kills_a_genuinely_stuck_request() -> Result<()> {
     let db = data_dir.join("archive.db");
     let storage = FrankenStorage::open(&db)?;
     drop(storage);
-    let mut child = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let mut p = std::env::current_exe().expect("current_exe"); p.pop(); if p.ends_with("deps") { p.pop(); } p.push(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }); p }))
+    let mut child = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let base = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target")); base.join("debug").join(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }) }))
         .arg("--stdio")
         .arg("--data-dir")
         .arg(&data_dir)

@@ -54,8 +54,8 @@ pub use merge_plan::{
     CASS_LEXICAL_MERGE_MAX_OUTPUT_BYTES_DEFAULT, CASS_LEXICAL_MERGE_MAX_OUTPUT_BYTES_ENV,
     lexical_merge_max_output_bytes,
 };
-#[cfg(test)]
-pub(crate) use reader::open_cass_reader_with_query_fuel_budget;
+#[cfg(any(test, feature = "test-support"))]
+pub use reader::open_cass_reader_with_query_fuel_budget;
 pub use reader::{
     CASS_SEGMENT_PRESSURE_FILES, QuillDirectoryFootprint, QuillLexicalDocHit, QuillLexicalPage,
     QuillManifestLiveDocs, QuillManifestSource, canonical_message_query, content_snippet_generator,

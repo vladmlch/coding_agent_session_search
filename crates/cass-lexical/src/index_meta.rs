@@ -148,17 +148,15 @@ struct FederatedManifest {
 
 fn validate_schema_hash_file(dir: &Path) -> Result<()> {
     let hash_file = dir.join("schema_hash.txt");
-    if hash_file.is_file() {
-        let raw = fs::read_to_string(&hash_file)
-            .with_context(|| format!("reading schema hash file {}", hash_file.display()))?;
-        if !frankensearch_quill::cass::cass_schema_hash_matches(raw.trim()) {
-            anyhow::bail!(
-                "schema hash mismatch in {}: expected {}, found {}",
-                hash_file.display(),
-                frankensearch_quill::cass::CASS_SCHEMA_HASH,
-                raw.trim()
-            );
-        }
+    let raw = fs::read_to_string(&hash_file)
+        .with_context(|| format!("missing or unreadable schema hash file {}", hash_file.display()))?;
+    if !frankensearch_quill::cass::cass_schema_hash_matches(raw.trim()) {
+        anyhow::bail!(
+            "schema hash mismatch in {}: expected {}, found {}",
+            hash_file.display(),
+            frankensearch_quill::cass::CASS_SCHEMA_HASH,
+            raw.trim()
+        );
     }
     Ok(())
 }

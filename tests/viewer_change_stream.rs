@@ -728,7 +728,7 @@ const EVENT_ARGS: &[&str] = &["--enable-viewer-events", "--event-poll-ms", "25"]
 /// `viewer_*` profile AND the journal observers exist before subscribers
 /// attach (mirrors the Task-4 helper in tests/viewer_bridge_extensions.rs).
 fn init_extensions(bridge: &BridgeHarness) -> Result<()> {
-    let status = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let mut p = std::env::current_exe().expect("current_exe"); p.pop(); if p.ends_with("deps") { p.pop(); } p.push(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }); p }))
+    let status = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let base = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target")); base.join("debug").join(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }) }))
         .arg("--stdio")
         .arg("--init-extensions")
         .arg("--data-dir")
