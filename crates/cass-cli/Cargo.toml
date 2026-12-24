@@ -45,7 +45,7 @@ same-file.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 strsim = "0.11.1"
-sysinfo = { version = "*", default-features = false, features = ["system"] }
+sysinfo.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 toon.workspace = true
