@@ -143,7 +143,7 @@ version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -154,7 +154,7 @@ checksum = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -503,7 +503,6 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "cass-model",
- "cass-search",
  "cass-storage",
  "chrono",
  "clap",
@@ -511,6 +510,7 @@ dependencies = [
  "hex",
  "libc",
  "rusqlite",
+ "same-file",
  "serde",
  "serde_json",
  "sha2 0.11.0",
@@ -527,6 +527,7 @@ dependencies = [
  "asupersync",
  "base64 0.23.1",
  "blake3",
+ "cass-archive",
  "cass-connectors",
  "cass-daemon",
  "cass-doctor",
@@ -572,12 +573,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-codex-format"
+version = "0.11.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cass-connectors"
 version = "0.11.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "cass-codex-format",
+ "cass-env-test-support",
  "cass-model",
+ "cass-runtime-support",
+ "cass-source-policy",
  "chrono",
  "dirs",
  "dotenvy",
@@ -642,7 +656,7 @@ dependencies = [
  "colored",
  "dirs",
  "dotenvy",
- "franken-agent-detection",
+ "franken-agent-discovery",
  "frankensearch",
  "fs2",
  "glob",
@@ -662,14 +676,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-env-test-support"
+version = "0.11.0"
+
+[[package]]
 name = "cass-export"
 version = "0.11.0"
 dependencies = [
  "anyhow",
- "cass-connectors",
  "cass-model",
  "cass-pages",
- "cass-search",
  "cass-storage",
  "chrono",
  "dotenvy",
@@ -692,7 +708,9 @@ dependencies = [
  "blake3",
  "cass-connectors",
  "cass-model",
+ "cass-normalized-bridge",
  "cass-search",
+ "cass-source-policy",
  "cass-storage",
  "cass-viewer-extensions",
  "chrono",
@@ -748,6 +766,16 @@ dependencies = [
  "tempfile",
  "toml",
  "tracing",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "cass-normalized-bridge"
+version = "0.11.0"
+dependencies = [
+ "cass-model",
+ "franken-agent-types",
+ "serde_json",
 ]
 
 [[package]]
@@ -786,14 +814,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-runtime-support"
+version = "0.11.0"
+dependencies = [
+ "cass-model",
+ "dotenvy",
+ "libc",
+ "serde",
+ "serde_json",
+ "serial_test",
+ "tempfile",
+ "tracing",
+ "wait-timeout",
+]
+
+[[package]]
 name = "cass-search"
 version = "0.11.0"
 dependencies = [
  "anyhow",
  "asupersync",
  "blake3",
+ "cass-codex-format",
  "cass-connectors",
+ "cass-env-test-support",
  "cass-model",
+ "cass-normalized-bridge",
+ "cass-runtime-support",
  "cass-storage",
  "cass-viewer-extensions",
  "chrono",
@@ -801,7 +848,8 @@ dependencies = [
  "crc32fast",
  "crossbeam-channel",
  "dotenvy",
- "franken-agent-detection",
+ "franken-agent-sqlite",
+ "franken-agent-types",
  "frankensearch",
  "fs2",
  "half",
@@ -835,13 +883,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-source-policy"
+version = "0.11.0"
+dependencies = [
+ "dotenvy",
+ "tempfile",
+]
+
+[[package]]
 name = "cass-storage"
 version = "0.11.0"
 dependencies = [
  "anyhow",
  "blake3",
  "cass-connectors",
+ "cass-env-test-support",
  "cass-model",
+ "cass-runtime-support",
+ "cass-source-policy",
  "chrono",
  "clap",
  "crc32fast",
@@ -849,7 +908,9 @@ dependencies = [
  "dirs",
  "dotenvy",
  "dunce",
- "franken-agent-detection",
+ "franken-agent-sqlite",
+ "franken-agent-token-usage",
+ "franken-agent-types",
  "fs2",
  "glob",
  "itoa",
@@ -895,7 +956,7 @@ dependencies = [
  "cass-viewer-extensions",
  "clap",
  "dotenvy",
- "frankensearch",
+ "frankensearch-quill",
  "rand 0.10.3",
  "rusqlite",
  "serde",
@@ -913,7 +974,7 @@ dependencies = [
  "cass-model",
  "cass-storage",
  "dotenvy",
- "frankensearch",
+ "frankensearch-quill",
  "hex",
  "regex",
  "rmp-serde",
@@ -1244,7 +1305,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -1794,7 +1855,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -1933,7 +1994,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -2050,7 +2111,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "franken-agent-detection"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=a60d0f126037230a649c7d7ee923d1c42954a270#a60d0f126037230a649c7d7ee923d1c42954a270"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=a898d498bc2d50bf1d57a4745235bfb6ce4e4a77#a898d498bc2d50bf1d57a4745235bfb6ce4e4a77"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -2059,6 +2120,11 @@ dependencies = [
  "chrono",
  "dirs",
  "dotenvy",
+ "franken-agent-discovery",
+ "franken-agent-scan-core",
+ "franken-agent-sqlite",
+ "franken-agent-token-usage",
+ "franken-agent-types",
  "fs4",
  "once_cell",
  "rusqlite",
@@ -2069,6 +2135,60 @@ dependencies = [
  "urlencoding",
  "walkdir",
  "zstd",
+]
+
+[[package]]
+name = "franken-agent-discovery"
+version = "0.3.11"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=a898d498bc2d50bf1d57a4745235bfb6ce4e4a77#a898d498bc2d50bf1d57a4745235bfb6ce4e4a77"
+dependencies = [
+ "chrono",
+ "dirs",
+ "franken-agent-types",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "franken-agent-scan-core"
+version = "0.3.11"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=a898d498bc2d50bf1d57a4745235bfb6ce4e4a77#a898d498bc2d50bf1d57a4745235bfb6ce4e4a77"
+dependencies = [
+ "anyhow",
+ "franken-agent-types",
+ "once_cell",
+ "serde_json",
+]
+
+[[package]]
+name = "franken-agent-sqlite"
+version = "0.3.11"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=a898d498bc2d50bf1d57a4745235bfb6ce4e4a77#a898d498bc2d50bf1d57a4745235bfb6ce4e4a77"
+dependencies = [
+ "fs4",
+ "rusqlite",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "franken-agent-token-usage"
+version = "0.3.11"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=a898d498bc2d50bf1d57a4745235bfb6ce4e4a77#a898d498bc2d50bf1d57a4745235bfb6ce4e4a77"
+dependencies = [
+ "franken-agent-types",
+ "serde_json",
+]
+
+[[package]]
+name = "franken-agent-types"
+version = "0.3.11"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=a898d498bc2d50bf1d57a4745235bfb6ce4e4a77#a898d498bc2d50bf1d57a4745235bfb6ce4e4a77"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2128,7 +2248,7 @@ dependencies = [
 [[package]]
 name = "frankensearch"
 version = "0.7.1"
-source = "git+https://github.com/vladmlch/frankensearch?rev=4abd2531077970e2582d0cbbecddcd47fbee9aca#4abd2531077970e2582d0cbbecddcd47fbee9aca"
+source = "git+https://github.com/vladmlch/frankensearch?rev=6836a9486d2e6def27f6839722d432ccaaab5055#6836a9486d2e6def27f6839722d432ccaaab5055"
 dependencies = [
  "asupersync",
  "frankensearch-core",
@@ -2147,7 +2267,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-core"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=4abd2531077970e2582d0cbbecddcd47fbee9aca#4abd2531077970e2582d0cbbecddcd47fbee9aca"
+source = "git+https://github.com/vladmlch/frankensearch?rev=6836a9486d2e6def27f6839722d432ccaaab5055#6836a9486d2e6def27f6839722d432ccaaab5055"
 dependencies = [
  "asupersync",
  "compact_str 0.10.0",
@@ -2163,7 +2283,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-embed"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=4abd2531077970e2582d0cbbecddcd47fbee9aca#4abd2531077970e2582d0cbbecddcd47fbee9aca"
+source = "git+https://github.com/vladmlch/frankensearch?rev=6836a9486d2e6def27f6839722d432ccaaab5055#6836a9486d2e6def27f6839722d432ccaaab5055"
 dependencies = [
  "asupersync",
  "frankensearch-core",
@@ -2178,7 +2298,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-fusion"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=4abd2531077970e2582d0cbbecddcd47fbee9aca#4abd2531077970e2582d0cbbecddcd47fbee9aca"
+source = "git+https://github.com/vladmlch/frankensearch?rev=6836a9486d2e6def27f6839722d432ccaaab5055#6836a9486d2e6def27f6839722d432ccaaab5055"
 dependencies = [
  "ahash",
  "asupersync",
@@ -2198,7 +2318,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-index"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=4abd2531077970e2582d0cbbecddcd47fbee9aca#4abd2531077970e2582d0cbbecddcd47fbee9aca"
+source = "git+https://github.com/vladmlch/frankensearch?rev=6836a9486d2e6def27f6839722d432ccaaab5055#6836a9486d2e6def27f6839722d432ccaaab5055"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2206,6 +2326,7 @@ dependencies = [
  "crc32fast",
  "frankenhnsw",
  "frankensearch-core",
+ "frankensearch-mmap",
  "half",
  "libc",
  "memmap2",
@@ -2224,7 +2345,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-lexical"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=4abd2531077970e2582d0cbbecddcd47fbee9aca#4abd2531077970e2582d0cbbecddcd47fbee9aca"
+source = "git+https://github.com/vladmlch/frankensearch?rev=6836a9486d2e6def27f6839722d432ccaaab5055#6836a9486d2e6def27f6839722d432ccaaab5055"
 dependencies = [
  "asupersync",
  "frankensearch-core",
@@ -2236,9 +2357,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "frankensearch-mmap"
+version = "0.4.0"
+source = "git+https://github.com/vladmlch/frankensearch?rev=6836a9486d2e6def27f6839722d432ccaaab5055#6836a9486d2e6def27f6839722d432ccaaab5055"
+dependencies = [
+ "memmap2",
+]
+
+[[package]]
 name = "frankensearch-quill"
 version = "0.4.1"
-source = "git+https://github.com/vladmlch/frankensearch?rev=4abd2531077970e2582d0cbbecddcd47fbee9aca#4abd2531077970e2582d0cbbecddcd47fbee9aca"
+source = "git+https://github.com/vladmlch/frankensearch?rev=6836a9486d2e6def27f6839722d432ccaaab5055#6836a9486d2e6def27f6839722d432ccaaab5055"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2248,7 +2377,7 @@ dependencies = [
  "compact_str 0.10.0",
  "crc32fast",
  "frankensearch-core",
- "frankensearch-index",
+ "frankensearch-mmap",
  "rayon",
  "rustix 1.1.5",
  "same-file",
@@ -2265,7 +2394,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-rerank"
 version = "0.5.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=4abd2531077970e2582d0cbbecddcd47fbee9aca#4abd2531077970e2582d0cbbecddcd47fbee9aca"
+source = "git+https://github.com/vladmlch/frankensearch?rev=6836a9486d2e6def27f6839722d432ccaaab5055#6836a9486d2e6def27f6839722d432ccaaab5055"
 dependencies = [
  "asupersync",
  "bytemuck",
@@ -4124,7 +4253,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4591,7 +4720,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf"
 dependencies = [
  "anyhow",
- "itertools 0.14.0",
+ "itertools 0.13.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -4944,7 +5073,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5283,7 +5412,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5559,7 +5688,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.5",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5569,7 +5698,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
 dependencies = [
  "rustix 1.1.5",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6252,7 +6381,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]

@@ -196,16 +196,16 @@ fn readme_and_agents_dependency_pins_match_cargo_toml() {
 #[test]
 fn a_stale_registry_pin_row_is_reported() {
     let pins = exact_pins(&read("Cargo.toml"));
-    let current = &pins["frankensearch"].version;
+    let current = &pins["asupersync"].version;
     let stale = read("README.md").replace(
-        &format!("| `frankensearch` | crates.io `={current}`"),
-        "| `frankensearch` | crates.io `=0.0.1`",
+        &format!("| `asupersync` | crates.io `={current}`"),
+        "| `asupersync` | crates.io `=0.0.1`",
     );
     let (mismatches, _) = pin_mismatches(&stale, &pins);
     assert_eq!(
         mismatches,
         vec![format!(
-            "frankensearch: documented `=0.0.1`, Cargo.toml pins `={current}`"
+            "asupersync: documented `=0.0.1`, Cargo.toml pins `={current}`"
         )]
     );
 }
@@ -234,6 +234,8 @@ fn workspace_inherited_pins_resolve_exact_versions_and_revs() {
     let current = exact_pins(&read("Cargo.toml"));
     let fad = &current["franken-agent-detection"];
     let fad_rev = fad.rev.as_deref().expect("fad git rev");
+    let fs = &current["frankensearch"];
+    let fs_rev = fs.rev.as_deref().expect("frankensearch git rev");
     let ws_manifest = format!(
         r#"[workspace]
 members = ["crates/cass-model"]
@@ -242,7 +244,7 @@ members = ["crates/cass-model"]
 rusqlite = {{ version = "={rusqlite}", features = ["bundled", "modern_sqlite"] }}
 franken-agent-detection = {{ version = "={fad_ver}", git = "https://github.com/vladmlch/franken_agent_detection", rev = "{fad_rev}", features = ["connectors"] }}
 asupersync = {{ version = "={asupersync}" }}
-frankensearch = {{ version = "={frankensearch}", default-features = false, features = ["hash"] }}
+frankensearch = {{ version = "={frankensearch}", git = "https://github.com/vladmlch/frankensearch", rev = "{fs_rev}", default-features = false, features = ["hash"] }}
 toon = {{ version = "={toon}", package = "tru" }}
 
 [dependencies]
@@ -256,7 +258,8 @@ toon = {{ workspace = true }}
         fad_ver = fad.version,
         fad_rev = fad_rev,
         asupersync = current["asupersync"].version,
-        frankensearch = current["frankensearch"].version,
+        frankensearch = fs.version,
+        fs_rev = fs_rev,
         toon = current["toon"].version,
     );
     let ws_pins = exact_pins(&ws_manifest);

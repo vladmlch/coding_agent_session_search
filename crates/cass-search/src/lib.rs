@@ -1,7 +1,7 @@
 #![recursion_limit = "512"]
 #![cfg_attr(not(test), deny(unsafe_code))]
 
-use cass_connectors::{connectors, sources};
+use cass_connectors::sources;
 use cass_model::model::paths::{path_identities_match, stored_path_identity_matches};
 #[cfg(test)]
 use cass_model::subsystem_coverage_matrix;
