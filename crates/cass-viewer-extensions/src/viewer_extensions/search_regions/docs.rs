@@ -90,23 +90,7 @@ pub struct SessionScopeDoc {
 /// of its own. `lengths` are per-region char contributions INCLUDING the
 /// `'\n'` separator ([`super::SESSION_REGION_TEXT_SQL`]'s `+ 1`); the returned
 /// `(start, end)` ranges are half-open index ranges over `lengths`.
-pub fn pack_region_boundaries(lengths: &[u64], cap: u64) -> Vec<(usize, usize)> {
-    let mut ranges = Vec::new();
-    let mut start = 0_usize;
-    let mut total = 0_u64;
-    for (index, &len) in lengths.iter().enumerate() {
-        if index > start && total.saturating_add(len) > cap {
-            ranges.push((start, index));
-            start = index;
-            total = 0;
-        }
-        total = total.saturating_add(len);
-    }
-    if start < lengths.len() {
-        ranges.push((start, lengths.len()));
-    }
-    ranges
-}
+pub use super::queries::pack_region_boundaries;
 
 /// The authoritative session×scope doc derivation for one conversation
 /// (Stage 1 §6.1/§6.2): reads the committed region inventory, groups the

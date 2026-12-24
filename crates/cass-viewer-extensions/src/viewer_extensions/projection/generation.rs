@@ -357,6 +357,8 @@ pub fn publish_ingest_generation_in_tx(
     // the parent's `subagents` regions gain a new descriptor — targeted
     // meta replacement on that parent's rows inside the same transaction
     // (its message-bound region ordinals never renumber).
+#[cfg(feature = "quill")]
+    {
     crate::viewer_extensions::search_regions::publish_search_regions(
         db,
         conversation_id,
@@ -379,6 +381,7 @@ pub fn publish_ingest_generation_in_tx(
         && parent_id != conversation_id
     {
         crate::viewer_extensions::search_regions::replace_meta_regions(db, parent_id)?;
+    }
     }
     crate::viewer_extensions::facts::write_ingest_receipt(db, receipt)?;
     Ok((facts_outcome, structure_outcome))

@@ -9,7 +9,6 @@ use crate::franken_sync::compat::{ParamValue, RowExt};
 use crate::viewer_extensions::facts::{FACTS_EXTRACTOR_VERSION, FactsDb};
 use crate::viewer_extensions::projection::PROJECTION_VERSION;
 
-use super::docs::pack_region_boundaries;
 use super::{
     DOCS_PUBLISHED, REGION_DOC_BASE, REGION_VERSION, RegionRow, SESSION_DOC_CHUNK_CHAR_CAP,
 };
@@ -583,4 +582,22 @@ pub fn region_reproject_stale_session_ids(db: &impl FactsDb) -> Result<Vec<i64>>
     ];
     db.facts_query_map(sql, &params, |row| row.get_typed::<i64>(0))
         .context("listing sessions needing region re-projection")
+}
+
+pub fn pack_region_boundaries(lengths: &[u64], cap: u64) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut start = 0_usize;
+    let mut total = 0_u64;
+    for (index, &len) in lengths.iter().enumerate() {
+        if index > start && total.saturating_add(len) > cap {
+            ranges.push((start, index));
+            start = index;
+            total = 0;
+        }
+        total = total.saturating_add(len);
+    }
+    if start < lengths.len() {
+        ranges.push((start, lengths.len()));
+    }
+    ranges
 }

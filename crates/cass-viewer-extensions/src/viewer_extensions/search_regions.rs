@@ -37,21 +37,25 @@
 mod derive_helpers;
 mod derive_message;
 mod derive_meta;
+#[cfg(feature = "quill")]
 mod docs;
+#[cfg(feature = "quill")]
 mod publish;
 mod queries;
-#[cfg(test)]
+#[cfg(all(test, feature = "quill"))]
 mod tests;
 
 pub use derive_message::derive_message_regions;
 pub use derive_meta::derive_meta_regions;
-#[cfg(test)]
-use docs::pack_region_boundaries;
+#[cfg(all(test, feature = "quill"))]
+use queries::pack_region_boundaries;
+#[cfg(feature = "quill")]
 pub use docs::{
     RegionDocSink, RegionDocStamp, SessionScopeDoc, hydrate_region_text, region_doc_stage,
     region_docs, region_docs_published_current, session_scope_cass_documents, session_scope_docs,
     stage_region_docs, stamp_region_docs_published,
 };
+#[cfg(feature = "quill")]
 pub use publish::{publish_search_regions, replace_meta_regions};
 #[doc(hidden)]
 pub use queries::has_region_marks_table;
