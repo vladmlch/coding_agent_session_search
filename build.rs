@@ -73,14 +73,14 @@ const CONTRACTS: &[DependencyContract] = &[
         crate_package_name: "franken-agent-detection",
         manifest_package_field: None,
         // Fork pin on vladmlch/franken_agent_detection (branch decomp/wave-f
-        // at a898d498bc2d): the rusqlite migration, Wave-D scan-failure
+        // at a027d91abc2d): the rusqlite migration, Wave-D scan-failure
         // closure, canonical token extraction for token_semantics_version=2
         // (uncached input tokens and reasoning-inclusive output tokens), and
         // Wave 1 workspace crate extraction.
         // See that repo's LOCAL_FIXES.md. Return to the upstream URL/rev once
         // upstream carries every row there.
         expected_git: "https://github.com/vladmlch/franken_agent_detection",
-        expected_rev: "a898d498bc2d50bf1d57a4745235bfb6ce4e4a77",
+        expected_rev: "a027d91a361ac07d4194b8065f6e40185da9f3fd",
         expected_version: "0.3.11",
         // Match the always-on SQLite transcript readers in Cargo.toml. Their
         // features are required even for --no-default-features CASS builds.
@@ -140,7 +140,7 @@ const CONTRACTS: &[DependencyContract] = &[
         // resolves from this one repository revision so Cargo cannot split
         // sibling crates between Git and crates.io identities.
         expected_git: "https://github.com/vladmlch/frankensearch",
-        expected_rev: "6836a9486d2e6def27f6839722d432ccaaab5055",
+        expected_rev: "84a8740277be124e737696e1ea816a9c94a2d754",
         expected_version: "0.7.1",
         // cass #308: the ort/ONNX `fastembed` stack was removed; semantic
         // embedding + reranking are now pure-Rust via frankensearch's `native`
@@ -388,7 +388,7 @@ fn validate_quill_source_pin(manifest_dir: &Path, manifest: &Value, packaged_man
     // contract: no per-crate `[patch.crates-io]` redirect remains, and the
     // lockfile must contain exactly one resolution for each family package.
     const EXPECTED_FORK_GIT: &str = "https://github.com/vladmlch/frankensearch";
-    const EXPECTED_FORK_REV: &str = "6836a9486d2e6def27f6839722d432ccaaab5055";
+    const EXPECTED_FORK_REV: &str = "84a8740277be124e737696e1ea816a9c94a2d754";
     const EXPECTED_VERSION: &str = "0.4.1";
     // A full-sha `rev = "<sha>"` git source serializes in Cargo.lock as
     // `git+<url>?rev=<sha>#<sha>`; with a full-sha rev the resolved
