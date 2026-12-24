@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 
-use crate::franken_sync::compat::{ParamValue, RowExt};
+use crate::franken_sync::compat::ParamValue;
+#[cfg(feature = "quill")]
+use crate::franken_sync::compat::RowExt;
 use crate::franken_sync::{Connection, TransactionBehavior};
 use crate::model::conversation_packet::ConversationPacket;
 use crate::model::types::Conversation;
@@ -357,31 +359,31 @@ pub fn publish_ingest_generation_in_tx(
     // the parent's `subagents` regions gain a new descriptor — targeted
     // meta replacement on that parent's rows inside the same transaction
     // (its message-bound region ordinals never renumber).
-#[cfg(feature = "quill")]
+    #[cfg(feature = "quill")]
     {
-    crate::viewer_extensions::search_regions::publish_search_regions(
-        db,
-        conversation_id,
-        &generation.packet,
-        &generation.structure,
-    )?;
-    let resolved_parent: Option<i64> = db
-        .facts_query_map(
-            "SELECT parent_conversation_id FROM viewer_session_facts \
+        crate::viewer_extensions::search_regions::publish_search_regions(
+            db,
+            conversation_id,
+            &generation.packet,
+            &generation.structure,
+        )?;
+        let resolved_parent: Option<i64> = db
+            .facts_query_map(
+                "SELECT parent_conversation_id FROM viewer_session_facts \
              WHERE conversation_id = ?1",
-            &[crate::franken_sync::compat::ParamValue::from(
-                conversation_id,
-            )],
-            |row| row.get_typed::<Option<i64>>(0),
-        )?
-        .into_iter()
-        .next()
-        .flatten();
-    if let Some(parent_id) = resolved_parent
-        && parent_id != conversation_id
-    {
-        crate::viewer_extensions::search_regions::replace_meta_regions(db, parent_id)?;
-    }
+                &[crate::franken_sync::compat::ParamValue::from(
+                    conversation_id,
+                )],
+                |row| row.get_typed::<Option<i64>>(0),
+            )?
+            .into_iter()
+            .next()
+            .flatten();
+        if let Some(parent_id) = resolved_parent
+            && parent_id != conversation_id
+        {
+            crate::viewer_extensions::search_regions::replace_meta_regions(db, parent_id)?;
+        }
     }
     crate::viewer_extensions::facts::write_ingest_receipt(db, receipt)?;
     Ok((facts_outcome, structure_outcome))

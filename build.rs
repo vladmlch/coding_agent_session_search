@@ -73,7 +73,7 @@ const CONTRACTS: &[DependencyContract] = &[
         crate_package_name: "franken-agent-detection",
         manifest_package_field: None,
         // Fork pin on vladmlch/franken_agent_detection (branch decomp/wave-f
-        // at a027d91abc2d): the rusqlite migration, Wave-D scan-failure
+        // at a027d91a361a): the rusqlite migration, Wave-D scan-failure
         // closure, canonical token extraction for token_semantics_version=2
         // (uncached input tokens and reasoning-inclusive output tokens), and
         // Wave 1 workspace crate extraction.

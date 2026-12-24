@@ -7,6 +7,7 @@ use cass_connectors::source_onboarding;
 pub use cass_connectors::connectors;
 pub mod sources {
     pub mod provenance {
+        pub use cass_model::path_to_safe_dirname;
         pub use cass_provenance::{LOCAL_SOURCE_ID, Origin, Source, SourceFilter, SourceKind};
     }
 }

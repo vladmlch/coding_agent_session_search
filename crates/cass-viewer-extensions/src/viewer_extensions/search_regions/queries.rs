@@ -584,6 +584,7 @@ pub fn region_reproject_stale_session_ids(db: &impl FactsDb) -> Result<Vec<i64>>
         .context("listing sessions needing region re-projection")
 }
 
+/// Pack region boundary offsets into little-endian bytes for SQLite BLOB storage.
 pub fn pack_region_boundaries(lengths: &[u64], cap: u64) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     let mut start = 0_usize;
