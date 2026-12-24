@@ -230,7 +230,7 @@ pub(super) struct SegmentFoldProfile {
 /// exceeded". A term's postings cover at most every document the sources
 /// hold, so a fold within this bound cannot hit the limit whatever the text.
 pub(super) const MAX_FOLD_OUTPUT_DOCS: u64 =
-    frankensearch::quill::quiver::DEFAULT_MAX_POSTINGS_PER_TERM as u64;
+    frankensearch_quill::quiver::DEFAULT_MAX_POSTINGS_PER_TERM as u64;
 
 /// Physical documents a concat merge of `run` would hold (GH #498).
 pub(super) fn fold_doc_count(run: &[SegmentFoldProfile]) -> u64 {

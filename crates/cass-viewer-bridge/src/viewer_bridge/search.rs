@@ -2,11 +2,11 @@
 use std::path::Path;
 
 use anyhow::Result;
-use cass_search::search::quill_bridge::{
+use cass_lexical::quill_bridge::{
     QuillCassFields, QuillLexicalPage, open_cass_reader, search_paginated, stored_i64, stored_text,
     stored_u64,
 };
-use cass_search::search::tantivy::{
+use cass_lexical::index_meta::{
     expected_index_dir, open_federated_search_readers, searchable_index_fingerprint,
     validate_searchable_index_contract,
 };
@@ -121,7 +121,7 @@ fn parse_lexical_query_with_implicit_prefix(
     // inside the engine — measured, not assumed. It also keeps the
     // bridge's verdict identical to the CLI's `query-depth-exceeded`
     // refusal for the same query.
-    if let Err(exceeded) = cass_search::search::query::ensure_query_nesting_depth(text) {
+    if let Err(exceeded) = cass_lexical::query_depth::ensure_query_nesting_depth(text) {
         return Err(refuse(
             "invalid_request",
             format!(
@@ -162,18 +162,18 @@ fn parse_lexical_query_with_implicit_prefix(
 /// Two engine refusals mean "no complete ranking receipt" rather than a
 /// partial answer: query-fuel exhaustion, and the per-leaf glob-expansion
 /// cap (a prefix or wildcard literal matching more dictionary terms than
-/// [`cass_search::search::quill_bridge::cass_quill_config`] allows). The glob
+/// [`cass_lexical::quill_bridge::cass_quill_config`] allows). The glob
 /// branch refuses typed — never a silently truncated match set — and its
 /// message names the pattern the engine exploded (the engine diagnostic is
 /// embedded verbatim, so the refusal carries the exact term) plus the
 /// actionable remedy: a longer prefix before the wildcard.
 fn lexical_page_refusal(error: anyhow::Error, query: &str) -> anyhow::Error {
-    if cass_search::search::quill_bridge::is_query_fuel_exhausted(&error) {
+    if cass_lexical::quill_bridge::is_query_fuel_exhausted(&error) {
         refuse(
             "ranking_budget_exceeded",
             "Quill query fuel exhausted; no complete ranking receipt",
         )
-    } else if cass_search::search::quill_bridge::is_glob_expansion_limited(&error) {
+    } else if cass_lexical::quill_bridge::is_glob_expansion_limited(&error) {
         refuse(
             "ranking_budget_exceeded",
             format!(
@@ -200,7 +200,7 @@ fn search_paginated_with_exact_term_fallback(
     let query = scope_query(query);
     match search_paginated(reader, &query, limit, offset, exact_count) {
         Err(error)
-            if cass_search::search::quill_bridge::is_glob_expansion_limited(&error)
+            if cass_lexical::quill_bridge::is_glob_expansion_limited(&error)
                 && cass_query_can_use_exact_term_fallback(text) =>
         {
             // XRP-003: hidden prefix recall of a bare exact term is optional.
@@ -233,7 +233,7 @@ pub fn raw_page(
         offset,
         limit,
         true,
-        cass_search::search::quill_bridge::region_documents_query,
+        cass_lexical::quill_bridge::region_documents_query,
     )
 }
 
@@ -262,7 +262,7 @@ pub fn raw_page_session_docs(
         offset,
         limit,
         exact_count,
-        cass_search::search::quill_bridge::session_scope_documents_query,
+        cass_lexical::quill_bridge::session_scope_documents_query,
     )
 }
 
@@ -292,7 +292,7 @@ pub fn raw_page_canonical(
         offset,
         limit,
         true,
-        cass_search::search::quill_bridge::canonical_message_query,
+        cass_lexical::quill_bridge::canonical_message_query,
     )
 }
 
@@ -307,7 +307,7 @@ pub struct RawRankHit {
 
 pub fn decode_hit(
     reader: &QuillSearchIndex,
-    hit: &cass_search::search::quill_bridge::QuillLexicalDocHit,
+    hit: &cass_lexical::quill_bridge::QuillLexicalDocHit,
     reader_key: &str,
 ) -> Result<RawRankHit> {
     let fields = QuillCassFields::compiled();
@@ -344,7 +344,7 @@ pub fn decode_hit(
 mod tests {
     use super::*;
     use crate::viewer_bridge::protocol::Refusal;
-    use cass_search::search::quill_bridge::{
+    use cass_lexical::quill_bridge::{
         QuillCassIndex, open_cass_reader_with_glob_expansion_limit,
     };
     use frankensearch_quill::cass::CassDocument;
@@ -496,8 +496,8 @@ mod tests {
         // data-driven.
         let at_limit = format!(
             "{}term{}",
-            "(".repeat(cass_search::search::query::MAX_QUERY_NESTING_DEPTH),
-            ")".repeat(cass_search::search::query::MAX_QUERY_NESTING_DEPTH)
+            "(".repeat(cass_lexical::query_depth::MAX_QUERY_NESTING_DEPTH),
+            ")".repeat(cass_lexical::query_depth::MAX_QUERY_NESTING_DEPTH)
         );
         parse_lexical_query(&at_limit, &CassQueryFilters::default())
             .expect("a query at exactly the nesting bound is admitted");

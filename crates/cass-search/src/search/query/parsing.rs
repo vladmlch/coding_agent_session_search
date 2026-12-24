@@ -113,7 +113,7 @@ pub(in crate::search::query) fn cass_bool_tokens(raw: &str) -> Vec<CassBoolToken
 /// line and ~40× above the deepest query cass's metamorphic corpus
 /// generator produces (depth 3, tests/search_metamorphic.rs) — far past
 /// any human-written query.
-pub const MAX_QUERY_NESTING_DEPTH: usize = 128;
+pub use cass_lexical::query_depth::{MAX_QUERY_NESTING_DEPTH, QueryDepthExceeded, ensure_query_nesting_depth};
 
 /// Group nesting depth of a token stream: the deepest run of [`Open`](CassBoolToken::Open)
 /// tokens minus their matching [`Close`](CassBoolToken::Close) tokens.
@@ -137,42 +137,7 @@ pub(in crate::search::query) fn cass_bool_token_nesting_depth(tokens: &[CassBool
 /// A query whose group nesting exceeds [`MAX_QUERY_NESTING_DEPTH`]. The
 /// message names both numbers so every refusal surface (CLI envelope,
 /// bridge refusal, library error) is actionable without extra lookups.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QueryDepthExceeded {
-    /// The nesting depth the lexer read.
-    pub depth: usize,
-    /// The limit the query exceeded ([`MAX_QUERY_NESTING_DEPTH`]).
-    pub limit: usize,
-}
 
-impl std::fmt::Display for QueryDepthExceeded {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "query nesting depth {} exceeds the limit of {} groups",
-            self.depth, self.limit
-        )
-    }
-}
-
-impl std::error::Error for QueryDepthExceeded {}
-
-/// Refuse a query nested deeper than [`MAX_QUERY_NESTING_DEPTH`] before
-/// any search lane runs. `CassBoolParser::parse` refuses the same
-/// input at its own entry; this is the user-facing gate the
-/// [`SearchClient`](super::SearchClient) entries, the CLI handlers and the viewer bridge
-/// share, so a too-deep query surfaces as one typed error instead of a
-/// lane-specific degradation.
-pub fn ensure_query_nesting_depth(query: &str) -> Result<(), QueryDepthExceeded> {
-    let depth = cass_bool_token_nesting_depth(&cass_bool_tokens(query));
-    if depth > MAX_QUERY_NESTING_DEPTH {
-        return Err(QueryDepthExceeded {
-            depth,
-            limit: MAX_QUERY_NESTING_DEPTH,
-        });
-    }
-    Ok(())
-}
 
 /// An operand the lane cannot express: the whole query is declined.
 pub(in crate::search::query) struct CassBoolUnsupported;

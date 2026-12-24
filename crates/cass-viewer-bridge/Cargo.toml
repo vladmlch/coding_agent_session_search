@@ -15,7 +15,7 @@ viewer-test-hooks = ["test-support", "cass-viewer-extensions/viewer-test-hooks"]
 cass-model.workspace = true
 cass-storage.workspace = true
 cass-viewer-extensions.workspace = true
-cass-search.workspace = true
+cass-lexical.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 clap.workspace = true
@@ -31,7 +31,6 @@ tracing.workspace = true
 cass-model = { workspace = true, features = ["test-support"] }
 cass-storage = { workspace = true, features = ["test-support"] }
 cass-viewer-extensions = { workspace = true, features = ["test-support"] }
-cass-search = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 
 [lints]

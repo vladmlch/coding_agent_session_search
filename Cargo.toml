@@ -18,6 +18,7 @@ exclude = ["fuzz"]
 resolver = "2"
 
 [workspace.dependencies]
+cass-lexical = { path = "crates/cass-lexical" }
 cass-provenance = { version = "0.11.0", path = "crates/cass-provenance" }
 sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
 cass-model = { path = "crates/cass-model", version = "0.11.0" }

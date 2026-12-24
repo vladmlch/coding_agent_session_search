@@ -3,7 +3,7 @@
 //! Native query errors retain their concrete type. Text recognition is only a
 //! compatibility path for older, already-flattened bridge diagnostics.
 
-use frankensearch::quill::QuillIndexError;
+use frankensearch_quill::QuillIndexError;
 
 pub(super) fn is_exhausted(error: &anyhow::Error) -> bool {
     // A concrete engine failure is authoritative even when an outer context
@@ -69,14 +69,14 @@ fn legacy_diagnostic(message: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::quill_bridge::{
+    use crate::quill_bridge::{
         QuillCassIndex, is_query_fuel_exhausted, open_cass_reader_with_query_fuel_budget,
         search_paginated,
     };
-    use frankensearch::quill::argus::ArgusError;
-    use frankensearch::quill::cass::CassDocument;
-    use frankensearch::quill::query::{CassQueryFilters, CassQueryParser};
-    use frankensearch::quill::schema::CASS_SEMANTIC_SCHEMA;
+    use frankensearch_quill::argus::ArgusError;
+    use frankensearch_quill::cass::CassDocument;
+    use frankensearch_quill::query::{CassQueryFilters, CassQueryParser};
+    use frankensearch_quill::schema::CASS_SEMANTIC_SCHEMA;
 
     fn engine_refusal() -> QuillIndexError {
         ArgusError::QueryFuelExhausted {

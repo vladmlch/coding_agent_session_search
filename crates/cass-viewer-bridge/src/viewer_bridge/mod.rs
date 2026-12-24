@@ -311,7 +311,7 @@ fn converge_worker_main(
                 // return `converge_search_region_docs` performs; a
                 // fabricated region-only index is never created.
                 let index_ready =
-                    cass_search::search::tantivy::searchable_index_fingerprint(&index_dir)
+                    cass_lexical::index_meta::searchable_index_fingerprint(&index_dir)
                         .map(|fingerprint| fingerprint.is_some())
                         .unwrap_or(false);
                 if !index_ready {
@@ -512,7 +512,7 @@ impl Session {
             return true;
         }
         let db = self.db.clone();
-        let index_dir = cass_search::search::tantivy::expected_index_dir(&self.data_dir);
+        let index_dir = cass_lexical::index_meta::expected_index_dir(&self.data_dir);
         let (tx, rx) = std::sync::mpsc::sync_channel::<ConvergeCmd>(CONVERGE_QUEUE);
         match std::thread::Builder::new()
             .name("viewer-region-doc-converge".to_owned())
@@ -545,7 +545,7 @@ impl Session {
             return;
         }
         if !self.ensure_converge_worker() {
-            let index_dir = cass_search::search::tantivy::expected_index_dir(&self.data_dir);
+            let index_dir = cass_lexical::index_meta::expected_index_dir(&self.data_dir);
             match self
                 .writer()
                 .and_then(|writer| writer.converge_search_region_docs(&index_dir))
@@ -647,7 +647,7 @@ impl Session {
         if !self.converge_needed {
             return;
         }
-        let index_dir = cass_search::search::tantivy::expected_index_dir(&self.data_dir);
+        let index_dir = cass_lexical::index_meta::expected_index_dir(&self.data_dir);
         match self
             .writer()
             .and_then(|writer| writer.converge_search_region_docs(&index_dir))
@@ -1567,7 +1567,7 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
         &mut io::stdout().lock(),
     );
     drop(session);
-    if !cass_search::search::quill_bridge::shutdown_thread_local_bridge_runtimes() {
+    if !cass_lexical::quill_bridge::shutdown_thread_local_bridge_runtimes() {
         eprintln!("cass-viewer-bridge: engine runtime cleanup did not complete");
         return ExitCode::FAILURE;
     }

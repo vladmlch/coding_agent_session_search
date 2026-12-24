@@ -141,7 +141,7 @@ fn gh498_multi_million_document_generation_commits_and_folds() {
         large
             .iter()
             .all(|segment| segment.docid_hi - segment.docid_lo
-                > frankensearch::quill::config::DEFAULT_TIER_MEDIUM_MAX_DOCID_WIDTH),
+                > frankensearch_quill::config::DEFAULT_TIER_MEDIUM_MAX_DOCID_WIDTH),
         "every folded segment must be in the engine's large tier: {large:?}"
     );
     assert!(fold_doc_count(&large) > MAX_FOLD_OUTPUT_DOCS);
@@ -150,7 +150,7 @@ fn gh498_multi_million_document_generation_commits_and_folds() {
     // Control: the next commit under the engine default tier-merges them.
     let mut control = QuillCassIndex::open_or_create_with_config(
         directory.path(),
-        &config_with_fanout(frankensearch::quill::config::DEFAULT_TIER_FANOUT),
+        &config_with_fanout(frankensearch_quill::config::DEFAULT_TIER_FANOUT),
     )
     .expect("reopen under the engine default");
     control
@@ -204,11 +204,11 @@ fn gh498_multi_million_document_generation_commits_and_folds() {
     );
     assert_eq!(index.doc_count().expect("doc count"), total);
     let reader = index.reader().expect("reader over the folded generation");
-    let parser = frankensearch::quill::query::CassQueryParser::new(CASS_SEMANTIC_SCHEMA)
+    let parser = frankensearch_quill::query::CassQueryParser::new(CASS_SEMANTIC_SCHEMA)
         .expect("CASS query parser");
     let parsed = parser.parse(
         "common",
-        &frankensearch::quill::query::CassQueryFilters::default(),
+        &frankensearch_quill::query::CassQueryFilters::default(),
     );
     let page = search_paginated(&reader, &parsed.query, 10, 0, false)
         .expect("the common token's posting lists reopen");
@@ -733,11 +733,11 @@ fn bounded_merge_folds_session_segments_into_one() {
     // The CASS-schema reader is preparsed-only, so go through the CASS
     // parser exactly as the search layer does.
     let reader = index.reader().expect("reader");
-    let parser = frankensearch::quill::query::CassQueryParser::new(CASS_SEMANTIC_SCHEMA)
+    let parser = frankensearch_quill::query::CassQueryParser::new(CASS_SEMANTIC_SCHEMA)
         .expect("CASS query parser");
     let parsed = parser.parse(
         "alpha",
-        &frankensearch::quill::query::CassQueryFilters::default(),
+        &frankensearch_quill::query::CassQueryFilters::default(),
     );
     let page =
         search_paginated(&reader, &parsed.query, 100, 0, false).expect("search merged generation");

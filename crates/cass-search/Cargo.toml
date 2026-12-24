@@ -16,6 +16,7 @@ cass-layer-b-conformance = []
 answer-pack = ["dep:toon"]
 
 [dependencies]
+cass-lexical.workspace = true
 cass-model.workspace = true
 cass-provenance.workspace = true
 cass-storage.workspace = true
