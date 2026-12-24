@@ -73,14 +73,14 @@ const CONTRACTS: &[DependencyContract] = &[
         crate_package_name: "franken-agent-detection",
         manifest_package_field: None,
         // Fork pin on vladmlch/franken_agent_detection (branch decomp/wave-f
-        // at 9ff154cc62cc): the rusqlite migration, Wave-D scan-failure
+        // at a898d498bc2d): the rusqlite migration, Wave-D scan-failure
         // closure, canonical token extraction for token_semantics_version=2
         // (uncached input tokens and reasoning-inclusive output tokens), and
         // Wave 1 workspace crate extraction.
         // See that repo's LOCAL_FIXES.md. Return to the upstream URL/rev once
         // upstream carries every row there.
         expected_git: "https://github.com/vladmlch/franken_agent_detection",
-        expected_rev: "9ff154cc62cc0d87217374791185e602a6eed0ba",
+        expected_rev: "a898d498bc2d50bf1d57a4745235bfb6ce4e4a77",
         expected_version: "0.3.11",
         // Match the always-on SQLite transcript readers in Cargo.toml. Their
         // features are required even for --no-default-features CASS builds.

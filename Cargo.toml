@@ -85,12 +85,12 @@ asupersync = { version = "=0.5.0" }
 rusqlite = { version = "=0.40.2", features = ["bundled", "modern_sqlite"] }
 frankensearch = { version = "=0.7.1", git = "https://github.com/vladmlch/frankensearch", rev = "6836a9486d2e6def27f6839722d432ccaaab5055", default-features = false, features = ["hash", "cass-compat", "quill", "ann", "native"] }
 frankensearch-quill = { version = "=0.4.1", git = "https://github.com/vladmlch/frankensearch", rev = "6836a9486d2e6def27f6839722d432ccaaab5055" }
-franken-agent-detection = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "9ff154cc62cc0d87217374791185e602a6eed0ba", features = ["connectors", "cursor", "chatgpt", "opencode", "devin", "codex-zstd", "qoder-sqlite"] }
-franken-agent-types = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "9ff154cc62cc0d87217374791185e602a6eed0ba" }
-franken-agent-discovery = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "9ff154cc62cc0d87217374791185e602a6eed0ba" }
-franken-agent-scan-core = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "9ff154cc62cc0d87217374791185e602a6eed0ba" }
-franken-agent-token-usage = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "9ff154cc62cc0d87217374791185e602a6eed0ba" }
-franken-agent-sqlite = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "9ff154cc62cc0d87217374791185e602a6eed0ba" }
+franken-agent-detection = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "a898d498bc2d50bf1d57a4745235bfb6ce4e4a77", features = ["connectors", "cursor", "chatgpt", "opencode", "devin", "codex-zstd", "qoder-sqlite"] }
+franken-agent-types = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "a898d498bc2d50bf1d57a4745235bfb6ce4e4a77" }
+franken-agent-discovery = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "a898d498bc2d50bf1d57a4745235bfb6ce4e4a77" }
+franken-agent-scan-core = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "a898d498bc2d50bf1d57a4745235bfb6ce4e4a77" }
+franken-agent-token-usage = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "a898d498bc2d50bf1d57a4745235bfb6ce4e4a77" }
+franken-agent-sqlite = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "a898d498bc2d50bf1d57a4745235bfb6ce4e4a77" }
 toon = { version = "=0.2.4", package = "tru" }
 
 [workspace.lints.clippy]
@@ -229,12 +229,12 @@ frankensearch = { workspace = true }
 # crush, goose, hermes and openclaw declare their live -wal/-shm in source
 # boundaries (as shelley does), so cass's durable-source ledger never skips
 # a WAL-only commit — upstream 27a5429 turned boundaries on without them.
-# Fork rev 9ff154cc62cc (decomp/wave-f, on top of the rusqlite migration,
+# Fork rev a898d498bc2d (decomp/wave-f, on top of the rusqlite migration,
 # Wave-D scan-failure fixes, and canonical token extraction for
 # token_semantics_version=2: uncached input tokens and reasoning-inclusive
 # output tokens). The enabled 7-feature set is unchanged.
 # Source: the owner's pushed FAD fork https://github.com/vladmlch/franken_agent_detection
-# (branch decomp/wave-f at 9ff154cc62cc; the b44f0b5d main pin stays as rollback).
+# (branch decomp/wave-f at a898d498bc2d; the b44f0b5d main pin stays as rollback).
 franken-agent-detection = { workspace = true }
 wide = "1.4.0"  # Portable SIMD for P0 Opt 2: SIMD dot product
 arrayvec = "0.7.6"  # Stack-based arrays for P1 Opt 1.4: Edge N-gram optimization

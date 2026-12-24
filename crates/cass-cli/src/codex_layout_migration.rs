@@ -269,7 +269,7 @@ pub fn migrate(options: &MigrationOptions) -> Result<MigrationReport> {
     );
     // Parsing initializes the same configured admission budget as normal CASS.
     let parsed = parse_pair(&pair)?;
-    let budget = franken_agent_detection::connectors::codex::codex_rollout_byte_budget();
+    let budget = cass_connectors::connectors::codex::codex_rollout_byte_budget();
     let (flat, dated) = prove_pair(&pair, budget)?;
     let stored = storage.fetch_messages(*conversation_id)?;
     ensure!(

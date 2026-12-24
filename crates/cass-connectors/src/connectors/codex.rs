@@ -31,6 +31,12 @@ pub use implementation::over_budget_scan_error;
 #[allow(unused_imports)]
 pub use implementation::over_budget_sources;
 
+/// Return the currently configured Codex rollout byte budget.
+#[must_use]
+pub fn codex_rollout_byte_budget() -> u64 {
+    franken_agent_detection::connectors::codex::codex_rollout_byte_budget()
+}
+
 /// Archive-aware public surface; parsing and enrichment live in implementation.
 #[derive(Default)]
 pub struct CodexConnector {
