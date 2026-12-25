@@ -838,21 +838,7 @@ fn normalize_invocation_arguments(arguments: Value) -> Option<Value> {
     }
 }
 
-fn truncate_tool_output(output: &str) -> String {
-    let mut truncated = String::new();
-    let mut chars = output.chars();
-    for _ in 0..MAX_INDEXED_TOOL_OUTPUT_CHARS {
-        let Some(ch) = chars.next() else {
-            return output.to_string();
-        };
-        truncated.push(ch);
-    }
-    let omitted = chars.count();
-    truncated.push_str(&format!(
-        "\n[truncated {omitted} additional chars from tool output]"
-    ));
-    truncated
-}
+use cass_codex_format::truncate_tool_output;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ModernCodexMessageSignature {

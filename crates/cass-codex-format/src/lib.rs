@@ -321,7 +321,7 @@ fn normalize_invocation_arguments(arguments: Value) -> Option<Value> {
     }
 }
 
-fn truncate_tool_output(output: &str) -> String {
+pub fn truncate_tool_output(output: &str) -> String {
     let mut truncated = String::new();
     let mut chars = output.chars();
     for _ in 0..MAX_INDEXED_TOOL_OUTPUT_CHARS {
@@ -597,6 +597,34 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn truncate_tool_output_boundary_and_unicode_cases() {
+        // Below boundary
+        let below = "x".repeat(MAX_INDEXED_TOOL_OUTPUT_CHARS - 1);
+        assert_eq!(truncate_tool_output(&below), below);
+
+        // Exact boundary (must NOT append "[truncated 0 additional chars...]")
+        let exact = "x".repeat(MAX_INDEXED_TOOL_OUTPUT_CHARS);
+        let exact_out = truncate_tool_output(&exact);
+        assert_eq!(exact_out, exact);
+        assert!(!exact_out.contains("[truncated 0 additional chars"));
+
+        // Above boundary by 1 char
+        let above = "x".repeat(MAX_INDEXED_TOOL_OUTPUT_CHARS + 1);
+        let above_out = truncate_tool_output(&above);
+        assert!(above_out.ends_with("\n[truncated 1 additional chars from tool output]"));
+
+        // Multibyte Unicode: exact boundary (3-byte CJK + 4-byte emoji chars)
+        let exact_uni = "\u{1F980}".repeat(MAX_INDEXED_TOOL_OUTPUT_CHARS);
+        assert_eq!(truncate_tool_output(&exact_uni), exact_uni);
+
+        // Multibyte Unicode: above boundary by 3 chars (never splits UTF-8 codepoint)
+        let above_uni = "\u{4E2D}".repeat(MAX_INDEXED_TOOL_OUTPUT_CHARS + 3);
+        let above_uni_out = truncate_tool_output(&above_uni);
+        assert!(above_uni_out.starts_with(&"\u{4E2D}".repeat(MAX_INDEXED_TOOL_OUTPUT_CHARS)));
+        assert!(above_uni_out.ends_with("\n[truncated 3 additional chars from tool output]"));
+    }
+
     fn truncate_tool_output_respects_char_limit() {
         let exact = "a".repeat(MAX_INDEXED_TOOL_OUTPUT_CHARS);
         assert_eq!(truncate_tool_output(&exact), exact);
