@@ -183,7 +183,7 @@ impl FrankenOwnerConnection {
             }
         }
         let conn =
-            crate::franken_sync::Connection::open_schema_only_with_wal_index_recovery(path_string)?;
+            crate::franken_sync::Connection::open_readonly_prefer_in_place(path_string)?;
         apply_owner_readonly_pragmas(&conn)?;
         Ok(Self(parking_lot::Mutex::new(conn)))
     }
@@ -199,6 +199,14 @@ impl FrankenOwnerConnection {
             return Ok(Self(parking_lot::Mutex::new(conn)));
         }
         Self::open(path_string)
+    }
+
+    pub fn open_readonly_prefer_in_place_sync(
+        path: impl Into<String>,
+    ) -> std::result::Result<Self, crate::franken_sync::FrankenError> {
+        crate::franken_sync::Connection::open_readonly_prefer_in_place(path.into())
+            .map(parking_lot::Mutex::new)
+            .map(Self)
     }
 
     pub fn open_schema_only_with_wal_index_recovery_sync(

@@ -154,7 +154,7 @@ fn open_archive(db: &Path) -> Result<Connection> {
     let path = db
         .to_str()
         .context("canonical archive path must be valid UTF-8")?;
-    let connection = Connection::open_schema_only_with_wal_index_recovery(path)
+    let connection = Connection::open_readonly_prefer_in_place(path)
         .context("open configured archive strictly read-only")?;
     connection.execute("PRAGMA query_only = ON")?;
     Ok(connection)

@@ -314,6 +314,30 @@ impl Connection {
         Self::open_recovery_readonly(path)
     }
 
+    /// Open an existing database read-only in place (avoiding `/tmp` snapshot
+    /// copies of multi-hundred-MB archives) with automatic fallback to
+    /// `open_schema_only_with_wal_index_recovery` when in-place WAL-index
+    /// recovery is disallowed (e.g. read-only mount or directory permissions).
+    pub fn open_readonly_prefer_in_place(
+        path: impl AsRef<str>,
+    ) -> Result<Self, FrankenError> {
+        let path_str = path.as_ref();
+        if path_str.is_empty()
+            || path_str == ":memory:"
+            || (path_str.starts_with("file:")
+                && (path_str.starts_with("file::memory:") || path_str.contains("mode=memory")))
+        {
+            return Self::open_with_flags_inner(
+                path_str,
+                compat::OpenFlags::SQLITE_OPEN_READ_ONLY | compat::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            );
+        }
+        match Self::open_readonly_recovering_wal_index_in_place(path_str) {
+            Ok(conn) => Ok(conn),
+            Err(_) => Self::open_schema_only_with_wal_index_recovery(path_str),
+        }
+    }
+
     /// Open an existing database read-only *in place* (`SQLITE_OPEN_READ_ONLY |
     /// SQLITE_OPEN_NO_MUTEX`, without `readonly_shm=1` and without snapshot
     /// copying) for reader pools paired with in-process writers.

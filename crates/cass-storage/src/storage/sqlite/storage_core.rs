@@ -890,7 +890,7 @@ impl FrankenStorage {
         // recovery is in flight; the lexical-rebuild page-prep workers open
         // readonly right next to the active writer.
         let conn = retry_transient_storage_op("open_readonly", || {
-            FrankenConnection::open_schema_only_with_wal_index_recovery(&path_str)
+            FrankenConnection::open_readonly_prefer_in_place(&path_str)
                 .map_err(anyhow::Error::new)
         })
         .with_context(|| format!("opening sqlite db readonly at {}", path.display()))?;

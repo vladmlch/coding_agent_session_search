@@ -712,7 +712,7 @@ pub fn open_franken_raw_readonly_connection_with_timeout(
                 return Err(anyhow!("Database not found at {}", path.display()));
             }
         }
-        match FrankenConnection::open_schema_only_with_wal_index_recovery(&path_str)
+        match FrankenConnection::open_readonly_prefer_in_place(&path_str)
             .map_err(anyhow::Error::new)
             .and_then(|conn| {
                 apply_raw_readonly_pragmas(&conn, -65536)?;
@@ -760,7 +760,7 @@ pub fn open_franken_async_readonly_connection_with_timeout(
                 return Err(anyhow!("Database not found at {}", path.display()));
             }
         }
-        match FrankenOwnerConnection::open_schema_only_with_wal_index_recovery_sync(&path_str)
+        match FrankenOwnerConnection::open_readonly_prefer_in_place_sync(&path_str)
             .map_err(anyhow::Error::new)
             .and_then(|conn| {
                 apply_async_readonly_pragmas(&conn, -65536)?;
