@@ -319,19 +319,30 @@ pub(super) fn acquire_doctor_mutation_db_open_guard(
     let deadline = Instant::now() + timeout;
     let mut backoff = Duration::from_millis(4);
     loop {
-        let file = fs::OpenOptions::new()
+        let file = match fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
             .open(&lock_path)
-            .with_context(|| {
-                format!(
-                    "opening doctor mutation lock {} before opening {}",
-                    lock_path.display(),
-                    db_path.display()
-                )
-            })?;
+        {
+            Ok(f) => f,
+            Err(err)
+                if err.kind() == std::io::ErrorKind::PermissionDenied
+                    || err.kind() == std::io::ErrorKind::ReadOnlyFilesystem =>
+            {
+                return Ok(DoctorMutationDbOpenGuard(None));
+            }
+            Err(err) => {
+                return Err(err).with_context(|| {
+                    format!(
+                        "opening doctor mutation lock {} before opening {}",
+                        lock_path.display(),
+                        db_path.display()
+                    )
+                });
+            }
+        };
 
         match fs2::FileExt::try_lock_shared(&file) {
             Ok(()) => return Ok(DoctorMutationDbOpenGuard(Some(file))),
@@ -868,19 +879,53 @@ pub fn open_franken_owner_strict_readonly_connection_with_timeout(
     open_franken_async_strict_readonly_connection_with_timeout(path, timeout)
 }
 
+fn is_non_retryable_permission_or_readonly_message(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("permission denied")
+        || lower.contains("read-only file system")
+        || lower.contains("readonly database")
+        || lower.contains("attempt to write a readonly")
+        || lower.contains("eacces")
+        || lower.contains("erofs")
+        || lower.contains("eperm")
+}
+
+fn is_non_retryable_io_error(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::PermissionDenied {
+        return true;
+    }
+    #[cfg(unix)]
+    if matches!(
+        err.raw_os_error(),
+        Some(libc::EACCES | libc::EPERM | libc::EROFS)
+    ) {
+        return true;
+    }
+    false
+}
+
 pub fn retryable_franken_error(err: &crate::franken_sync::FrankenError) -> bool {
-    matches!(
-        err,
+    match err {
+        crate::franken_sync::FrankenError::ReadOnly
+        | crate::franken_sync::FrankenError::BusyRecovery => return false,
+        crate::franken_sync::FrankenError::Io(io_err) if is_non_retryable_io_error(io_err) => {
+            return false;
+        }
         crate::franken_sync::FrankenError::Busy
-            | crate::franken_sync::FrankenError::BusySnapshot { .. }
-            | crate::franken_sync::FrankenError::DatabaseLocked { .. }
-            | crate::franken_sync::FrankenError::LockFailed { .. }
-            | crate::franken_sync::FrankenError::WriteConflict { .. }
-            | crate::franken_sync::FrankenError::SerializationFailure { .. }
-    ) || retryable_storage_error_message(&err.to_string())
+        | crate::franken_sync::FrankenError::BusySnapshot { .. }
+        | crate::franken_sync::FrankenError::DatabaseLocked { .. }
+        | crate::franken_sync::FrankenError::LockFailed { .. }
+        | crate::franken_sync::FrankenError::WriteConflict { .. }
+        | crate::franken_sync::FrankenError::SerializationFailure { .. } => return true,
+        _ => {}
+    }
+    retryable_storage_error_message(&err.to_string())
 }
 
 pub fn retryable_storage_error_message(message: &str) -> bool {
+    if is_non_retryable_permission_or_readonly_message(message) {
+        return false;
+    }
     let lower = message.to_ascii_lowercase();
     lower.contains("busy")
         || lower.contains("locked")
@@ -891,6 +936,21 @@ pub fn retryable_storage_error_message(message: &str) -> bool {
 }
 
 pub fn retryable_franken_anyhow(err: &anyhow::Error) -> bool {
+    if err.chain().any(|cause| {
+        if let Some(fe) = cause.downcast_ref::<crate::franken_sync::FrankenError>() {
+            matches!(
+                fe,
+                crate::franken_sync::FrankenError::ReadOnly
+                    | crate::franken_sync::FrankenError::BusyRecovery
+            ) || matches!(fe, crate::franken_sync::FrankenError::Io(io_err) if is_non_retryable_io_error(io_err))
+        } else if let Some(io_err) = cause.downcast_ref::<std::io::Error>() {
+            is_non_retryable_io_error(io_err)
+        } else {
+            is_non_retryable_permission_or_readonly_message(&cause.to_string())
+        }
+    }) {
+        return false;
+    }
     err.chain().any(|cause| {
         cause
             .downcast_ref::<crate::franken_sync::FrankenError>()
@@ -1063,6 +1123,27 @@ mod doctor_mutation_lock_error_tests {
         assert!(!doctor_mutation_lock_error_is_active(
             &std::io::Error::other("permission denied")
         ));
+    }
+
+    #[test]
+    fn permission_and_readonly_errors_are_never_retryable() {
+        assert!(!retryable_franken_error(&crate::franken_sync::FrankenError::ReadOnly));
+        assert!(!retryable_franken_error(&crate::franken_sync::FrankenError::BusyRecovery));
+        assert!(!retryable_franken_error(&crate::franken_sync::FrankenError::Io(
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, "database locked")
+        )));
+        assert!(!retryable_storage_error_message(
+            "permission denied while locking archive"
+        ));
+        assert!(!retryable_storage_error_message(
+            "attempt to write a readonly database (busy)"
+        ));
+        let wrapped = anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "EACCES while opening busy lock",
+        ));
+        assert!(!retryable_franken_anyhow(&wrapped));
+        assert!(retryable_storage_error_message("database is locked"));
     }
 }
 

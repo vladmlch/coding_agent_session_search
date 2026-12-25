@@ -24,7 +24,7 @@ use super::fusion::{
     normalize_search_source_filter_value, normalized_search_hit_origin_kind,
     normalized_search_hit_source_id_parts, remote_source_filter_is_post_applied,
     session_paths_filter_is_post_applied, snippet_from_preview_without_full_content,
-    snippet_terms_for_query, stable_hit_hash, stored_preview_is_complete_content,
+    snippet_terms_for_query, stable_hit_hash, stored_preview_is_complete_content, text_is_noise,
 };
 #[cfg(any(test, feature = "cass-layer-b-conformance"))]
 use super::fusion::{SearchHitKey, postprocess_hits_page_core};
@@ -859,6 +859,25 @@ impl SearchClient {
                     || (field_mask.needs_content()
                         && field_mask.preview_content_limit().is_none()
                         && stored_preview_is_complete_content(&pending.stored_preview)));
+            // Compute dedup/tie-break identity and pre-projection noise verdict
+            // from projection-invariant Tantivy stored fields BEFORE applying
+            // FieldMask-gated SQLite hydration so CLI (`FieldMask::FULL`),
+            // `serve --stdio` (`preview_only`), and `--fields minimal` behave
+            // identically without triggering SQLite hydration in preview paths.
+            let dedup_content = if !pending.stored_content.is_empty() {
+                pending.stored_content.as_str()
+            } else {
+                pending.stored_preview.as_str()
+            };
+            if text_is_noise(dedup_content, raw_query) {
+                continue;
+            }
+            let content_hash = stable_hit_hash(
+                dedup_content,
+                &pending.source_path,
+                pending.line_number,
+                pending.created_at,
+            );
             let effective_content = if !pending.stored_content.is_empty() {
                 pending.stored_content
             } else if preview_satisfies_effective_content {
@@ -898,12 +917,6 @@ impl SearchClient {
             } else {
                 String::new()
             };
-            let content_hash = stable_hit_hash(
-                &effective_content,
-                &pending.source_path,
-                pending.line_number,
-                pending.created_at,
-            );
             let content = if field_mask.needs_content() {
                 effective_content
             } else {

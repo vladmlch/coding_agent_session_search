@@ -229,6 +229,21 @@ pub(in crate::search::query) struct FusedHit {
 
 pub use cass_model::stable_content_hash;
 
+/// Canonical preview-bounded prefix length (chars) used to align
+/// `stable_hit_hash` across `lexical.rs` (where `v11-quill` may store only
+/// `preview`) and SQLite-backed lanes (`progressive.rs`, `sqlite_fts.rs`,
+/// `sqlite_scan.rs`) so long messages (> 400 chars) never split-key during
+/// hybrid RRF fusion or fallback recovery.
+pub(in crate::search::query) const CANONICAL_HASH_PREVIEW_CHARS: usize = 400;
+
+#[inline]
+pub(in crate::search::query) fn canonical_hash_content(content: &str) -> &str {
+    match content.char_indices().nth(CANONICAL_HASH_PREVIEW_CHARS) {
+        Some((byte_idx, _)) => &content[..byte_idx],
+        None => content,
+    }
+}
+
 pub(in crate::search::query) fn stable_hit_hash(
     content: &str,
     source_path: &str,
@@ -237,10 +252,12 @@ pub(in crate::search::query) fn stable_hit_hash(
 ) -> u64 {
     use xxhash_rust::xxh3::Xxh3;
     let mut hasher = Xxh3::new();
-    // Seed with the whitespace-normalized content hash for empty-body
-    // stability (matches the former FNV_OFFSET fallback).
-    if !content.is_empty() {
-        hasher.update(&stable_content_hash(content).to_le_bytes());
+    // Seed with the whitespace-normalized content hash over the canonical
+    // preview-bounded prefix so lexical preview-only hits and SQLite-backed
+    // full-content lanes derive the exact same hash for >400-char messages.
+    let canonical = canonical_hash_content(content);
+    if !canonical.is_empty() {
+        hasher.update(&stable_content_hash(canonical).to_le_bytes());
     }
     hasher.update(b"|");
     hasher.update(source_path.as_bytes());
@@ -631,6 +648,17 @@ pub(in crate::search::query) fn hit_content_for_noise_check(hit: &SearchHit) -> 
     }
 }
 
+/// Pre-projection noise classification helper used by search lanes before
+/// `FieldMask` drops `content`/`snippet`, ensuring noise suppression is
+/// identical across `FieldMask::FULL`, `serve --stdio`, and `--fields minimal`
+/// without triggering SQLite hydration.
+pub(in crate::search::query) fn text_is_noise(content: &str, query: &str) -> bool {
+    if content.is_empty() {
+        return false;
+    }
+    is_search_noise_text(content, query) || is_tool_invocation_noise(content)
+}
+
 pub(in crate::search::query) fn hit_is_noise(hit: &SearchHit, query: &str) -> bool {
     let content_to_check = hit_content_for_noise_check(hit);
     // When both `content` and `snippet` are empty, it usually means the caller
@@ -642,10 +670,7 @@ pub(in crate::search::query) fn hit_is_noise(hit: &SearchHit, query: &str) -> bo
     // correctness-preserving decision without text to inspect, so default to
     // "not noise" in that case and let the hit through; downstream projection
     // will apply the requested field subset.
-    if content_to_check.is_empty() {
-        return false;
-    }
-    is_search_noise_text(content_to_check, query) || is_tool_invocation_noise(content_to_check)
+    text_is_noise(content_to_check, query)
 }
 
 pub(in crate::search::query) fn snippet_from_content(content: &str) -> String {

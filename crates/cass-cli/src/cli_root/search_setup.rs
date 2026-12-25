@@ -782,6 +782,13 @@ pub(crate) fn configure_bounded_search_semantics(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Detect read-only `--data-dir` (e.g. `chmod 0555`) so default `cass search`
+/// automatically takes the strict non-mutating read path instead of waiting on
+/// active-rebuild locks, reaping stale locks, or attempting doctor-lock writes.
+pub(crate) fn data_dir_is_read_only(data_dir: &Path) -> bool {
+    std::fs::metadata(data_dir).is_ok_and(|meta| meta.permissions().readonly())
+}
+
 pub(crate) fn open_cli_search_setup(
     data_dir: &Path,
     db_path: &Path,
@@ -795,6 +802,7 @@ pub(crate) fn open_cli_search_setup(
     use crate::search::query::{SearchClient, SearchClientOptions};
 
     maybe_test_search_worker_delay("CASS_TEST_SEARCH_SETUP_SLOW_MS");
+    let effective_no_maintenance = no_maintenance || data_dir_is_read_only(data_dir);
     let (self_heal, opened_index) = if search_request_skips_lexical_self_heal(mode) {
         (
             SearchLexicalSelfHeal::skipped(),
@@ -804,7 +812,7 @@ pub(crate) fn open_cli_search_setup(
                 federated_readers: None,
             }),
         )
-    } else if no_maintenance {
+    } else if effective_no_maintenance {
         inspect_lexical_assets_for_search_read_only(data_dir, db_path, index_path)?
     } else {
         ensure_lexical_assets_for_search_admitting(
@@ -821,14 +829,14 @@ pub(crate) fn open_cli_search_setup(
     let rebuild_active = probe_index_run_lock(
         data_dir,
         db_path,
-        !no_maintenance && !search_request_skips_lexical_self_heal(mode),
+        !effective_no_maintenance && !search_request_skips_lexical_self_heal(mode),
     )
     .active;
     let db_exists = db_path.exists();
     let options = SearchClientOptions {
         enable_reload: false,
         enable_warm: false,
-        strict_read_only: no_maintenance,
+        strict_read_only: effective_no_maintenance,
     };
     let client = match opened_index {
         Some(index) => SearchClient::from_opened_lexical_index(index, Some(db_path), options),
@@ -1008,5 +1016,46 @@ mod lexical_engine_invariant_hint_tests {
         ] {
             assert_eq!(lexical_engine_invariant_hint(&other), None, "{other}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chmod_555_data_dir_routes_open_cli_search_setup_strict_readonly_without_hanging() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let data_dir = tmp.path().join("dd_ro");
+        std::fs::create_dir_all(&data_dir).expect("create data_dir");
+        let db_path = data_dir.join("agent_search.db");
+        let index_path = data_dir.join("index");
+
+        std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o555))
+            .expect("chmod 0555");
+        assert!(data_dir_is_read_only(&data_dir));
+
+        let started = Instant::now();
+        let res = open_cli_search_setup(
+            &data_dir,
+            &db_path,
+            &index_path,
+            None,
+            Some(5_000),
+            started,
+            false,
+            true,
+        );
+        let elapsed = started.elapsed();
+
+        let _ = std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o755));
+
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "read-only data_dir setup must fail/return fast, took {elapsed:?}"
+        );
+        assert!(res.is_err());
+        assert!(
+            !data_dir.join("doctor").exists(),
+            "must not create doctor/locks on 0555 data_dir"
+        );
     }
 }

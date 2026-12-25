@@ -471,6 +471,7 @@ pub(crate) fn run_cli_search(
         let worker_mode_meta = mode_meta.clone();
         let mut worker_options = semantic_opts.clone();
         worker_options.auto_spawn_daemon = false;
+        let worker_no_maintenance = no_maintenance || data_dir_is_read_only(&worker_data_dir);
         let configured = run_read_only_search_worker(budget.remaining_ms(), move || {
             configure_bounded_search_semantics(
                 worker_client,
@@ -478,7 +479,7 @@ pub(crate) fn run_cli_search(
                 worker_db_path,
                 worker_mode_meta,
                 worker_options,
-                no_maintenance,
+                worker_no_maintenance,
             )
         })?;
         if let Some((configured_mode, daemon_embedder_id)) = configured {

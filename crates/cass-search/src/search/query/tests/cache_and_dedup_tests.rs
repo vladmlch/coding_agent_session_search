@@ -1,3 +1,4 @@
+use crate::search::query::fusion::{CANONICAL_HASH_PREVIEW_CHARS, postprocess_hits_page_core, stored_preview_is_complete_content, text_is_noise};
 use super::super::*;
 use super::helpers::*;
 use crate::connectors::{NormalizedConversation, NormalizedMessage};
@@ -1632,4 +1633,387 @@ fn deduplicate_hits_respects_source_boundaries() {
     );
     assert!(deduped.iter().any(|h| h.source_id == "local"));
     assert!(deduped.iter().any(|h| h.source_id == "work-laptop"));
+}
+
+#[test]
+fn projection_invariant_content_hash_matches_across_field_masks() -> Result<()> {
+    let dir = TempDir::new()?;
+    let mut index = TantivyIndex::open_or_create(dir.path())?;
+    let long_body = format!(
+        "projection_invariant_token {} tail_marker",
+        "detail ".repeat(120)
+    );
+    let conv = NormalizedConversation {
+        agent_slug: "codex".into(),
+        external_id: Some("proj-inv-1".into()),
+        title: Some("Projection invariant test".into()),
+        workspace: Some(dir.path().to_path_buf()),
+        source_path: dir.path().join("proj_inv.jsonl"),
+        started_at: Some(1_700_000_000),
+        ended_at: None,
+        metadata: serde_json::json!({}),
+        messages: vec![NormalizedMessage {
+            idx: 0,
+            role: "user".into(),
+            author: None,
+            created_at: Some(1_700_000_000),
+            content: long_body,
+            extra: serde_json::json!({}),
+            snippets: vec![],
+            invocations: Vec::new(),
+        }],
+    };
+    index.add_conversation(&conv)?;
+    index.commit()?;
+
+    let client = SearchClient::open(dir.path(), None)?.expect("index present");
+    let full_mask = FieldMask::FULL;
+    let serve_mask = FieldMask::new(false, true, true, false);
+    let minimal_mask = FieldMask::new(false, false, false, false);
+
+    let full_hits = client.search(
+        "projection_invariant_token",
+        SearchFilters::default(),
+        10,
+        0,
+        full_mask,
+    )?;
+    let serve_hits = client.search(
+        "projection_invariant_token",
+        SearchFilters::default(),
+        10,
+        0,
+        serve_mask,
+    )?;
+    let minimal_hits = client.search(
+        "projection_invariant_token",
+        SearchFilters::default(),
+        10,
+        0,
+        minimal_mask,
+    )?;
+
+    assert_eq!(full_hits.len(), 1);
+    assert_eq!(serve_hits.len(), 1);
+    assert_eq!(minimal_hits.len(), 1);
+
+    assert_eq!(full_hits[0].content_hash, serve_hits[0].content_hash);
+    assert_eq!(full_hits[0].content_hash, minimal_hits[0].content_hash);
+    assert_eq!(full_hits[0].source_path, serve_hits[0].source_path);
+    assert_eq!(full_hits[0].source_path, minimal_hits[0].source_path);
+    assert_eq!(full_hits[0].line_number, serve_hits[0].line_number);
+    assert_eq!(full_hits[0].line_number, minimal_hits[0].line_number);
+    assert_eq!(serve_hits[0].content, "");
+    assert_eq!(minimal_hits[0].content, "");
+    assert_eq!(minimal_hits[0].snippet, "");
+    Ok(())
+}
+
+#[test]
+fn g8_canonical_hash_aligns_preview_and_full_long_message() {
+    let full_body = format!(
+        "cross_lane_token {} suffix_only_in_sqlite_lane",
+        "segment ".repeat(90)
+    );
+    assert!(full_body.chars().count() > CANONICAL_HASH_PREVIEW_CHARS);
+    let truncated_preview = frankensearch::lexical_tantivy::cass_build_preview(
+        &full_body,
+        CANONICAL_HASH_PREVIEW_CHARS,
+    );
+    assert!(truncated_preview.ends_with('…'));
+
+    let lexical_hash = stable_hit_hash(&truncated_preview, "sess.jsonl", Some(1), Some(12345));
+    let sqlite_lane_hash = stable_hit_hash(&full_body, "sess.jsonl", Some(1), Some(12345));
+    assert_eq!(
+        lexical_hash, sqlite_lane_hash,
+        "preview-only lexical lane and full-content SQLite lanes must emit identical content_hash for >400-char messages"
+    );
+}
+
+#[test]
+fn g8_text_is_noise_filters_tool_noise_pre_projection() {
+    assert!(text_is_noise("[Tool:]", "tool"));
+    assert!(!text_is_noise("meaningful engineering analysis of parity drift", "parity"));
+    assert!(!text_is_noise("", "anything"));
+}
+
+#[test]
+fn g8_real_sqlite_hydration_parity_across_field_masks() -> Result<()> {
+    use crate::model::types::{Agent, AgentKind, Conversation, Message, MessageRole};
+    use crate::storage::sqlite::SqliteStorage;
+
+    let dir = TempDir::new()?;
+    let db_path = dir.path().join("agent_search.db");
+    let source_path = dir.path().join("long_hydration.jsonl");
+    let long_body = format!(
+        "hydration_parity_anchor {} tail_marker_past_400_chars",
+        "token ".repeat(120)
+    );
+    assert!(long_body.chars().count() > CANONICAL_HASH_PREVIEW_CHARS);
+
+    let mut storage = SqliteStorage::open(&db_path)?;
+    let agent_id = storage.ensure_agent(&Agent {
+        id: None,
+        slug: "codex".into(),
+        name: "Codex".into(),
+        version: None,
+        kind: AgentKind::Cli,
+    })?;
+    let workspace_id = storage.ensure_workspace(dir.path(), Some("g8_ws"))?;
+    storage.insert_conversation_tree(
+        agent_id,
+        Some(workspace_id),
+        &Conversation {
+            id: None,
+            agent_slug: "codex".into(),
+            workspace: Some(dir.path().to_path_buf()),
+            external_id: Some("g8-hydrate-1".into()),
+            title: Some("G8 real SQLite hydration".into()),
+            source_path: source_path.clone(),
+            started_at: Some(1_700_000_123),
+            ended_at: Some(1_700_000_123),
+            approx_tokens: Some(256),
+            metadata_json: serde_json::json!({"fixture": "g8_hydration"}),
+            messages: vec![Message {
+                id: None,
+                idx: 0,
+                role: MessageRole::User,
+                author: Some("user".into()),
+                created_at: Some(1_700_000_123),
+                content: long_body.clone(),
+                extra_json: serde_json::json!({}),
+                snippets: Vec::new(),
+            }],
+            source_id: cass_model::LOCAL_SOURCE_ID.to_string(),
+            origin_host: None,
+        },
+    )?;
+    drop(storage);
+
+    let mut index = TantivyIndex::open_or_create(dir.path())?;
+    index.add_conversation(&NormalizedConversation {
+        agent_slug: "codex".into(),
+        external_id: Some("g8-hydrate-1".into()),
+        title: Some("G8 real SQLite hydration".into()),
+        workspace: Some(dir.path().to_path_buf()),
+        source_path: source_path.clone(),
+        started_at: Some(1_700_000_123),
+        ended_at: None,
+        metadata: serde_json::json!({}),
+        messages: vec![NormalizedMessage {
+            idx: 0,
+            role: "user".into(),
+            author: None,
+            created_at: Some(1_700_000_123),
+            content: long_body,
+            extra: serde_json::json!({}),
+            snippets: vec![],
+            invocations: Vec::new(),
+        }],
+    })?;
+    index.commit()?;
+
+    let client = SearchClient::open(dir.path(), Some(&db_path))?.expect("db-backed client");
+    let full = client.search(
+        "hydration_parity_anchor",
+        SearchFilters::default(),
+        10,
+        0,
+        FieldMask::FULL,
+    )?;
+    let serve = client.search(
+        "hydration_parity_anchor",
+        SearchFilters::default(),
+        10,
+        0,
+        FieldMask::new(false, true, true, false),
+    )?;
+    let minimal = client.search(
+        "hydration_parity_anchor",
+        SearchFilters::default(),
+        10,
+        0,
+        FieldMask::new(false, false, false, false),
+    )?;
+
+    assert_eq!(full.len(), 1);
+    assert_eq!(serve.len(), 1);
+    assert_eq!(minimal.len(), 1);
+    assert_eq!(full[0].content_hash, serve[0].content_hash);
+    assert_eq!(full[0].content_hash, minimal[0].content_hash);
+    assert_eq!(full[0].source_path, serve[0].source_path);
+    assert_eq!(full[0].source_path, minimal[0].source_path);
+    assert_eq!(full[0].line_number, serve[0].line_number);
+    assert_eq!(full[0].line_number, minimal[0].line_number);
+    assert!(full[0].content.contains("tail_marker_past_400_chars"));
+    assert_eq!(serve[0].content, "");
+    assert_eq!(minimal[0].content, "");
+    assert_eq!(minimal[0].snippet, "");
+    Ok(())
+}
+
+#[test]
+fn projection_invariant_dedup_keeps_highest_score_and_distinct_docs() {
+    let h = stable_hit_hash("shared body", "a.jsonl", Some(1), Some(100));
+    let other_doc_h = stable_hit_hash("shared body", "b.jsonl", Some(1), Some(100));
+    let hits = vec![
+        SearchHit {
+            title: "t".into(),
+            snippet: String::new(),
+            content: String::new(),
+            content_hash: h,
+            score: 0.7,
+            source_path: "a.jsonl".into(),
+            agent: "codex".into(),
+            workspace: "ws".into(),
+            workspace_original: None,
+            created_at: Some(100),
+            line_number: Some(1),
+            match_type: MatchType::Exact,
+            source_id: "local".into(),
+            origin_kind: "local".into(),
+            origin_host: None,
+            conversation_id: Some(10),
+        },
+        SearchHit {
+            title: "t".into(),
+            snippet: String::new(),
+            content: String::new(),
+            content_hash: h,
+            score: 1.5,
+            source_path: "a.jsonl".into(),
+            agent: "codex".into(),
+            workspace: "ws".into(),
+            workspace_original: None,
+            created_at: Some(100),
+            line_number: Some(1),
+            match_type: MatchType::Exact,
+            source_id: "local".into(),
+            origin_kind: "local".into(),
+            origin_host: None,
+            conversation_id: Some(10),
+        },
+        SearchHit {
+            title: "t".into(),
+            snippet: String::new(),
+            content: String::new(),
+            content_hash: other_doc_h,
+            score: 0.9,
+            source_path: "b.jsonl".into(),
+            agent: "codex".into(),
+            workspace: "ws".into(),
+            workspace_original: None,
+            created_at: Some(100),
+            line_number: Some(1),
+            match_type: MatchType::Exact,
+            source_id: "local".into(),
+            origin_kind: "local".into(),
+            origin_host: None,
+            conversation_id: Some(11),
+        },
+    ];
+    let deduped = deduplicate_hits_with_query(hits, "shared");
+    assert_eq!(deduped.len(), 2);
+    let doc_a = deduped.iter().find(|x| x.source_path == "a.jsonl").unwrap();
+    assert!((doc_a.score - 1.5).abs() < 1e-6);
+    assert!(deduped.iter().any(|x| x.source_path == "b.jsonl"));
+}
+
+#[test]
+fn projection_invariant_equal_score_tie_break_is_deterministic() {
+    let make_hit = |path: &str, line: usize, shard_index: usize| FederatedRankedHit {
+        hit: SearchHit {
+            title: "same".into(),
+            snippet: String::new(),
+            content: String::new(),
+            content_hash: stable_hit_hash("identical text", path, Some(line), Some(42)),
+            score: 1.0,
+            source_path: path.into(),
+            agent: "codex".into(),
+            workspace: "ws".into(),
+            workspace_original: None,
+            created_at: Some(42),
+            line_number: Some(line),
+            match_type: MatchType::Exact,
+            source_id: "local".into(),
+            origin_kind: "local".into(),
+            origin_host: None,
+            conversation_id: Some(1),
+        },
+        shard_index,
+        shard_rank: 0,
+        fused_score: 0.5,
+    };
+
+    let forward = merge_federated_ranked_hits(vec![
+        make_hit("alpha.jsonl", 1, 0),
+        make_hit("beta.jsonl", 1, 1),
+    ]);
+    let reverse = merge_federated_ranked_hits(vec![
+        make_hit("beta.jsonl", 1, 1),
+        make_hit("alpha.jsonl", 1, 0),
+    ]);
+    let fwd_ids: Vec<&str> = forward.iter().map(|h| h.source_path.as_str()).collect();
+    let rev_ids: Vec<&str> = reverse.iter().map(|h| h.source_path.as_str()).collect();
+    assert_eq!(fwd_ids, vec!["alpha.jsonl", "beta.jsonl"]);
+    assert_eq!(fwd_ids, rev_ids);
+}
+
+#[test]
+fn projection_invariant_pagination_boundaries_stay_consistent() {
+    let make_hit = |idx: usize, score: f32| SearchHit {
+        title: format!("msg {idx}"),
+        snippet: String::new(),
+        content: String::new(),
+        content_hash: stable_hit_hash(&format!("body {idx}"), "p.jsonl", Some(idx), Some(idx as i64)),
+        score,
+        source_path: "p.jsonl".into(),
+        agent: "codex".into(),
+        workspace: "ws".into(),
+        workspace_original: None,
+        created_at: Some(idx as i64),
+        line_number: Some(idx),
+        match_type: MatchType::Exact,
+        source_id: "local".into(),
+        origin_kind: "local".into(),
+        origin_host: None,
+        conversation_id: Some(idx as i64),
+    };
+    let hits = vec![
+        make_hit(1, 4.0),
+        make_hit(2, 3.0),
+        make_hit(3, 2.0),
+        make_hit(4, 1.0),
+    ];
+    let empty_paths = std::collections::HashSet::new();
+    let (avail_all, page_all) =
+        postprocess_hits_page_core(hits.clone(), "body", &empty_paths, 4, 0);
+    let (avail_p1, page_1) =
+        postprocess_hits_page_core(hits.clone(), "body", &empty_paths, 2, 0);
+    let (avail_p2, page_2) = postprocess_hits_page_core(hits, "body", &empty_paths, 2, 2);
+    assert_eq!(avail_all, 4);
+    assert_eq!(avail_p1, 4);
+    assert_eq!(avail_p2, 4);
+    let combined: Vec<Option<usize>> = page_1
+        .into_iter()
+        .chain(page_2)
+        .map(|h| h.line_number)
+        .collect();
+    let whole: Vec<Option<usize>> = page_all.into_iter().map(|h| h.line_number).collect();
+    assert_eq!(combined, whole);
+}
+
+#[test]
+fn projection_invariant_missing_content_and_truncation_edge_cases() {
+    let empty_a = stable_hit_hash("", "a.jsonl", Some(1), Some(10));
+    let empty_b = stable_hit_hash("", "b.jsonl", Some(1), Some(10));
+    assert_ne!(empty_a, empty_b, "empty content still distinguishes source_path");
+
+    let diff_line_a = stable_hit_hash("same", "a.jsonl", Some(1), Some(10));
+    let diff_line_b = stable_hit_hash("same", "a.jsonl", Some(2), Some(10));
+    assert_ne!(diff_line_a, diff_line_b, "same content at distinct lines stays distinct");
+
+    let preview = format!("{}…", "word ".repeat(40));
+    assert!(!stored_preview_is_complete_content(&preview));
+    assert!(stored_preview_is_complete_content("short complete message"));
 }
