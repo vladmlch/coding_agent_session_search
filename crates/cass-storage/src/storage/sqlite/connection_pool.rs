@@ -93,12 +93,22 @@ impl FrankenOwnerConnection {
             }
         }
         let path_str = path.to_string_lossy().into_owned();
-        let conn =
-            crate::franken_sync::Connection::open_schema_only_with_wal_index_recovery(path_str)
-                .map_err(|source| LazyDbError::FrankenOpenFailed {
-                    path: path.to_path_buf(),
-                    source,
-                })?;
+        // Wave L: prefer zero-copy in-place read-only open (PRAGMA query_only=1 +
+        // SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE=true) to avoid copying multi-hundred-MB
+        // SQLite stores into /tmp on every CLI search. Fall back to bounded private
+        // snapshot copy only when in-place open fails (e.g. read-only directory mounts).
+        let conn = match crate::franken_sync::Connection::open_readonly_recovering_wal_index_in_place(
+            &path_str,
+        ) {
+            Ok(conn) => conn,
+            Err(_) => crate::franken_sync::Connection::open_schema_only_with_wal_index_recovery(
+                path_str,
+            )
+            .map_err(|source| LazyDbError::FrankenOpenFailed {
+                path: path.to_path_buf(),
+                source,
+            })?,
+        };
         apply_owner_readonly_pragmas(&conn).map_err(|source| LazyDbError::FrankenOpenFailed {
             path: path.to_path_buf(),
             source,
@@ -809,5 +819,26 @@ impl Drop for WriterGuard<'_> {
         }
         // Release writer token
         let _ = self.mgr.writer_tokens.0.send(());
+    }
+}
+
+#[cfg(test)]
+
+#[cfg(test)]
+mod wave_l_readonly_perf_tests {
+    use super::*;
+
+    #[test]
+    fn wave_l_open_readonly_in_place_and_concurrent_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent_search.db");
+        let writer = crate::storage::sqlite::FrankenStorage::open(&db_path).unwrap();
+        writer.raw().execute("CREATE TABLE IF NOT EXISTS wl_probe(id INTEGER PRIMARY KEY, val TEXT)").unwrap();
+        writer.raw().execute("INSERT INTO wl_probe(val) VALUES ('v1')").unwrap();
+        let ro = crate::storage::sqlite::FrankenStorage::open_readonly(&db_path).unwrap();
+        assert!(ro.raw().snapshot_source_identity().is_none(), "writable WAL DB must open in place without /tmp snapshot copy");
+        writer.raw().execute("INSERT INTO wl_probe(val) VALUES ('v2')").unwrap();
+        let cnt: i64 = ro.raw().raw().query_row("SELECT COUNT(*) FROM wl_probe", [], |r| r.get(0)).unwrap();
+        assert_eq!(cnt, 2);
     }
 }
