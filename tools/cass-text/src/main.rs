@@ -18,7 +18,7 @@ use cass_storage::franken_sync::compat::{ConnectionExt, ParamValue, RowExt};
 use cass_storage::storage::run_lock::{acquire_index_run_lock_with_job_kind, index_run_lock_path};
 use cass_storage::storage::sqlite::FrankenStorage;
 use clap::{Parser, Subcommand};
-use franken_agent_codex::CodexConnector;
+use cass_connectors::connectors::codex::CodexConnector;
 use franken_agent_scan_core::{Connector, ScanContext, ScanRoot};
 use frankensearch_quill::query::{CassQueryFilters, CassQueryParser};
 use frankensearch_quill::schema::CASS_SEMANTIC_SCHEMA;
