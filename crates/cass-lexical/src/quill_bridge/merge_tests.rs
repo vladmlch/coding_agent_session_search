@@ -122,7 +122,7 @@ fn gh498_multi_million_document_generation_commits_and_folds() {
         if run_docs >= LARGE_SEGMENT_DOCS {
             if run.len() > 1 {
                 index
-                    .concat_merge_run(&run)
+                    .concat_merge_run(&run, usize::MAX)
                     .expect("fold into one large segment");
             }
             run.clear();

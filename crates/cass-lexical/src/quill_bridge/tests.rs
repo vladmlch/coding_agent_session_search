@@ -911,7 +911,7 @@ fn quill_directory_footprint_splits_manifest_referenced_bytes_from_retired_input
 
 #[test]
 fn a_publish_cut_off_between_its_renames_keeps_its_index() {
-    use crate::search::tantivy::{
+    use crate::index_writer::{
         searchable_index_exists, searchable_index_fingerprint, searchable_index_modified_time,
         searchable_index_summary,
     };
@@ -981,7 +981,7 @@ fn an_unclaimed_manifest_proposal_no_longer_blocks_the_next_commit() {
         .expect("index one document");
     index.commit().expect("commit");
     drop(index);
-    let next = frankensearch::quill::load_manifest_pair(path)
+    let next = frankensearch_quill::load_manifest_pair(path)
         .expect("published manifest")
         .manifest
         .generation
@@ -1021,7 +1021,7 @@ fn only_an_unclaimed_regular_manifest_proposal_is_retired() {
     index
         .retire_unclaimed_manifest()
         .expect("nothing to retire is not an error");
-    let next = frankensearch::quill::load_manifest_pair(path)
+    let next = frankensearch_quill::load_manifest_pair(path)
         .expect("published manifest")
         .manifest
         .generation

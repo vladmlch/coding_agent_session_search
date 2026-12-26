@@ -10,7 +10,11 @@ pub use crate::index_meta::{
     SearchableIndexSummary, federated_search_manifest_path, open_federated_search_readers,
 };
 pub(super) use crate::index_meta::{
-    FEDERATED_SEARCH_MANIFEST_FILE, FEDERATED_SEARCH_MANIFEST_KIND, FEDERATED_SEARCH_MANIFEST_VERSION,
+    FEDERATED_SEARCH_MANIFEST_FILE, FEDERATED_SEARCH_MANIFEST_KIND,
+    FEDERATED_SEARCH_MANIFEST_TEMP_FILE, FEDERATED_SEARCH_MANIFEST_VERSION,
+    LEGACY_FEDERATED_SEARCH_MANIFEST_FILE, is_federated_search_manifest_filename,
+    legacy_federated_search_manifest_path, resolve_existing_federated_manifest_path,
+    resolve_federated_search_manifest, write_federated_search_manifest_atomic,
     FederatedSearchManifest, FederatedSearchShardManifest, current_schema_hash_file_matches,
     load_federated_search_manifest as load_federated_search_manifest_internal,
     meta_fingerprint_for_existing_index_dir, write_root_schema_hash_file,
@@ -58,7 +62,7 @@ fn manifest_relative_shard_path(shard_idx: usize) -> String {
 }
 
 fn federated_evidence_chunk_role(relative_path: &str) -> EvidenceBundleChunkRole {
-    if relative_path == FEDERATED_SEARCH_MANIFEST_FILE {
+    if is_federated_search_manifest_filename(relative_path) {
         EvidenceBundleChunkRole::Manifest
     } else if relative_path == "schema_hash.json"
         || relative_path == "meta.json"
@@ -109,7 +113,7 @@ fn relative_artifact_path_string(relative_path: &Path) -> Result<String> {
 
 fn is_evidence_bundle_writer_file(relative_path: &str) -> bool {
     relative_path == EVIDENCE_BUNDLE_MANIFEST_FILE
-        || relative_path == EVIDENCE_BUNDLE_MANIFEST_TEMP_FILE
+        || relative_path == EVIDENCE_BUNDLE_MANIFEST_TEMP_FILE || relative_path == FEDERATED_SEARCH_MANIFEST_TEMP_FILE
 }
 
 fn collect_federated_evidence_artifact_paths(
@@ -252,6 +256,7 @@ pub fn searchable_index_exists(index_path: &Path) -> bool {
     crate::quill_bridge::published_manifest_path(index_path).is_some()
         || index_path.join("meta.json").exists()
         || federated_search_manifest_path(index_path).exists()
+        || legacy_federated_search_manifest_path(index_path).exists()
 }
 
 /// Readers and their source path travel together from admission into search.
@@ -349,9 +354,8 @@ pub fn searchable_index_modified_time(index_path: &Path) -> Option<SystemTime> {
     if meta_path.exists() {
         return fs::metadata(meta_path).and_then(|m| m.modified()).ok();
     }
-    fs::metadata(federated_search_manifest_path(index_path))
-        .and_then(|m| m.modified())
-        .ok()
+    resolve_existing_federated_manifest_path(index_path).ok().flatten().and_then(|p| fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok())
 }
 
 pub fn searchable_index_fingerprint(index_path: &Path) -> Result<Option<String>> {
@@ -787,12 +791,7 @@ pub fn publish_federated_searchable_index_directories_with_summaries(
 
     let manifest_bytes =
         serde_json::to_vec_pretty(&manifest).context("serializing federated search manifest")?;
-    fs::write(federated_search_manifest_path(output_path), &manifest_bytes).with_context(|| {
-        format!(
-            "writing federated search manifest {}",
-            federated_search_manifest_path(output_path).display()
-        )
-    })?;
+    write_federated_search_manifest_atomic(output_path, &manifest)?;
     write_root_schema_hash_file(output_path)?;
 
     Ok(SearchableIndexSummary {

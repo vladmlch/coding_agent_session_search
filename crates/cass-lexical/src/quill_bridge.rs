@@ -37,10 +37,10 @@ use rayon::prelude::*;
 mod fuel_errors;
 mod liveness;
 mod merge_plan;
-#[cfg(test)]
+#[cfg(all(test, feature = "index-writer"))]
 mod merge_tests;
 mod reader;
-#[cfg(test)]
+#[cfg(all(test, feature = "index-writer"))]
 mod tests;
 
 use liveness::EngineLivenessProbe;
@@ -1201,21 +1201,21 @@ impl cass_viewer_extensions::viewer_extensions::search_regions::RegionDocSink fo
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "index-writer"))]
 mod region_convergence_tests {
     use anyhow::Result;
 
-    use crate::franken_sync::compat::{ParamValue, RowExt};
-    use crate::model::types::{Agent, AgentKind};
-    use crate::storage::sqlite::FrankenStorage;
-    use crate::viewer_extensions::facts::FactsDb;
-    use crate::viewer_extensions::search_regions::REGION_DOC_BASE;
+    use cass_storage::franken_sync::compat::{ParamValue, RowExt};
+    use cass_model::model::types::{Agent, AgentKind};
+    use cass_storage::storage::sqlite::FrankenStorage;
+    use cass_viewer_extensions::viewer_extensions::facts::FactsDb;
+    use cass_viewer_extensions::viewer_extensions::search_regions::REGION_DOC_BASE;
 
     fn fixture() -> (tempfile::TempDir, FrankenStorage) {
         let temp = tempfile::tempdir().expect("tempdir");
         let storage =
             FrankenStorage::open(&temp.path().join("archive.db")).expect("canonical schema");
-        crate::viewer_extensions::schema::ensure_schema(storage.raw()).expect("extension schema");
+        cass_viewer_extensions::viewer_extensions::schema::ensure_schema(storage.raw()).expect("extension schema");
         (temp, storage)
     }
 
@@ -1298,7 +1298,7 @@ mod region_convergence_tests {
             insert_region(db, id, 1, base(1), Some("second region"));
         }
         let index_path = temp.path().join("index");
-        let mut index = crate::search::tantivy::TantivyIndex::open_or_create(&index_path)?;
+        let mut index = crate::index_writer::TantivyIndex::open_or_create(&index_path)?;
         // Stage 1: each conversation now ships 2 region documents plus 1
         // session×scope chunk (its two 'block' regions pack into one
         // 28-char chunk) — 3 documents per session.
@@ -1310,7 +1310,7 @@ mod region_convergence_tests {
         drop(index);
 
         // The resumed run opens a new writer on the committed candidate.
-        let mut resumed = crate::search::tantivy::TantivyIndex::open_or_create(&index_path)?;
+        let mut resumed = crate::index_writer::TantivyIndex::open_or_create(&index_path)?;
         let segments_before = resumed.segment_count();
         assert_eq!(
             resumed.converge_all_search_region_docs(db, i64::MAX)?,
@@ -1343,7 +1343,7 @@ mod region_convergence_tests {
     /// per identity.
     ///
     /// [`TantivyIndex::converge_all_search_region_docs`]:
-    ///     crate::search::tantivy::TantivyIndex::converge_all_search_region_docs
+    ///     crate::index_writer::TantivyIndex::converge_all_search_region_docs
     #[test]
     fn converge_pending_onto_a_committed_candidate_publishes_per_batch_not_per_session()
     -> Result<()> {
@@ -1358,7 +1358,7 @@ mod region_convergence_tests {
             insert_region(db, id, 1, base(1), Some("second region"));
         }
         let index_path = temp.path().join("index");
-        let mut index = crate::search::tantivy::TantivyIndex::open_or_create(&index_path)?;
+        let mut index = crate::index_writer::TantivyIndex::open_or_create(&index_path)?;
         // Stage 1: each conversation ships 2 region documents plus 1
         // session×scope chunk (its two 'block' regions pack into one
         // 28-char chunk) — 3 documents per session — and the stamped
@@ -1394,7 +1394,7 @@ mod region_convergence_tests {
 
         // The resumed incremental run opens a new writer on the committed
         // candidate.
-        let mut resumed = crate::search::tantivy::TantivyIndex::open_or_create(&index_path)?;
+        let mut resumed = crate::index_writer::TantivyIndex::open_or_create(&index_path)?;
         let segments_before = resumed.segment_count();
         assert_eq!(
             resumed.converge_pending_search_region_docs(db, i64::MAX)?,
@@ -1433,7 +1433,7 @@ mod region_convergence_tests {
             insert_region(db, id, 1, base(1), Some("second region"));
         }
         let index_path = temp.path().join("index");
-        let mut index = crate::search::tantivy::TantivyIndex::open_or_create(&index_path)?;
+        let mut index = crate::index_writer::TantivyIndex::open_or_create(&index_path)?;
         assert_eq!(
             index.converge_pending_search_region_docs(db, i64::MAX)?,
             sessions as usize
@@ -1485,7 +1485,7 @@ mod region_convergence_tests {
         }
         let index_path = temp.path().join("index");
         {
-            let mut index = crate::search::tantivy::TantivyIndex::open_or_create(&index_path)?;
+            let mut index = crate::index_writer::TantivyIndex::open_or_create(&index_path)?;
             assert_eq!(
                 index.converge_pending_search_region_docs(db, i64::MAX)?,
                 sessions as usize
@@ -1504,7 +1504,7 @@ mod region_convergence_tests {
 
         // Recovery: a fresh writer re-converges every session and the
         // stamped commit publishes them.
-        let mut index = crate::search::tantivy::TantivyIndex::open_or_create(&index_path)?;
+        let mut index = crate::index_writer::TantivyIndex::open_or_create(&index_path)?;
         assert_eq!(
             index.converge_pending_search_region_docs(db, i64::MAX)?,
             sessions as usize
@@ -1546,7 +1546,7 @@ mod region_convergence_tests {
         let agent = agent_id(&storage);
         let sessions = 70_i64;
         let mut index =
-            crate::search::tantivy::TantivyIndex::open_or_create(&temp.path().join("index"))?;
+            crate::index_writer::TantivyIndex::open_or_create(&temp.path().join("index"))?;
         for id in 1..=sessions {
             insert_conversation(db, id, agent);
             insert_marks(db, id, "[]");
