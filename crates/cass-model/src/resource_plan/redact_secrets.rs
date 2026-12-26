@@ -317,11 +317,77 @@ fn visit_match_spans<'r>(
         let pattern = &SECRET_PATTERNS[idx];
         if pattern.pattern == GENERIC_SECRET_ASSIGNMENT_PATTERN && rules != MatchRules::Version012 {
             for range in assignment_matches(&pattern.regex, input) {
-                spans.push(range);
+                let matched = &input[range.clone()];
+                if !assigns_a_keyword(matched) && !matched.contains("[REDACTED]") {
+                    spans.push(range);
+                }
             }
         } else {
             for m in pattern.regex.find_iter(input) {
                 spans.push(m.range());
+            }
+        }
+    }
+    if rules == MatchRules::Archived {
+        static HTTP_CREDENTIAL_HEADER_REGEX: Lazy<Regex> = Lazy::new(|| {
+            Regex::new(r"(?im)(?-u:\b)(?:(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token)[ \t]*:|http_cookie[ \t]*=)[ \t]*[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*").expect("http header regex")
+        });
+        let mut scan_pos = 0usize;
+        let mut in_json_str = false;
+        let mut prefix_esc = false;
+        let input_bytes = input.as_bytes();
+        for m in HTTP_CREDENTIAL_HEADER_REGEX.find_iter(input) {
+            let r = m.range();
+            while scan_pos < r.start {
+                let b = input_bytes[scan_pos];
+                if b == b'"' && !prefix_esc {
+                    in_json_str = !in_json_str;
+                }
+                prefix_esc = b == b'\\' && !prefix_esc;
+                scan_pos += 1;
+            }
+            let mut end = unfolded_end(input, &r);
+            let slice = &input[r.start..end];
+            let bytes = slice.as_bytes();
+            let mut i = 0;
+            let mut e = false;
+            let mut cut = slice.len();
+            let mut in_val_q = false;
+            while i < bytes.len() {
+                if bytes[i] == b'"' && !e {
+                    if in_json_str {
+                        cut = i;
+                        break;
+                    }
+                    in_val_q = !in_val_q;
+                }
+                if bytes[i] == b'\\' {
+                    let start_bs = i;
+                    while i < bytes.len() && bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    if i < bytes.len() && (bytes[i] == b'r' || bytes[i] == b'n') {
+                        if !in_val_q {
+                            cut = start_bs;
+                            break;
+                        }
+                    }
+                    if i < bytes.len() && bytes[i] == b'"' {
+                        let after = i + 1;
+                        if (in_json_str && after == bytes.len()) || (after < bytes.len() && (matches!(bytes[after], b'}' | b']') || (bytes[after] == b',' && after + 1 < bytes.len() && matches!(bytes[after + 1], b'"' | b'\\')))) {
+                            cut = start_bs;
+                            break;
+                        }
+                    }
+                    e = (i - start_bs) % 2 == 1;
+                    continue;
+                }
+                e = false;
+                i += 1;
+            }
+            end = r.start + cut;
+            if end > r.start {
+                spans.push(r.start..end);
             }
         }
     }
@@ -339,19 +405,7 @@ fn visit_match_spans<'r>(
 pub fn redact_archived_content(input: &str) -> String { redact_content(input) }
 
 pub fn redact_content(input: &str) -> String {
-    let trimmed = input.trim();
-    if (trimmed.starts_with('{') || trimmed.starts_with('['))
-        && let Ok(value) = serde_json::from_str::<serde_json::Value>(input)
-    {
-        return serde_json::to_string(&redact_json(&value))
-            .unwrap_or_else(|_| unparsed_json::mask(input));
-    }
-    if input.contains(['{', '[', ':'])
-        && (input.contains('{') || input.contains('"') || input.contains('\''))
-    {
-        return unparsed_json::mask(input);
-    }
-    redact_text(input).into_owned()
+    unparsed_json::mask(input)
 }
 
 

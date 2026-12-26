@@ -982,6 +982,14 @@ fn compatible_tool_call_identity(
     existing: &NormalizedMessage,
     candidate: &NormalizedMessage,
 ) -> bool {
+    if let (Some(existing_out_id), Some(candidate_out_id)) = (
+        modern_codex_tool_output_call_id(existing),
+        modern_codex_tool_output_call_id(candidate),
+    ) {
+        if existing_out_id != candidate_out_id {
+            return false;
+        }
+    }
     let existing_has_id = existing
         .invocations
         .iter()
@@ -1197,6 +1205,43 @@ mod tests {
         assert!(!merge_modern_codex_tool_call(&mut existing, &candidate));
         assert_eq!(existing.content, "canonical response");
         assert_eq!(existing.invocations.len(), 1);
+    }
+
+    #[test]
+    fn codex_dedup_preserves_distinct_call_id_identical_tool_outputs() {
+        let mut tool_a = message("ok", None);
+        tool_a.role = "tool".to_string();
+        tool_a.invocations.clear();
+        tool_a.created_at = Some(1_700_000_000_000);
+        tool_a.extra = serde_json::json!({"payload": {"call_id": "call_A"}});
+
+        let mut tool_b = message("ok", None);
+        tool_b.role = "tool".to_string();
+        tool_b.invocations.clear();
+        tool_b.created_at = Some(1_700_000_000_100);
+        tool_b.extra = serde_json::json!({"payload": {"call_id": "call_B"}});
+
+        assert!(!compatible_tool_call_identity(&tool_a, &tool_b));
+
+        // Empty tool outputs with distinct call_ids must also never collapse
+        tool_a.content.clear();
+        tool_b.content.clear();
+        assert!(!compatible_tool_call_identity(&tool_a, &tool_b));
+
+        // Same call_id tool outputs remain compatible for dedup
+        tool_b.extra = serde_json::json!({"payload": {"call_id": "call_A"}});
+        assert!(compatible_tool_call_identity(&tool_a, &tool_b));
+    }
+
+    #[test]
+    fn codex_dedup_timestamp_skew_boundaries_0_1_4999_5000_5001_ms() {
+        let base = 1_700_000_000_000_i64;
+        assert!(timestamps_within_dedup_window(Some(base), Some(base)));
+        assert!(timestamps_within_dedup_window(Some(base), Some(base + 1)));
+        assert!(timestamps_within_dedup_window(Some(base), Some(base + 4_999)));
+        assert!(timestamps_within_dedup_window(Some(base), Some(base + 5_000)));
+        assert!(!timestamps_within_dedup_window(Some(base), Some(base + 5_001)));
+        assert!(!timestamps_within_dedup_window(Some(base + 5_001), Some(base)));
     }
 
     #[test]

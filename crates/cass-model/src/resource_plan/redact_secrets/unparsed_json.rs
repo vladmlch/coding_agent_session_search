@@ -161,7 +161,7 @@ fn collect(text: &str, layer: usize, decoded: &mut dyn FnMut(&str), spans: &mut 
 
 fn pattern_spans(text: &str, offset: usize, layer: usize, spans: &mut Vec<Span>) {
     let matches = SECRET_REGEX_SET.matches(text);
-    if !matches.matched_any() && !(text.contains('\n') && text.contains(['|', '>'])) {
+    if !matches.matched_any() && !text.contains(':') && !text.contains('=') && !(text.contains('\n') && text.contains(['|', '>'])) {
         return;
     }
     visit_match_spans(
