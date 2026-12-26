@@ -19,17 +19,19 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use asupersync::runtime::{Runtime, RuntimeBuilder};
 use frankensearch::Cx;
 use frankensearch::quill::cass::{
     CASS_MERGE_COOLDOWN_MS, CASS_MERGE_SEGMENT_THRESHOLD, CassDocument as QuillCassDocument,
-    CassMergeStatus,
+    CassDocumentRef, CassMergeStatus,
 };
 use frankensearch::quill::schema::CASS_SEMANTIC_SCHEMA;
 use frankensearch::quill::{
-    QuillConfig, QuillIndex, QuillIndexError, QuillSearchIndex, SchemaDocument, TermDictionaryError,
+    ConcatMergeError, KeeperError, QuillConfig, QuillIndex, QuillIndexError, QuillSearchIndex,
+    SchemaDocument, TermDictionaryError,
 };
+use rayon::prelude::*;
 
 #[path = "quill_bridge/fuel_errors.rs"]
 mod fuel_errors;
@@ -43,8 +45,8 @@ mod tests;
 
 use liveness::EngineLivenessProbe;
 use merge_plan::{
-    MAX_BOUNDED_MERGE_PASSES, SegmentFoldProfile, fresh_segment_id,
-    plan_capped_balanced_merge_runs, plan_capped_merge_runs,
+    MAX_BOUNDED_MERGE_PASSES, SegmentFoldProfile, balanced_segment_subrun, comparable_merge_pair,
+    fresh_segment_id, plan_capped_balanced_merge_runs, plan_capped_merge_runs,
 };
 
 pub use liveness::EngineHeartbeat;
@@ -71,6 +73,28 @@ pub use reader::{
 /// contains exactly `MANIFEST` and `LOCK`. The manifest is the published
 /// authority, so its presence is what makes a directory readable.
 pub const QUILL_INDEX_MARKER: &str = "MANIFEST";
+
+/// Name that a publish gives the old [`QUILL_INDEX_MARKER`] before it installs
+/// the new one.
+const QUILL_PREVIOUS_MARKER: &str = "MANIFEST.prev";
+
+/// The manifest that announces the Quill index in `path`, if there is one.
+///
+/// A publish takes two renames, `MANIFEST` to `MANIFEST.prev` and the new file
+/// to `MANIFEST`. In between there is no `MANIFEST`: for a moment while a
+/// publish runs, and until the next publish after a crash there. The engine
+/// reads and continues that state from `MANIFEST.prev`, so it is an index.
+///
+/// A `meta.json` marks a Tantivy-era folder, whatever else is in it.
+#[must_use]
+pub fn published_manifest_path(path: &Path) -> Option<PathBuf> {
+    let current = path.join(QUILL_INDEX_MARKER);
+    if current.exists() {
+        return Some(current);
+    }
+    let previous = path.join(QUILL_PREVIOUS_MARKER);
+    (previous.is_file() && !path.join("meta.json").exists()).then_some(previous)
+}
 
 /// Operator override for Quill's deterministic per-query work budget
 /// (`QuillConfig::query_fuel_budget`, default 10,000,000 units). The budget is
@@ -202,6 +226,62 @@ pub fn reader_open_count() -> u64 {
 }
 
 #[doc(hidden)]
+#[cfg(test)]
+thread_local! {
+    static SERIAL_PROJECTION_FOR_AB: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_serial_projection_for_ab(serial: bool) {
+    SERIAL_PROJECTION_FOR_AB.with(|flag| flag.set(serial));
+}
+
+/// Project a batch onto the CASS schema in input order on the rayon pool.
+pub(crate) fn project_cass_documents(documents: &[QuillCassDocument]) -> Vec<SchemaDocument> {
+    #[cfg(test)]
+    if SERIAL_PROJECTION_FOR_AB.with(std::cell::Cell::get) {
+        return documents
+            .iter()
+            .map(QuillCassDocument::to_schema_document)
+            .collect();
+    }
+    documents
+        .par_iter()
+        .map(QuillCassDocument::to_schema_document)
+        .collect()
+}
+
+/// [`project_cass_documents`] for borrowed documents; avoids double materialization.
+pub(crate) fn project_cass_document_refs(documents: &[CassDocumentRef<'_>]) -> Vec<SchemaDocument> {
+    #[cfg(test)]
+    if SERIAL_PROJECTION_FOR_AB.with(std::cell::Cell::get) {
+        let owned: Vec<QuillCassDocument> = documents.iter().map(owned_cass_document).collect();
+        return project_cass_documents(&owned);
+    }
+    documents
+        .par_iter()
+        .map(|document| owned_cass_document(document).to_schema_document())
+        .collect()
+}
+
+fn owned_cass_document(document: &CassDocumentRef<'_>) -> QuillCassDocument {
+    QuillCassDocument {
+        agent: document.agent.to_owned(),
+        workspace: document.workspace.map(str::to_owned),
+        workspace_original: document.workspace_original.map(str::to_owned),
+        source_path: document.source_path.to_owned(),
+        msg_idx: document.msg_idx,
+        created_at: document.created_at,
+        title: document.title.map(str::to_owned),
+        content: document.content.to_owned(),
+        source_id: document.source_id.to_owned(),
+        origin_kind: document.origin_kind.to_owned(),
+        origin_host: document.origin_host.map(str::to_owned),
+        conversation_id: document.conversation_id,
+    }
+}
+
 pub fn shutdown_driver() -> bool {
     DRIVER
         .with(|slot| slot.borrow_mut().take())
@@ -387,7 +467,7 @@ impl QuillCassIndex {
         // `create_with_schema` is create-or-open-compatible, so two processes
         // racing on a fresh directory both end up with the same index rather
         // than one failing.
-        let index_exists = path.join(QUILL_INDEX_MARKER).exists();
+        let index_exists = published_manifest_path(path).is_some();
         let index = drive(|cx| {
             let directory = directory.clone();
             let config = config.clone();
@@ -467,22 +547,15 @@ impl QuillCassIndex {
         if documents.is_empty() {
             return Ok(());
         }
-        let projected: Vec<SchemaDocument> = documents
-            .iter()
-            .map(QuillCassDocument::to_schema_document)
-            .collect();
-        // Accumulation can seal a segment on budget, so it is sampled like a
-        // commit; the completed batch then ticks synchronously.
+        self.index_projected_documents(&project_cass_documents(documents))
+    }
+
+    fn index_projected_documents(&mut self, projected: &[SchemaDocument]) -> Result<()> {
         let index = self.index()?;
         self.with_engine_liveness(|| {
-            drive(|cx| {
-                let projected = &projected;
-                async move { index.index_schema_documents(&cx, projected).await }
-            })
+            drive(|cx| async move { index.index_schema_documents(&cx, projected).await })
         })
         .map_err(|error| {
-            // Preserve the engine cause for retry classification without changing
-            // the operator-facing diagnostic.
             let diagnostic = format!("indexing CASS documents into Quill: {error}");
             anyhow::Error::new(error).context(diagnostic)
         })?;
@@ -507,16 +580,13 @@ impl QuillCassIndex {
         if documents.is_empty() {
             return Ok(());
         }
-        let projected: Vec<SchemaDocument> = documents
-            .iter()
-            .map(QuillCassDocument::to_schema_document)
-            .collect();
+        self.upsert_projected_documents(&project_cass_documents(documents))
+    }
+
+    fn upsert_projected_documents(&mut self, projected: &[SchemaDocument]) -> Result<()> {
         let index = self.index()?;
         self.with_engine_liveness(|| {
-            drive(|cx| {
-                let projected = &projected;
-                async move { index.upsert_schema_documents(&cx, projected).await }
-            })
+            drive(|cx| async move { index.upsert_schema_documents(&cx, projected).await })
         })
         .map_err(|error| {
             let diagnostic = format!("upserting CASS documents into Quill: {error}");
@@ -663,31 +733,11 @@ impl QuillCassIndex {
     /// # Errors
     ///
     /// Returns an error when admission or accumulation refuses the batch.
-    pub fn add_cass_document_refs(
-        &mut self,
-        documents: &[frankensearch::quill::cass::CassDocumentRef<'_>],
-    ) -> Result<()> {
+    pub fn add_cass_document_refs(&mut self, documents: &[CassDocumentRef<'_>]) -> Result<()> {
         if documents.is_empty() {
             return Ok(());
         }
-        let owned: Vec<QuillCassDocument> = documents
-            .iter()
-            .map(|document| QuillCassDocument {
-                agent: document.agent.to_owned(),
-                workspace: document.workspace.map(str::to_owned),
-                workspace_original: document.workspace_original.map(str::to_owned),
-                source_path: document.source_path.to_owned(),
-                msg_idx: document.msg_idx,
-                created_at: document.created_at,
-                title: document.title.map(str::to_owned),
-                content: document.content.to_owned(),
-                source_id: document.source_id.to_owned(),
-                origin_kind: document.origin_kind.to_owned(),
-                origin_host: document.origin_host.map(str::to_owned),
-                conversation_id: document.conversation_id,
-            })
-            .collect();
-        self.add_cass_documents(&owned)
+        self.index_projected_documents(&project_cass_document_refs(documents))
     }
 
     /// Upsert one batch of borrowed CASS documents under their stable
@@ -697,31 +747,11 @@ impl QuillCassIndex {
     ///
     /// Returns an error when admission, identity resolution, or accumulation
     /// refuses the batch.
-    pub fn upsert_cass_document_refs(
-        &mut self,
-        documents: &[frankensearch::quill::cass::CassDocumentRef<'_>],
-    ) -> Result<()> {
+    pub fn upsert_cass_document_refs(&mut self, documents: &[CassDocumentRef<'_>]) -> Result<()> {
         if documents.is_empty() {
             return Ok(());
         }
-        let owned: Vec<QuillCassDocument> = documents
-            .iter()
-            .map(|document| QuillCassDocument {
-                agent: document.agent.to_owned(),
-                workspace: document.workspace.map(str::to_owned),
-                workspace_original: document.workspace_original.map(str::to_owned),
-                source_path: document.source_path.to_owned(),
-                msg_idx: document.msg_idx,
-                created_at: document.created_at,
-                title: document.title.map(str::to_owned),
-                content: document.content.to_owned(),
-                source_id: document.source_id.to_owned(),
-                origin_kind: document.origin_kind.to_owned(),
-                origin_host: document.origin_host.map(str::to_owned),
-                conversation_id: document.conversation_id,
-            })
-            .collect();
-        self.upsert_cass_documents(&owned)
+        self.upsert_projected_documents(&project_cass_document_refs(documents))
     }
 
     /// Live segment count in the published snapshot.
@@ -798,9 +828,11 @@ impl QuillCassIndex {
         .max_by_key(Vec::len) else {
             return Ok(false);
         };
-        self.concat_merge_run(&run)?;
-        self.note_merged(now_ms);
-        Ok(true)
+        let merged = self.concat_merge_run(&run, 1)?;
+        if merged {
+            self.note_merged(now_ms);
+        }
+        Ok(merged)
     }
 
     /// Fold the published segments into as few as the merge-output byte cap
@@ -841,7 +873,7 @@ impl QuillCassIndex {
         let runs =
             plan_capped_merge_runs(&self.published_segment_fold_profile()?, max_output_bytes);
         for run in runs {
-            self.concat_merge_run(&run)?;
+            self.concat_merge_run(&run, usize::MAX)?;
         }
         self.compact_tombstones()?;
         Ok(())
@@ -859,7 +891,7 @@ impl QuillCassIndex {
             lexical_merge_max_output_bytes(),
         );
         for run in runs {
-            self.concat_merge_run(&run)?;
+            self.concat_merge_run(&run, usize::MAX)?;
         }
         Ok(())
     }
@@ -930,8 +962,12 @@ impl QuillCassIndex {
             if sub_runs.is_empty() {
                 break;
             }
+            let mut merged_this_pass = false;
             for sub_run in sub_runs {
-                self.concat_merge_run(&sub_run)?;
+                merged_this_pass |= self.concat_merge_run(&sub_run, usize::MAX)?;
+            }
+            if !merged_this_pass {
+                break;
             }
             merged_any = true;
         }
@@ -941,30 +977,100 @@ impl QuillCassIndex {
     /// Q1-preserving concat merge of one consecutive manifest run into a
     /// fresh segment. The output id is random and collision-checked against
     /// the live manifest, matching the engine's own id discipline.
-    fn concat_merge_run(&mut self, source_segment_ids: &[u64]) -> Result<()> {
+    fn concat_merge_run(&mut self, source_segment_ids: &[u64], limit: usize) -> Result<bool> {
         let output_segment_id = fresh_segment_id(&self.published_segment_profile()?);
         let created_unix_s = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
             .unwrap_or(0);
+        if self.concat_merge_planned(source_segment_ids, output_segment_id, created_unix_s)? {
+            return Ok(true);
+        }
+        self.fold_smaller_runs(
+            source_segment_ids,
+            created_unix_s,
+            FoldRetry::Incremental { limit },
+        )
+    }
+
+    /// Bisect only a run refused by the engine's pre-publication size check.
+    /// Each candidate is an uninterrupted slice of the original MANIFEST.
+    /// An unrepresentable pair stays live as two independently readable segments.
+    fn fold_smaller_runs(
+        &mut self,
+        ids: &[u64],
+        created_unix_s: i64,
+        retry: FoldRetry,
+    ) -> Result<bool> {
+        if ids.len() <= 2 {
+            return Ok(false);
+        }
+        let profile = self.published_segment_profile()?;
+        let sources = profile
+            .iter()
+            .position(|&(id, _)| id == ids[0])
+            .and_then(|start| profile[start..].get(..ids.len()))
+            .filter(|sources| sources.iter().map(|&(id, _)| id).eq(ids.iter().copied()))
+            .context("refused Quill CASS merge sources are no longer consecutive")?;
+        let mut taken = profile.clone();
+        let (left, right) = sources.split_at(sources.len().div_ceil(2));
+        let mut pending = vec![right, left];
+        let mut published = 0;
+        while let Some(mut part) = pending.pop() {
+            if part.len() < 2 {
+                continue;
+            }
+            if let FoldRetry::Incremental { .. } = retry {
+                if let Some((offset, len)) = balanced_segment_subrun(part) {
+                    part = &part[offset..offset + len];
+                } else if part.len() != 2 || !comparable_merge_pair(part[0].1, part[1].1) {
+                    continue;
+                }
+            }
+            let output_segment_id = fresh_segment_id(&taken);
+            let child_ids: Vec<u64> = part.iter().map(|&(id, _)| id).collect();
+            if self.concat_merge_planned(&child_ids, output_segment_id, created_unix_s)? {
+                taken.push((output_segment_id, 0));
+                published += 1;
+                if matches!(retry, FoldRetry::Incremental { limit } if published >= limit) {
+                    break;
+                }
+            } else if part.len() > 2 {
+                let (left, right) = part.split_at(part.len().div_ceil(2));
+                pending.extend([right, left]);
+            }
+        }
+        Ok(published > 0)
+    }
+
+    /// Return false only for a typed, pre-publication output-layout refusal.
+    fn concat_merge_planned(
+        &mut self,
+        source_segment_ids: &[u64],
+        output_segment_id: u64,
+        created_unix_s: i64,
+    ) -> Result<bool> {
         let index = self.index()?;
-        self.with_engine_liveness(|| {
+        let outcome = self.with_engine_liveness(|| {
             drive(|cx| async move {
                 index
                     .concat_merge(&cx, source_segment_ids, output_segment_id, created_unix_s)
                     .await
             })
-        })
-        .map(|_| ())
-        .map_err(|error| {
-            anyhow!(
+        });
+        match outcome {
+            Ok(_) => {
+                self.tick_heartbeat();
+                Ok(true)
+            }
+            Err(QuillIndexError::Keeper(KeeperError::ConcatMerge {
+                source: ConcatMergeError::ArithmeticOverflow { .. },
+            })) => Ok(false),
+            Err(error) => Err(anyhow!(
                 "concat-merging {} Quill CASS segments: {error}",
                 source_segment_ids.len()
-            )
-        })?;
-        // One merged run is one unit of completed work.
-        self.tick_heartbeat();
-        Ok(())
+            )),
+        }
     }
 
     /// Density-driven tombstone compaction; a no-op on an append-only index.
@@ -1009,6 +1115,57 @@ impl QuillCassIndex {
                 )
             })?;
         self.index = Some(reopened);
+        Ok(())
+    }
+
+    /// Move aside a MANIFEST proposal that an interrupted commit left behind.
+    ///
+    /// Quill writes `.tmp-manifest-{next}` before it claims that generation.
+    /// Opening a writer retires a claimed leftover. One without a claim stays,
+    /// and because a proposal carries its publish time, every new commit to the
+    /// generation differs from it and fails until Quill's sweep collects it.
+    /// Call this under the index's exclusive lock before the writer's first commit.
+    pub fn retire_unclaimed_manifest(&self) -> Result<()> {
+        let is_file = |path: &Path| match std::fs::symlink_metadata(path) {
+            Ok(metadata) => Ok(metadata.is_file()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error).with_context(|| format!("checking {}", path.display())),
+        };
+        let generation = self
+            .index()?
+            .snapshot()
+            .map_err(|error| anyhow!("reading the Quill CASS manifest: {error}"))?
+            .loaded_manifest()
+            .manifest
+            .generation;
+        let Some(next) = generation.checked_add(1) else {
+            return Ok(());
+        };
+        if is_file(&self.directory.join(format!("gen-{next}.claim")))? {
+            return Ok(());
+        }
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        for suffix in [".fec", ""] {
+            let proposal = self.directory.join(format!(".tmp-manifest-{next}{suffix}"));
+            if !is_file(&proposal)? {
+                continue;
+            }
+            let retired = self.directory.join(format!(
+                ".tmp-abandoned-manifest-{next}-{nonce:016x}{suffix}"
+            ));
+            std::fs::rename(&proposal, &retired).with_context(|| {
+                format!(
+                    "moving the interrupted commit's {} aside",
+                    proposal.display()
+                )
+            })?;
+            tracing::warn!(
+                path = %retired.display(),
+                "moved an interrupted commit's unclaimed manifest aside"
+            );
+        }
         Ok(())
     }
 
@@ -1417,4 +1574,11 @@ mod region_convergence_tests {
         assert_eq!(index.doc_count()?, 3 * sessions as u64);
         Ok(())
     }
+}
+
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum FoldRetry {
+    Rebuild,
+    Incremental { limit: usize },
 }

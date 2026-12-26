@@ -1,5 +1,6 @@
 use super::backup_and_integrity::{
-    MAX_BACKUPS, MigrationError, cleanup_old_backups, create_backup, remove_database_files,
+    MAX_BACKUPS, MigrationError, NewerArchiveSchema, cleanup_old_backups, create_backup,
+    remove_database_files,
 };
 use super::fts_rebuild::agent_kind_str;
 use super::omp_and_semantic_meta::CURRENT_SCHEMA_VERSION;
@@ -1308,6 +1309,9 @@ impl FrankenStorage {
         if path.exists() {
             let check_result = check_schema_compatibility(path);
             match check_result {
+                Ok(SchemaCheck::NewerSchema(version)) => {
+                    return Err(NewerArchiveSchema { version }.into());
+                }
                 Ok(SchemaCheck::Compatible) | Ok(SchemaCheck::NeedsMigration) => {
                     // Continue with normal open
                 }

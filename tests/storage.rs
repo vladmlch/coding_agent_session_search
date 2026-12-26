@@ -1617,11 +1617,10 @@ fn open_or_rebuild_requires_rebuild_for_legacy_v4_schema() {
 }
 
 #[test]
-fn open_or_rebuild_triggers_rebuild_for_future_version() {
+fn gh596_open_or_rebuild_preserves_future_version_in_place() -> anyhow::Result<()> {
     let tmp = tempfile::TempDir::new().unwrap();
     let db_path = tmp.path().join("future.db");
 
-    // Create a database with a future schema version
     {
         let conn = open_fixture_db(&db_path);
         conn.execute_batch(
@@ -1633,29 +1632,18 @@ fn open_or_rebuild_triggers_rebuild_for_future_version() {
         .expect("create future schema");
     }
 
-    // Open with open_or_rebuild - should trigger rebuild
-    let result = SqliteStorage::open_or_rebuild(&db_path);
-
-    match result {
-        Err(MigrationError::RebuildRequired {
-            reason,
-            backup_path,
-        }) => {
-            assert!(
-                reason.contains("999"),
-                "reason should mention future version: {}",
-                reason
-            );
-            assert!(backup_path.is_some(), "backup should be created");
-            let backup = backup_path.unwrap();
-            assert!(backup.exists(), "backup file should exist");
-        }
-        Ok(_) => panic!("should have triggered rebuild for future version"),
-        Err(e) => panic!("unexpected error: {}", e),
+    let before = std::fs::read(&db_path)?;
+    assert!(!before.is_empty());
+    let Err(MigrationError::NewerSchema(error)) = SqliteStorage::open_or_rebuild(&db_path) else {
+        anyhow::bail!("future schema must be refused before rebuild");
+    };
+    assert_eq!(error.version, 999);
+    assert!(error.to_string().contains("999"));
+    assert_eq!(std::fs::read(&db_path)?, before);
+    for entry in std::fs::read_dir(tmp.path())? {
+        assert!(!entry?.file_name().to_string_lossy().contains(".backup."));
     }
-
-    // Original database should be deleted
-    assert!(!db_path.exists(), "original db should be deleted");
+    Ok(())
 }
 
 #[test]

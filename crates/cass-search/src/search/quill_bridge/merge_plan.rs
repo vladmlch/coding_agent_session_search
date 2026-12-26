@@ -159,10 +159,9 @@ pub(super) fn plan_capped_balanced_merge_runs(
         for (pair, pair_folds) in run.windows(2).zip(run_folds.windows(2)) {
             let (left_id, left) = pair[0];
             let (right_id, right) = pair[1];
-            if left == 0 || right == 0 || used.contains(&left_id) || used.contains(&right_id) {
-                continue;
-            }
-            if u128::from(left.max(right)) <= 2 * u128::from(left.min(right))
+            if !used.contains(&left_id)
+                && !used.contains(&right_id)
+                && comparable_merge_pair(left, right)
                 && fold_fits(pair_folds, max_output_bytes)
             {
                 used.insert(left_id);
@@ -350,4 +349,8 @@ pub(super) fn fresh_segment_id(profile: &[(u64, u64)]) -> u64 {
             return candidate;
         }
     }
+}
+
+pub(super) fn comparable_merge_pair(left: u64, right: u64) -> bool {
+    left.min(right) > 0 && u128::from(left.max(right)) <= 2 * u128::from(left.min(right))
 }

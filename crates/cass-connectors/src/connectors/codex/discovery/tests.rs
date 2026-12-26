@@ -503,3 +503,39 @@ fn directory_failure_bookkeeping_and_diagnostics_are_bounded() -> Result<()> {
     assert_eq!(inventory.report.failed_path_count, MAX_FAILURE_SAMPLES + 9);
     Ok(())
 }
+
+#[test]
+fn without_local_default_stores_excludes_default_host_codex_paths() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let data_dir = temp.path().join("archive-data");
+    let explicit_root = temp.path().join("explicit-corpus");
+    let explicit_rollout = explicit_root.join("sessions/2026/01/01/rollout-explicit.jsonl");
+    seed(&explicit_rollout, "explicit-only")?;
+
+    // Empty roots + without_local_default_stores() must not leak ambient ~/.codex.
+    let empty_ctx = ScanContext::with_roots(data_dir.clone(), Vec::new(), None)
+        .without_local_default_stores();
+    assert!(empty_ctx.use_default_detection());
+    assert!(!empty_ctx.allow_local_default_stores);
+    assert!(
+        source_roots(&empty_ctx).is_empty(),
+        "empty roots without local default stores must not fall back to host Codex home"
+    );
+
+    // Explicit root + without_local_default_stores() keeps only the explicit root
+    // (plus its optional `.codex` subdirectory) and sets allow_local_default_stores=false.
+    let explicit_ctx = ScanContext::with_roots(
+        data_dir,
+        vec![ScanRoot::local(explicit_root.clone())],
+        None,
+    )
+    .without_local_default_stores();
+    assert!(!explicit_ctx.use_default_detection());
+    assert!(!explicit_ctx.allow_local_default_stores);
+    let roots = source_roots(&explicit_ctx);
+    assert!(
+        roots.iter().all(|root| root.path.starts_with(&explicit_root)),
+        "expected only explicit roots, got {roots:?}"
+    );
+    Ok(())
+}

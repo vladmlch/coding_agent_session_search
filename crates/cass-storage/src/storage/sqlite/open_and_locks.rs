@@ -1009,6 +1009,8 @@ pub fn retry_transient_storage_op_within<T>(
 /// Result of checking schema compatibility.
 #[derive(Debug, Clone)]
 pub enum SchemaCheck {
+    /// Either schema marker is ahead of this writer. Preserve the archive.
+    NewerSchema(i64),
     /// Schema is up to date, no migration needed.
     Compatible,
     /// Schema needs migration but can be done incrementally.
@@ -1033,6 +1035,45 @@ pub(super) fn schema_check_error_requires_rebuild(err: &crate::franken_sync::Fra
 /// Check schema compatibility without modifying the database.
 ///
 /// Opens the database read-only and checks the schema version.
+/// Read `(meta.schema_version, MAX(_schema_migrations.version))` without
+/// treating a query error as an absent table.
+pub(crate) fn archive_schema_markers(
+    conn: &FrankenConnection,
+) -> std::result::Result<(Option<i64>, Option<i64>), crate::franken_sync::FrankenError> {
+    let meta_exists: i32 = conn.query_row_map(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='meta'",
+        fparams![],
+        |row| row.get_typed(0),
+    )?;
+    let meta = if meta_exists > 0 {
+        conn.query_row_map(
+            "SELECT value FROM meta WHERE key = 'schema_version'",
+            fparams![],
+            |row| Ok(row.get_typed::<String>(0)?.parse::<i64>().ok()),
+        )
+        .ok()
+        .flatten()
+    } else {
+        None
+    };
+
+    let ledger_exists: i32 = conn.query_row_map(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='_schema_migrations'",
+        fparams![],
+        |row| row.get_typed(0),
+    )?;
+    let latest = if ledger_exists > 0 {
+        conn.query_row_map(
+            "SELECT MAX(version) FROM _schema_migrations",
+            fparams![],
+            |row| row.get_typed::<Option<i64>>(0),
+        )?
+    } else {
+        None
+    };
+    Ok((meta, latest))
+}
+
 pub(super) fn check_schema_compatibility(
     path: &Path,
 ) -> std::result::Result<SchemaCheck, crate::franken_sync::FrankenError> {
@@ -1040,6 +1081,16 @@ pub(super) fn check_schema_compatibility(
         FrankenConnection::open_schema_only_with_wal_index_recovery(path.to_string_lossy())?;
 
     let result = (|| {
+        // A newer writer may already have committed its migration without
+        // updating (or retaining) the legacy meta table. Never route that
+        // case through backup-and-remove.
+        let (version, latest) = archive_schema_markers(&conn)?;
+        if let Some(newer) = version.max(latest)
+            && newer > CURRENT_SCHEMA_VERSION
+        {
+            return Ok(SchemaCheck::NewerSchema(newer));
+        }
+
         // Check if meta table exists
         let meta_exists: i32 = conn.query_row_map(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='meta'",
@@ -1048,8 +1099,6 @@ pub(super) fn check_schema_compatibility(
         )?;
 
         if meta_exists == 0 {
-            // No meta table - could be empty or very old schema, needs rebuild
-            // But first check if there are any tables at all
             let table_count: i32 = conn.query_row_map(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table'",
                 fparams![],
@@ -1057,25 +1106,13 @@ pub(super) fn check_schema_compatibility(
             )?;
 
             if table_count == 0 {
-                // Empty database, will be initialized fresh
                 return Ok(SchemaCheck::NeedsMigration);
             }
 
-            // Has tables but no meta - very old or corrupted
             return Ok(SchemaCheck::NeedsRebuild(
                 "Database missing schema version metadata".to_string(),
             ));
         }
-
-        // Get the schema version
-        let version: Option<i64> = conn
-            .query_row_map(
-                "SELECT value FROM meta WHERE key = 'schema_version'",
-                fparams![],
-                |row| Ok(row.get_typed::<String>(0)?.parse().ok()),
-            )
-            .ok()
-            .flatten();
 
         match version {
             Some(v) if v == CURRENT_SCHEMA_VERSION => Ok(SchemaCheck::Compatible),
@@ -1090,14 +1127,7 @@ pub(super) fn check_schema_compatibility(
                     v, MIN_IN_PLACE_MIGRATION_SCHEMA_VERSION
                 )))
             }
-            Some(v) => {
-                // v > CURRENT_SCHEMA_VERSION - database is from a newer version
-                Ok(SchemaCheck::NeedsRebuild(format!(
-                    "Schema version {} is newer than supported version {}",
-                    v, CURRENT_SCHEMA_VERSION
-                )))
-            }
-            None => Ok(SchemaCheck::NeedsRebuild(
+            _ => Ok(SchemaCheck::NeedsRebuild(
                 "Schema version not found or invalid".to_string(),
             )),
         }

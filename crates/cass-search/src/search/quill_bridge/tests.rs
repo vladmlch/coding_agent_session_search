@@ -908,3 +908,172 @@ fn quill_directory_footprint_splits_manifest_referenced_bytes_from_retired_input
         .sum();
     assert_eq!(after.live_bytes, referenced + bookkeeping);
 }
+
+#[test]
+fn a_publish_cut_off_between_its_renames_keeps_its_index() {
+    use crate::search::tantivy::{
+        searchable_index_exists, searchable_index_fingerprint, searchable_index_modified_time,
+        searchable_index_summary,
+    };
+
+    let directory = tempfile::tempdir().expect("bridge index directory");
+    let path = directory.path();
+    let current = path.join(QUILL_INDEX_MARKER);
+    let previous = path.join("MANIFEST.prev");
+    assert_eq!(published_manifest_path(path), None);
+
+    let mut index = QuillCassIndex::open_or_create(path).expect("create");
+    for name in ["alpha", "beta"] {
+        index
+            .add_cass_documents(&[sample(name, 0, "kept across the interrupted publish")])
+            .expect("index one document");
+        index.commit().expect("commit");
+    }
+    drop(index);
+    assert_eq!(published_manifest_path(path), Some(current.clone()));
+    let fingerprint = searchable_index_fingerprint(path).expect("fingerprint");
+    assert!(fingerprint.is_some());
+    let segments = (live_segment_count(path), segment_file_count(path));
+
+    std::fs::rename(&current, &previous).expect("the first rename of a publish");
+    assert_eq!(published_manifest_path(path), Some(previous.clone()));
+    assert!(searchable_index_exists(path));
+    assert_eq!(
+        searchable_index_fingerprint(path).expect("fingerprint"),
+        fingerprint,
+        "the same generation is served"
+    );
+    assert!(searchable_index_modified_time(path).is_some());
+    let summary = searchable_index_summary(path)
+        .expect("summary")
+        .expect("an index");
+    assert_eq!(summary.docs, 2);
+    assert_eq!(
+        (live_segment_count(path), segment_file_count(path)),
+        segments
+    );
+    assert!(quill_directory_footprint(path).is_some());
+
+    let mut index = QuillCassIndex::open_or_create(path).expect("reopen");
+    assert_eq!(index.doc_count().expect("document count"), 2);
+    index
+        .add_cass_documents(&[sample("gamma", 0, "written after the crash")])
+        .expect("index one document");
+    index.commit().expect("commit");
+    drop(index);
+    assert!(current.is_file(), "the next publish installs MANIFEST again");
+    let reader = open_cass_reader(path).expect("reader");
+    assert_eq!(reader.doc_count().expect("document count"), 3);
+
+    std::fs::rename(&current, path.join("meta.json")).expect("legacy shape");
+    assert!(previous.is_file());
+    assert_eq!(published_manifest_path(path), None);
+    assert!(searchable_index_exists(path));
+}
+
+#[test]
+fn an_unclaimed_manifest_proposal_no_longer_blocks_the_next_commit() {
+    let directory = tempfile::tempdir().expect("bridge index directory");
+    let path = directory.path();
+    let mut index = QuillCassIndex::open_or_create(path).expect("open or create");
+    index
+        .add_cass_documents(&[sample("alpha", 0, "published document")])
+        .expect("index one document");
+    index.commit().expect("commit");
+    drop(index);
+    let next = frankensearch::quill::load_manifest_pair(path)
+        .expect("published manifest")
+        .manifest
+        .generation
+        + 1;
+    let proposal = path.join(format!(".tmp-manifest-{next}"));
+    let sidecar = path.join(format!(".tmp-manifest-{next}.fec"));
+    let unrelated = path.join(format!(".tmp-manifest-{}", next + 1));
+    for (file, bytes) in [
+        (&proposal, "interrupted proposal"),
+        (&sidecar, "its sidecar"),
+        (&unrelated, "another generation"),
+    ] {
+        std::fs::write(file, bytes).expect("plant a leftover");
+    }
+
+    let mut index = QuillCassIndex::open_or_create(path).expect("reopen");
+    index
+        .retire_unclaimed_manifest()
+        .expect("move the leftover aside");
+    assert!(!proposal.exists() && !sidecar.exists());
+    assert_eq!(
+        std::fs::read(&unrelated).expect("other generation"),
+        b"another generation"
+    );
+    index
+        .add_cass_documents(&[sample("beta", 1, "second published document")])
+        .expect("index another document");
+    index.commit().expect("commit after recovery");
+    assert_eq!(index.doc_count().expect("doc count"), 2);
+}
+
+#[test]
+fn only_an_unclaimed_regular_manifest_proposal_is_retired() {
+    let directory = tempfile::tempdir().expect("bridge index directory");
+    let path = directory.path();
+    let index = QuillCassIndex::open_or_create(path).expect("open or create");
+    index
+        .retire_unclaimed_manifest()
+        .expect("nothing to retire is not an error");
+    let next = frankensearch::quill::load_manifest_pair(path)
+        .expect("published manifest")
+        .manifest
+        .generation
+        + 1;
+    let proposal = path.join(format!(".tmp-manifest-{next}"));
+    let sidecar = path.join(format!(".tmp-manifest-{next}.fec"));
+    std::fs::create_dir(&sidecar).expect("a directory in the sidecar's place");
+    index
+        .retire_unclaimed_manifest()
+        .expect("a directory is left alone");
+    assert!(sidecar.is_dir());
+
+    std::fs::write(&proposal, "claimed proposal").expect("plant a proposal");
+    let claim = path.join(format!("gen-{next}.claim"));
+    std::fs::write(&claim, "").expect("plant a claim");
+    index
+        .retire_unclaimed_manifest()
+        .expect("a claimed generation is left alone");
+    assert_eq!(
+        std::fs::read(&proposal).expect("claimed proposal"),
+        b"claimed proposal"
+    );
+    assert!(claim.is_file());
+}
+
+#[test]
+fn pooled_projection_matches_the_serial_projection_in_input_order() {
+    let documents: Vec<QuillCassDocument> = (0..128_u64)
+        .map(|msg_idx| sample(&format!("source-{}", msg_idx % 5), msg_idx, "projection check"))
+        .collect();
+    let serial: Vec<SchemaDocument> = documents
+        .iter()
+        .map(QuillCassDocument::to_schema_document)
+        .collect();
+    let refs: Vec<CassDocumentRef<'_>> =
+        documents.iter().map(QuillCassDocument::as_ref).collect();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .expect("projection pool");
+    let (owned, borrowed) = pool.install(|| {
+        (
+            project_cass_documents(&documents),
+            project_cass_document_refs(&refs),
+        )
+    });
+    assert_eq!(owned, serial);
+    assert_eq!(borrowed, serial);
+    set_serial_projection_for_ab(true);
+    let incumbent = project_cass_document_refs(&refs);
+    set_serial_projection_for_ab(false);
+    assert_eq!(incumbent, serial);
+    assert!(project_cass_document_refs(&[]).is_empty());
+    assert!(project_cass_documents(&[]).is_empty());
+}

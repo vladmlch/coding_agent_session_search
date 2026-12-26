@@ -5,7 +5,7 @@ use frankensearch::quill::cass::CASS_MERGE_SEGMENT_THRESHOLD;
 use frankensearch::quill::schema::CASS_SEMANTIC_SCHEMA;
 use frankensearch::quill::{QuillConfig, QuillSearchIndex};
 
-use super::{QUILL_INDEX_MARKER, cass_quill_config, drive};
+use super::{QUILL_INDEX_MARKER, cass_quill_config, drive, published_manifest_path};
 
 /// Refresh a reader to the latest published snapshot.
 ///
@@ -415,9 +415,7 @@ pub(super) const QUILL_SEGMENT_FILE_SUFFIX: &str = ".fslx";
 /// inputs stay on disk for a while after a merge, so the two can differ.
 #[must_use]
 pub fn live_segment_count(path: &Path) -> Option<usize> {
-    if !path.join(QUILL_INDEX_MARKER).is_file() {
-        return None;
-    }
+    published_manifest_path(path)?;
     open_cass_reader(path)
         .ok()
         .and_then(|reader| reader.segment_count().ok())
@@ -442,9 +440,7 @@ pub const CASS_SEGMENT_PRESSURE_FILES: usize = 8 * CASS_MERGE_SEGMENT_THRESHOLD;
 /// when the directory is not a Quill index.
 #[must_use]
 pub fn segment_file_count(path: &Path) -> Option<usize> {
-    if !path.join(QUILL_INDEX_MARKER).is_file() {
-        return None;
-    }
+    published_manifest_path(path)?;
     let entries = std::fs::read_dir(path).ok()?;
     Some(
         entries
@@ -599,9 +595,7 @@ pub(super) const QUILL_RETIREMENT_RECEIPT_SUFFIX: &str = ".retired";
 /// directory is flat.
 #[must_use]
 pub fn quill_directory_footprint(path: &Path) -> Option<QuillDirectoryFootprint> {
-    if !path.join(QUILL_INDEX_MARKER).is_file() {
-        return None;
-    }
+    published_manifest_path(path)?;
     let loaded = frankensearch::quill::load_manifest_pair(path).ok()?;
     let live_segments: std::collections::HashSet<String> = loaded
         .manifest

@@ -107,6 +107,18 @@ pub(in crate::indexer) struct StreamingProducerConfig {
 /// any explicitly configured additional roots.
 /// Conversations are sent through the channel as they're discovered, providing
 /// backpressure when the consumer (indexer) falls behind.
+const CONNECTOR_SCAN_STACK_SIZE_BYTES: usize = 16 * 1024 * 1024;
+
+fn spawn_connector_scan_thread<F>(scan: F) -> JoinHandle<()>
+where
+    F: FnOnce() + Send + 'static,
+{
+    thread::Builder::new()
+        .stack_size(CONNECTOR_SCAN_STACK_SIZE_BYTES)
+        .spawn(scan)
+        .expect("failed to spawn connector scan thread")
+}
+
 pub(in crate::indexer) fn spawn_connector_producer<F>(
     name: &'static str,
     factory: F,
@@ -116,7 +128,7 @@ pub(in crate::indexer) fn spawn_connector_producer<F>(
 where
     F: Fn() -> Box<dyn Connector + Send> + Send + 'static,
 {
-    thread::spawn(move || {
+    spawn_connector_scan_thread(move || {
         let _raw_mirror_io = observe_index_raw_mirror_io(config.progress.as_ref());
         let scan_start = std::time::Instant::now();
         let conn = factory();
@@ -174,7 +186,8 @@ where
                     config.data_dir.clone(),
                     roots.clone(),
                     local_since_ts,
-                ),
+                )
+                .without_local_default_stores(),
                 None => cass_connectors::connectors::ScanContext::local_default(
                     config.data_dir.clone(),
                     local_since_ts,
@@ -320,11 +333,14 @@ where
                     "configured scan root is using a full root scan so already-mirrored sessions can be promoted to canonical"
                 );
             }
-            let ctx = with_scan_tick(cass_connectors::connectors::ScanContext::with_roots(
-                root.path.clone(),
-                vec![root.clone()],
-                root_since_ts,
-            ));
+            let ctx = with_scan_tick(
+                cass_connectors::connectors::ScanContext::with_roots(
+                    root.path.clone(),
+                    vec![root.clone()],
+                    root_since_ts,
+                )
+                .without_local_default_stores(),
+            );
             let mut batch_sender = StreamingBatchSender::new(
                 &tx,
                 Arc::clone(&config.flow_limiter),

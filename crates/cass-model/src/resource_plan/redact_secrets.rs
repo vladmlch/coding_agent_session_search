@@ -21,7 +21,278 @@ use regex::{Regex, RegexSet};
 use super::memoization::MemoRetentionBudget;
 
 /// Placeholder inserted where a secret was found.
-const REDACTED: &str = "[REDACTED]";
+pub const REDACTED: &str = "[REDACTED]";
+
+// CAND-CASS-03 (#622) helpers
+mod unparsed_json;
+
+const MAX_EMBEDDED_JSON_LAYERS: usize = 8;
+
+const SENSITIVE_NAMES: &[&str] = &[
+    "passwd",
+    "pwd",
+    "passphrase",
+    "pin",
+    "apikey",
+    "apisecret",
+    "token",
+    "authtoken",
+    "accesstoken",
+    "refreshtoken",
+    "idtoken",
+    "sessiontoken",
+    "bearertoken",
+    "secrettoken",
+    "oauthtoken",
+    "secret",
+    "secretkey",
+    "accesskey",
+    "awsaccesskeyid",
+    "awssecretaccesskey",
+    "awssessiontoken",
+    "awssecuritytoken",
+    "clienttoken",
+    "credential",
+    "credentials",
+    "authorization",
+    "cookie",
+    "setcookie",
+    "privatekey",
+    "privatekeypem",
+    "secretkeybase",
+    "databaseurl",
+    "connectionstring",
+];
+
+const SENSITIVE_NAME_ENDINGS: &[&str] = &[
+    "password",
+    "passwordhash",
+    "hashedpassword",
+    "secret",
+    "token",
+    "apikey",
+    "credential",
+    "privatekey",
+    "secretkey",
+    "secretkeybase",
+    "apikeys",
+    "credentials",
+];
+
+fn normalized_name(name: &str) -> String {
+    name.bytes()
+        .filter(|byte| byte.is_ascii_alphanumeric())
+        .map(|byte| char::from(byte.to_ascii_lowercase()))
+        .collect()
+}
+
+/// Whether `rest` can be what a cut left of a credential field's name.
+fn may_end_a_sensitive_name(rest: &str) -> bool {
+    let rest = normalized_name(rest);
+    let ends_one = |rest: &str| {
+        is_sensitive_json_field(rest)
+            || SENSITIVE_NAMES
+                .iter()
+                .chain(SENSITIVE_NAME_ENDINGS)
+                .any(|name| name.ends_with(rest))
+    };
+    let code = rest.strip_prefix('u').unwrap_or(&rest);
+    let code = code.trim_start_matches('0');
+    ends_one(&rest)
+        || (1..=2).any(|digits| {
+            code.len() > digits
+                && code.starts_with(|first: char| first.is_ascii_digit())
+                && code[..digits].bytes().all(|byte| byte.is_ascii_hexdigit())
+                && ends_one(&code[digits..])
+        })
+}
+
+fn names_a_pin(key: &str) -> bool {
+    key.eq_ignore_ascii_case("pin")
+}
+
+fn is_fetch_option(key: &str, value: &str) -> bool {
+    key == "credentials" && matches!(value, "include" | "omit" | "same-origin")
+}
+
+/// A database URL or connection string with no userinfo, query, parameters or
+/// blanks only says where a database is, as `sqlite:////home/u/app.sqlite3`
+/// does (GH #622). Its text still meets the plain-text rules.
+fn names_a_bare_location(key: &str, value: &str) -> bool {
+    matches!(
+        normalized_name(key).as_str(),
+        "databaseurl" | "connectionstring"
+    ) && (value.contains("://")
+        || value.starts_with('/')
+        || value.starts_with("sqlite:")
+        || value.starts_with("file:"))
+        && !value.contains(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '@' | '?' | '#' | ';' | '=' | '&' | '%' | '\\' | '"' | '\'' | '`'
+                )
+        })
+}
+
+/// Whether a member with a credential's name actually holds one. An object or
+/// flag called `pin`, a `fetch` `credentials` option, or a bare database
+/// location path is not redacted as a structured secret (GH #622).
+fn is_sensitive_member(key: &str, value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    is_sensitive_json_field(key)
+        && match value {
+            Value::Null => false,
+            Value::String(text) => !is_fetch_option(key, text) && !names_a_bare_location(key, text),
+            Value::Number(_) => true,
+            Value::Bool(_) | Value::Array(_) | Value::Object(_) => !names_a_pin(key),
+        }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+enum MatchRules {
+    Version012,
+    Indexed,
+    Archived,
+}
+
+#[allow(dead_code)]
+struct YamlSecretBlock {
+    span: std::ops::Range<usize>,
+}
+
+fn yaml_secret_blocks(_input: &str) -> impl Iterator<Item = YamlSecretBlock> {
+    std::iter::empty()
+}
+
+#[allow(dead_code)]
+fn assigns_a_keyword(assignment: &str) -> bool {
+    assignment
+        .rsplit([':', '='])
+        .next()
+        .is_some_and(|value| matches!(value.trim_start(), "readonly" | "undefined"))
+}
+
+/// The assignments `pattern` finds, skipping matches where the quote behind
+/// `=` closes the quote immediately before the name (GH #622).
+fn assignment_matches<'a>(
+    pattern: &'a Regex,
+    input: &'a str,
+) -> impl Iterator<Item = std::ops::Range<usize>> + 'a {
+    let mut at = 0;
+    std::iter::from_fn(move || loop {
+        let found = pattern.find_at(input, at)?.range();
+        match value_closing_a_quote(input, &found) {
+            Some(value) => at = value,
+            None => {
+                at = found.end;
+                return Some(found);
+            }
+        }
+    })
+}
+
+fn value_closing_a_quote(input: &str, range: &std::ops::Range<usize>) -> Option<usize> {
+    let quote = input[..range.start]
+        .chars()
+        .next_back()
+        .filter(|&quote| matches!(quote, '"' | '\''))?;
+    let (name, rest) = input[range.clone()].split_once([':', '='])?;
+    let value = range.start + name.len() + 1 + (rest.len() - rest.trim_start().len());
+    let after = input[value..].strip_prefix(quote)?;
+    after
+        .chars()
+        .next()
+        .is_none_or(|next| {
+            next.is_whitespace()
+                || matches!(next, ',' | ';' | ':' | '.' | '!' | '?' | ')' | ']' | '}')
+        })
+        .then_some(value)
+}
+
+/// Where an indented header ends if folded HTTP continuation lines must be
+/// indented deeper than the header line itself (GH #622).
+#[allow(dead_code)]
+fn unfolded_end(input: &str, range: &std::ops::Range<usize>) -> usize {
+    if !input[range.clone()].contains('\n')
+        || input[range.clone()]
+            .split_once([':', '='])
+            .is_some_and(|(_, value)| value.trim_start().starts_with(['"', '\'']))
+    {
+        return range.end;
+    }
+    let line_start = input[..range.start].rfind('\n').map_or(0, |at| at + 1);
+    let before = &input[line_start..range.start];
+    let indent = &before[..before.len() - before.trim_start_matches([' ', '\t']).len()];
+    let mut at = range.start;
+    while let Some(offset) = input[at..range.end].find('\n') {
+        let line_break = at + offset;
+        let next = &input[line_break + 1..range.end];
+        let depth = next.len() - next.trim_start_matches([' ', '\t']).len();
+        if !(next.starts_with(indent) && depth > indent.len()) {
+            return input[..line_break]
+                .strip_suffix('\r')
+                .map_or(line_break, str::len);
+        }
+        at = line_break + 1;
+    }
+    range.end
+}
+
+fn visit_match_spans<'r>(
+    input: &str,
+    matches: &regex::SetMatches,
+    additional_patterns: impl IntoIterator<Item = &'r Regex>,
+    yaml_blocks: impl Iterator<Item = YamlSecretBlock>,
+    rules: MatchRules,
+    visit: &mut impl FnMut(std::ops::Range<usize>),
+) {
+    let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
+    for pattern in additional_patterns {
+        for m in pattern.find_iter(input) {
+            spans.push(m.range());
+        }
+    }
+    for idx in matches.iter() {
+        let pattern = &SECRET_PATTERNS[idx];
+        if pattern.pattern == GENERIC_SECRET_ASSIGNMENT_PATTERN && rules != MatchRules::Version012 {
+            for range in assignment_matches(&pattern.regex, input) {
+                spans.push(range);
+            }
+        } else {
+            for m in pattern.regex.find_iter(input) {
+                spans.push(m.range());
+            }
+        }
+    }
+    for block in yaml_blocks {
+        spans.push(block.span);
+    }
+    spans.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
+    for range in spans {
+        visit(range);
+    }
+}
+
+/// Redact message content, preserving non-secret structure in truncated or
+/// unparseable JSON and line-numbered tool outputs (GH #622).
+pub fn redact_content(input: &str) -> String {
+    let trimmed = input.trim();
+    if (trimmed.starts_with('{') || trimmed.starts_with('['))
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(input)
+    {
+        return serde_json::to_string(&redact_json(&value))
+            .unwrap_or_else(|_| unparsed_json::mask(input));
+    }
+    if input.contains(['{', '[', ':'])
+        && (input.contains('{') || input.contains('"') || input.contains('\''))
+    {
+        return unparsed_json::mask(input);
+    }
+    redact_text(input).into_owned()
+}
+
 
 /// One allowance shared by every production redactor, including Rayon workers
 /// inside a giant conversation. Entry-count overrides cannot multiply this
@@ -114,7 +385,7 @@ fn redact_sensitive_json_value(
     value: &serde_json::Value,
     otherwise: impl FnOnce() -> serde_json::Value,
 ) -> serde_json::Value {
-    if is_sensitive_json_field(key) && !value.is_null() {
+    if is_sensitive_member(key, value) {
         serde_json::Value::String(REDACTED.to_owned())
     } else {
         otherwise()
@@ -423,7 +694,7 @@ pub fn redaction_algorithm_fingerprint() -> String {
             hasher.update(&[0]);
         }
         hasher.update(REDACTED.as_bytes());
-        format!("redact-v1:{}", hasher.finalize().to_hex())
+        format!("redact-v10:{}", hasher.finalize().to_hex())
     });
     FINGERPRINT.clone()
 }
@@ -1307,10 +1578,10 @@ mod tests {
     fn memoizing_redactor_keys_isolate_by_algorithm_fingerprint() {
         let fingerprint = redaction_algorithm_fingerprint();
         assert!(
-            fingerprint.starts_with("redact-v1:"),
+            fingerprint.starts_with("redact-v10:"),
             "fingerprint must carry an explicit version epoch, got: {fingerprint}"
         );
-        let hex_part = fingerprint.strip_prefix("redact-v1:").unwrap();
+        let hex_part = fingerprint.strip_prefix("redact-v10:").unwrap();
         assert_eq!(
             hex_part.len(),
             64,
@@ -1482,7 +1753,7 @@ mod tests {
         // ContentAddressedMemoCaches share the same logger target.
         for record in first_audit.iter().chain(second_audit.iter()) {
             assert_eq!(record.key.algorithm, "redact_text");
-            assert!(record.key.algorithm_version.starts_with("redact-v1:"));
+            assert!(record.key.algorithm_version.starts_with("redact-v10:"));
         }
     }
 
@@ -1946,5 +2217,63 @@ mod tests {
         assert_eq!(audit.len(), 1);
         assert!(matches!(audit[0].event, MemoCacheEvent::Quarantine { .. }));
         assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn gh622_database_locations_without_credentials_stay_visible() {
+        let config = r#"{"http_host":"127.0.0.1","http_port":8765,"database_url":"sqlite:////home/user/.app/storage.sqlite3","storage_root":"/home/user/.app"}"#;
+        for kept in [
+            config,
+            r#"{"connection_string":"/var/lib/app/state.db","note":"walrus"}"#,
+            r#"{"databaseUrl":"file:app.db"}"#,
+        ] {
+            let parsed: serde_json::Value = serde_json::from_str(kept).unwrap();
+            let redacted = redact_json(&parsed);
+            assert_eq!(redacted, parsed, "bare location should stay visible: {kept}");
+        }
+        for (text, secret) in [
+            (r#"{"database_url":"sqlite:////home/u/app.db?key=inert-pass"}"#, "inert-pass"),
+            (r#"{"database_url":"postgres://inert-user:inert-pass@db.test/app"}"#, "inert-pass"),
+            (r#"{"connection_string":"Server=db.test;Password=inert-pass"}"#, "inert-pass"),
+            (r#"{"database_url":"inert-pass"}"#, "inert-pass"),
+        ] {
+            let stored = redact_content(text);
+            assert!(!stored.contains(secret) && stored.contains(REDACTED), "{text} -> {stored}");
+        }
+    }
+
+    #[test]
+    fn gh622_quote_closing_around_assignment_hides_nothing() {
+        let prose = "It hid up to ~1,000 chars after 'token =') and forces a full re-embed.";
+        let pattern = Regex::new(GENERIC_SECRET_ASSIGNMENT_PATTERN).unwrap();
+        assert_eq!(assignment_matches(&pattern, prose).count(), 0);
+        let with_secret = "a filter for 'token =' misses password=inert-secret-value and 'x'";
+        let found: Vec<&str> = assignment_matches(&pattern, with_secret)
+            .map(|r| &with_secret[r])
+            .collect();
+        assert_eq!(found, vec!["password=inert-secret-value"]);
+    }
+
+    #[test]
+    fn gh622_unparsed_json_masks_only_credentials() {
+        let truncated = r#"{"note": "walrus", "password": "pw9", "b": [1"#;
+        assert_eq!(
+            redact_content(truncated),
+            r#"{"note": "walrus", "password": "[REDACTED]", "b": [1"#
+        );
+        let anchored = "{\"a\": oops}\nif ! grep -qE '^passwd:[^#]*\\s(systemd)' /etc/nsswitch.conf; then\n  echo walrus\nfi\n";
+        assert_eq!(redact_content(anchored), anchored);
+        let md_code = "Line numbers hid it: `\"password\": \"pw9\"` was not recognized, so it stayed.";
+        assert_eq!(
+            redact_content(md_code),
+            "Line numbers hid it: `\"password\": \"[REDACTED]\"` was not recognized, so it stayed."
+        );
+    }
+
+    #[test]
+    fn gh622_indented_headers_fold_only_lines_indented_deeper() {
+        let sample = "  set-cookie: sid=abc123\n  server: nginx\n  done";
+        let end = unfolded_end(sample, &(2..sample.len()));
+        assert_eq!(&sample[..end], "  set-cookie: sid=abc123");
     }
 }

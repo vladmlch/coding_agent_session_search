@@ -34,6 +34,7 @@ mod forget_and_dedup;
 mod fts_parity_and_repair;
 mod fts_rebuild;
 mod lexical_rebuild;
+mod masked_rows;
 mod omp_and_semantic_meta;
 mod open;
 pub mod open_and_locks;
@@ -75,7 +76,8 @@ pub use open_and_locks::{
 pub use backup_and_integrity::{
     ConnectorScanState, DatabaseBundleMoveResult, FTS_MESSAGES_CORRUPTION_RECOVERY_HINT,
     FTS_MESSAGES_INTEGRITY_PROBE_SQL, FTS_MESSAGES_REQUIRED_SHADOW_TABLES, FTS5_DELETE_ALL_SQL,
-    FTS5_REGISTER_SQL, FtsMessagesIntegrityError, MigrationError, RecoveryConversationRow,
+    FTS5_REGISTER_SQL, FtsMessagesIntegrityError, MigrationError, NewerArchiveSchema,
+    RecoveryConversationRow,
     cleanup_old_backups, connector_scan_contract, create_backup,
     fts_messages_integrity_error_from_message, is_user_data_file,
     validate_fts_messages_integrity_for_connection,
@@ -83,6 +85,7 @@ pub use backup_and_integrity::{
 pub use backup_and_integrity::{
     FTS_INDEXABLE_MESSAGE_COUNT_SQL, FtsConsistencyRepair, FtsDryRunParity, FtsShadowParity,
     FtsShadowParityStatus, database_sidecar_path, move_database_bundle,
+    reserve_path_for_new_archive,
     validate_fts_messages_integrity_for_async_connection,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -155,6 +158,7 @@ pub use forget_and_dedup::{
 pub use embeddings_and_daily_stats::DailyStatsHealth;
 
 pub use fts_rebuild::FtsEntry;
+pub use masked_rows::is_projection_of;
 
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]

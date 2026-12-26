@@ -267,9 +267,7 @@ pub(super) fn lexical_state_from_observations(
     // open. `exists` stays true; the state must say "rebuild required", not
     // "ready".
     let engine_incompatible = exists
-        && !index_path
-            .join(crate::search::quill_bridge::QUILL_INDEX_MARKER)
-            .exists()
+        && crate::search::quill_bridge::published_manifest_path(index_path).is_none()
         && !crate::search::tantivy::federated_search_manifest_path(index_path).exists()
         && index_path.join("meta.json").exists();
     let checkpoint_db_matches =

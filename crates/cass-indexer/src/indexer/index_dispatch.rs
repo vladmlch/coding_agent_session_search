@@ -553,9 +553,15 @@ where
             Arc::new(move || progress.tick_activity()) as Arc<dyn Fn() + Send + Sync>
         });
 
+    const CONNECTOR_SCAN_STACK_SIZE_BYTES: usize = 16 * 1024 * 1024;
+    let scan_pool = rayon::ThreadPoolBuilder::new()
+        .stack_size(CONNECTOR_SCAN_STACK_SIZE_BYTES)
+        .build()
+        .context("building the connector scan pool")?;
+
     // Keep scan completion state with each connector so watermarks are only
     // advanced for connectors whose full scan scope completed successfully.
-    let pending_batches: Vec<PendingBatchScan> =
+    let pending_batches: Vec<PendingBatchScan> = scan_pool.install(|| {
         connector_factories
             .into_par_iter()
             .filter_map(|(name, factory)| {
@@ -805,7 +811,8 @@ where
                     scan_error,
                 })
             })
-            .collect();
+            .collect()
+    });
 
     // A non-streaming connector may not expose cancellation while parsing.
     // Honor a signal before any of its collected conversations are persisted.

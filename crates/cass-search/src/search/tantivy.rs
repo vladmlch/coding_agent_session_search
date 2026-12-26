@@ -462,6 +462,11 @@ impl TantivyIndex {
         self.inner.delete_cass_document_ids(document_ids)
     }
 
+    /// See [`crate::search::quill_bridge::QuillCassIndex::retire_unclaimed_manifest`].
+    pub fn retire_unclaimed_manifest(&self) -> Result<()> {
+        self.inner.retire_unclaimed_manifest()
+    }
+
     pub fn commit(&mut self) -> Result<()> {
         #[cfg(test)]
         let outcome = if region_commit_failpoint_enabled("commit") {

@@ -1,6 +1,6 @@
+use crate::franken_sync::compat::TransactionExt;
 use super::batch_ingest::normalized_storage_source_parts;
 use super::connection_pool::FrankenOwnerConnection;
-#[cfg(any(test, feature = "test-support"))]
 use super::omp_and_semantic_meta::CURRENT_SCHEMA_VERSION;
 use super::open_and_locks::retryable_franken_error;
 #[cfg(any(test, feature = "test-support"))]
@@ -301,9 +301,22 @@ pub(super) fn franken_read_message_extra_compat(
 // Migration Error Types (P1.5)
 // -------------------------------------------------------------------------
 
+/// Error returned when an archive's schema version exceeds this writer's supported version.
+#[derive(Debug, Clone, Error)]
+#[error(
+    "Archive schema version {version} is newer than supported version {CURRENT_SCHEMA_VERSION}. Use a compatible writer or restore a complete pre-upgrade snapshot."
+)]
+pub struct NewerArchiveSchema {
+    pub version: i64,
+}
+
 /// Error type for schema migration operations.
 #[derive(Debug, Error)]
 pub enum MigrationError {
+    /// The archive belongs to a newer writer. Rebuilding could discard data.
+    #[error(transparent)]
+    NewerSchema(#[from] NewerArchiveSchema),
+
     /// The schema requires a full rebuild. The database has been backed up.
     #[error("Rebuild required: {reason}")]
     RebuildRequired {
@@ -668,6 +681,74 @@ pub(super) fn sqlite3_cli_launch_error(error: std::io::Error, action: &str) -> a
     }
 }
 
+/// Build a non-interactive `sqlite3` command that ignores user init scripts.
+#[allow(dead_code)]
+pub(super) fn sqlite3_batch() -> std::process::Command {
+    let empty_init = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let mut command = std::process::Command::new("sqlite3");
+    command.args(["-batch", "-bail", "-init", empty_init]);
+    command
+}
+
+/// Percent-encode an absolute path into a `file://...?immutable=1` URI without
+/// allowing literal `?`, `#`, or `%` in filenames to alter SQLite URI parsing.
+#[allow(dead_code)]
+pub(super) fn historical_bundle_uri(root_path: &Path) -> Result<String> {
+    let abs = std::path::absolute(root_path)?;
+    let raw = abs
+        .to_str()
+        .context("non-UTF-8 historical bundle path")?;
+    let mut encoded = String::with_capacity(raw.len() + 24);
+    encoded.push_str("file://");
+    for byte in raw.bytes() {
+        let unreserved = byte.is_ascii_alphanumeric()
+            || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'/' | b':');
+        if unreserved {
+            encoded.push(byte as char);
+        } else {
+            encoded.push('%');
+            encoded.push(char::from(b"0123456789ABCDEF"[(byte >> 4) as usize]));
+            encoded.push(char::from(b"0123456789ABCDEF"[(byte & 0x0f) as usize]));
+        }
+    }
+    encoded.push_str("?immutable=1");
+    Ok(encoded)
+}
+
+#[allow(dead_code)]
+fn is_recoverable_insert_line(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    (trimmed.starts_with("INSERT INTO ") || trimmed.starts_with("INSERT OR IGNORE INTO "))
+        && (trimmed.contains("'sources'")
+            || trimmed.contains("\"sources\"")
+            || trimmed.contains("'conversations'")
+            || trimmed.contains("\"conversations\"")
+            || trimmed.contains("'messages'")
+            || trimmed.contains("\"messages\"")
+            || trimmed.contains("'snippets'")
+            || trimmed.contains("\"snippets\""))
+}
+
+/// Import `sqlite3 .recover` INSERT lines inside a single native transaction.
+/// Never runs the recovery script as a batch and never leaks statement SQL in errors.
+#[allow(dead_code)]
+pub(super) fn import_recovered_rows(
+    conn: &FrankenConnection,
+    reader: impl std::io::BufRead,
+) -> Result<()> {
+    let mut tx = conn.transaction()?;
+    for (offset, line) in reader.lines().enumerate() {
+        let line = line.context("reading sqlite3 .recover output")?;
+        if is_recoverable_insert_line(&line) {
+            conn.prepare(&line)
+                .and_then(|statement| statement.execute())
+                .map_err(|_| anyhow::anyhow!("could not import recovery record {}", offset + 1))?;
+        }
+    }
+    tx.commit()
+        .context("committing recovery import transaction")
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub fn rebuild_fts_via_rusqlite(db_path: &Path) -> Result<usize> {
     let storage = FrankenStorage::open(db_path)
@@ -859,6 +940,16 @@ fn bundle_path_exists(path: &Path) -> std::io::Result<bool> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(err) => Err(err),
     }
+}
+
+/// Reserve a vacated archive path for a fresh archive after CASS deliberately
+/// sets the old archive aside (doctor rebuild or quarantined baseline seed).
+///
+/// The rusqlite engine does not create `-fsqlite-ns-use` identity sidecars, so
+/// this helper intentionally skips sidecar probing and never touches an existing
+/// archive file.
+pub fn reserve_path_for_new_archive(_path: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 pub(super) fn copy_database_bundle(source_root: &Path, destination_root: &Path) -> Result<()> {
@@ -1386,8 +1477,7 @@ pub fn discover_historical_database_bundles(db_path: &Path) -> Vec<HistoricalDat
         .map(|root_path| {
             let modified_at_ms = file_mtime_ms(&root_path);
             let total_bytes = bundle_total_bytes(&root_path);
-            let supports_direct_readonly = historical_bundle_supports_direct_readonly(&root_path);
-            let probe = probe_historical_bundle(&root_path);
+            let (supports_direct_readonly, probe) = probe_historical_bundle(&root_path);
             HistoricalDatabaseBundle {
                 modified_at_ms,
                 total_bytes,
@@ -1486,11 +1576,14 @@ pub fn discover_historical_database_bundles(db_path: &Path) -> Vec<HistoricalDat
 }
 
 #[cfg(any(test, feature = "test-support"))]
-fn probe_historical_bundle(root_path: &Path) -> HistoricalBundleProbe {
+fn probe_historical_bundle(root_path: &Path) -> (bool, HistoricalBundleProbe) {
     let Ok(conn) = open_historical_bundle_readonly(root_path) else {
-        return HistoricalBundleProbe::default();
+        return (false, HistoricalBundleProbe::default());
     };
 
+    // Inspect the same snapshot throughout so ranking never triggers a second
+    // open or WAL-index recovery.
+    let supports_direct_readonly = historical_bundle_has_queryable_core_tables(&conn).is_ok();
     let schema_version = read_meta_schema_version(&conn).ok().flatten();
     let fts_schema_rows: Option<i64> = conn
         .query_row_map(
@@ -1499,7 +1592,8 @@ fn probe_historical_bundle(root_path: &Path) -> HistoricalBundleProbe {
             |row| row.get_typed(0),
         )
         .ok();
-    let fts_queryable = historical_bundle_fts_queryable(root_path, fts_schema_rows);
+    let fts_queryable =
+        fts_schema_rows == Some(1) && conn.query("SELECT COUNT(*) FROM fts_messages").is_ok();
     let max_message_id: i64 = conn
         .query_row_map(
             "SELECT COALESCE(MAX(id), 0) FROM messages",
@@ -1508,32 +1602,15 @@ fn probe_historical_bundle(root_path: &Path) -> HistoricalBundleProbe {
         )
         .unwrap_or(0);
 
-    HistoricalBundleProbe {
-        schema_version,
-        fts_schema_rows,
-        fts_queryable,
-        max_message_id,
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn historical_bundle_fts_queryable(root_path: &Path, fts_schema_rows: Option<i64>) -> bool {
-    matches!(fts_schema_rows, Some(1))
-        && FrankenStorage::open_readonly(root_path)
-            .map(|storage| {
-                storage
-                    .raw()
-                    .query("SELECT COUNT(*) FROM fts_messages")
-                    .is_ok()
-            })
-            .unwrap_or(false)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn historical_bundle_supports_direct_readonly(root_path: &Path) -> bool {
-    open_historical_bundle_readonly(root_path)
-        .and_then(|conn| historical_bundle_has_queryable_core_tables(&conn))
-        .is_ok()
+    (
+        supports_direct_readonly,
+        HistoricalBundleProbe {
+            schema_version,
+            fts_schema_rows,
+            fts_queryable,
+            max_message_id,
+        },
+    )
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1588,4 +1665,50 @@ pub(super) fn franken_fts_schema_rows(conn: &FrankenConnection) -> Result<i64> {
         |row| row.get_typed(0),
     )
     .context("counting sqlite_master rows for fts_messages")
+}
+
+#[cfg(test)]
+mod cand_cass_02_tests {
+    use super::*;
+
+    #[test]
+    fn historical_bundle_uri_encodes_uri_special_chars() -> Result<()> {
+        let uri = historical_bundle_uri(Path::new("/tmp/legacy #50%25?a=1.db"))?;
+        assert_eq!(uri, "file:///tmp/legacy%20%2350%2525%3Fa=1.db?immutable=1");
+        Ok(())
+    }
+
+    #[test]
+    fn reserve_path_for_new_archive_never_clobbers_existing_file() -> Result<()> {
+        let tmp = tempfile::TempDir::new()?;
+        let path = tmp.path().join("archive.db");
+        fs::write(&path, b"keep-me")?;
+        reserve_path_for_new_archive(&path)?;
+        assert_eq!(fs::read(&path)?, b"keep-me");
+        let missing = tmp.path().join("missing.db");
+        reserve_path_for_new_archive(&missing)?;
+        assert!(!missing.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn import_recovered_rows_rolls_back_without_leaking_sql() -> Result<()> {
+        let conn = FrankenConnection::open(":memory:")?;
+        conn.execute_batch(
+            "CREATE TABLE conversations (id INTEGER PRIMARY KEY);
+             CREATE TABLE messages (id INTEGER PRIMARY KEY, content TEXT);",
+        )?;
+        let script = "INSERT INTO 'conversations'('id') VALUES(1);\n\
+                      INSERT INTO 'messages'('unknown') VALUES('private-secret-text');\n";
+        let err = import_recovered_rows(&conn, script.as_bytes())
+            .expect_err("bad record must fail and roll back");
+        assert_eq!(err.to_string(), "could not import recovery record 2");
+        assert!(!format!("{err:#}").contains("private-secret-text"));
+        let conv_count: i64 =
+            conn.query_row_map("SELECT COUNT(*) FROM conversations", fparams![], |row| {
+                row.get_typed(0)
+            })?;
+        assert_eq!(conv_count, 0, "transaction must roll back completely");
+        Ok(())
+    }
 }

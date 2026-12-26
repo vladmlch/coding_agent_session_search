@@ -273,7 +273,18 @@ fn optional_metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
 
 fn source_roots(ctx: &ScanContext) -> Vec<ScanRoot> {
     if ctx.use_default_detection() {
-        return vec![ScanRoot::local(super::archives::default_home(ctx))];
+        return if ctx.allow_local_default_stores {
+            vec![ScanRoot::local(super::archives::default_home(ctx))]
+        } else {
+            let is_codex = ctx.data_dir.to_str().is_some_and(|path| {
+                path.contains(".codex") || path.ends_with("/codex") || path.ends_with("\\codex")
+            });
+            if is_codex && ctx.data_dir.join("sessions").exists() {
+                vec![ScanRoot::local(ctx.data_dir.clone())]
+            } else {
+                Vec::new()
+            }
+        };
     }
     let mut paths = Vec::new();
     for root in &ctx.scan_roots {
