@@ -174,9 +174,9 @@ dependencies = [
 
 [[package]]
 name = "arc-swap"
-version = "1.9.2"
+version = "1.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c049c0be4daef0b145cb3555416b3b8ef5b7888a38aea1a3a155801fe7b0810b"
+checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
 dependencies = [
  "rustversion",
 ]
@@ -2121,7 +2121,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "franken-agent-detection"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=1082b7a2bace655840ff79a5de135ebf2e97f42b#1082b7a2bace655840ff79a5de135ebf2e97f42b"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=8f36546b2feea6a76a8fa8042b07643023c5994c#8f36546b2feea6a76a8fa8042b07643023c5994c"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -2149,7 +2149,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-discovery"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=1082b7a2bace655840ff79a5de135ebf2e97f42b#1082b7a2bace655840ff79a5de135ebf2e97f42b"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=8f36546b2feea6a76a8fa8042b07643023c5994c#8f36546b2feea6a76a8fa8042b07643023c5994c"
 dependencies = [
  "chrono",
  "dirs",
@@ -2162,7 +2162,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-scan-core"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=1082b7a2bace655840ff79a5de135ebf2e97f42b#1082b7a2bace655840ff79a5de135ebf2e97f42b"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=8f36546b2feea6a76a8fa8042b07643023c5994c#8f36546b2feea6a76a8fa8042b07643023c5994c"
 dependencies = [
  "anyhow",
  "franken-agent-types",
@@ -2173,7 +2173,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-sqlite"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=1082b7a2bace655840ff79a5de135ebf2e97f42b#1082b7a2bace655840ff79a5de135ebf2e97f42b"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=8f36546b2feea6a76a8fa8042b07643023c5994c#8f36546b2feea6a76a8fa8042b07643023c5994c"
 dependencies = [
  "fs4",
  "rusqlite",
@@ -2185,7 +2185,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-token-usage"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=1082b7a2bace655840ff79a5de135ebf2e97f42b#1082b7a2bace655840ff79a5de135ebf2e97f42b"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=8f36546b2feea6a76a8fa8042b07643023c5994c#8f36546b2feea6a76a8fa8042b07643023c5994c"
 dependencies = [
  "franken-agent-types",
  "serde_json",
@@ -2194,7 +2194,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-types"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=1082b7a2bace655840ff79a5de135ebf2e97f42b#1082b7a2bace655840ff79a5de135ebf2e97f42b"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=8f36546b2feea6a76a8fa8042b07643023c5994c#8f36546b2feea6a76a8fa8042b07643023c5994c"
 dependencies = [
  "serde",
  "serde_json",
@@ -2257,7 +2257,7 @@ dependencies = [
 [[package]]
 name = "frankensearch"
 version = "0.7.1"
-source = "git+https://github.com/vladmlch/frankensearch?rev=54618760204f71f90bcc2cb27bde22a15cdb2d64#54618760204f71f90bcc2cb27bde22a15cdb2d64"
+source = "git+https://github.com/vladmlch/frankensearch?rev=53efed283899380508d40ee77890217b52b856f0#53efed283899380508d40ee77890217b52b856f0"
 dependencies = [
  "asupersync",
  "frankensearch-core",
@@ -2276,7 +2276,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-core"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=54618760204f71f90bcc2cb27bde22a15cdb2d64#54618760204f71f90bcc2cb27bde22a15cdb2d64"
+source = "git+https://github.com/vladmlch/frankensearch?rev=53efed283899380508d40ee77890217b52b856f0#53efed283899380508d40ee77890217b52b856f0"
 dependencies = [
  "asupersync",
  "compact_str 0.10.0",
@@ -2292,7 +2292,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-embed"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=54618760204f71f90bcc2cb27bde22a15cdb2d64#54618760204f71f90bcc2cb27bde22a15cdb2d64"
+source = "git+https://github.com/vladmlch/frankensearch?rev=53efed283899380508d40ee77890217b52b856f0#53efed283899380508d40ee77890217b52b856f0"
 dependencies = [
  "asupersync",
  "frankensearch-core",
@@ -2307,7 +2307,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-fusion"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=54618760204f71f90bcc2cb27bde22a15cdb2d64#54618760204f71f90bcc2cb27bde22a15cdb2d64"
+source = "git+https://github.com/vladmlch/frankensearch?rev=53efed283899380508d40ee77890217b52b856f0#53efed283899380508d40ee77890217b52b856f0"
 dependencies = [
  "ahash",
  "asupersync",
@@ -2327,7 +2327,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-index"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=54618760204f71f90bcc2cb27bde22a15cdb2d64#54618760204f71f90bcc2cb27bde22a15cdb2d64"
+source = "git+https://github.com/vladmlch/frankensearch?rev=53efed283899380508d40ee77890217b52b856f0#53efed283899380508d40ee77890217b52b856f0"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2354,7 +2354,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-lexical"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=54618760204f71f90bcc2cb27bde22a15cdb2d64#54618760204f71f90bcc2cb27bde22a15cdb2d64"
+source = "git+https://github.com/vladmlch/frankensearch?rev=53efed283899380508d40ee77890217b52b856f0#53efed283899380508d40ee77890217b52b856f0"
 dependencies = [
  "asupersync",
  "frankensearch-core",
@@ -2368,15 +2368,16 @@ dependencies = [
 [[package]]
 name = "frankensearch-mmap"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=54618760204f71f90bcc2cb27bde22a15cdb2d64#54618760204f71f90bcc2cb27bde22a15cdb2d64"
+source = "git+https://github.com/vladmlch/frankensearch?rev=53efed283899380508d40ee77890217b52b856f0#53efed283899380508d40ee77890217b52b856f0"
 dependencies = [
+ "libc",
  "memmap2",
 ]
 
 [[package]]
 name = "frankensearch-quill"
 version = "0.4.1"
-source = "git+https://github.com/vladmlch/frankensearch?rev=54618760204f71f90bcc2cb27bde22a15cdb2d64#54618760204f71f90bcc2cb27bde22a15cdb2d64"
+source = "git+https://github.com/vladmlch/frankensearch?rev=53efed283899380508d40ee77890217b52b856f0#53efed283899380508d40ee77890217b52b856f0"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2403,7 +2404,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-rerank"
 version = "0.5.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=54618760204f71f90bcc2cb27bde22a15cdb2d64#54618760204f71f90bcc2cb27bde22a15cdb2d64"
+source = "git+https://github.com/vladmlch/frankensearch?rev=53efed283899380508d40ee77890217b52b856f0#53efed283899380508d40ee77890217b52b856f0"
 dependencies = [
  "asupersync",
  "bytemuck",
@@ -6800,9 +6801,9 @@ dependencies = [
 
 [[package]]
 name = "zeroize"
-version = "1.9.0"
+version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e13c156562582aa81c60cb29407084cdb54c4164760106ab78e6c5b0858cf64e"
+checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
  "zeroize_derive",
 ]
