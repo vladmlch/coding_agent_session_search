@@ -1,0 +1,285 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+Usage: scripts/dev {check|test|build|graph} [target] [test-filter]
+       scripts/dev {smoke|gate}
+       scripts/dev plan [target]
+
+Targets: auto, full, text, viewer, writer, search, pack, codex, fad,
+         quill, index, embed, rerank, fusion, fs
+Modes: CASS_DEV_MODE=dev (default) or verify
+Set CASS_DEV_BASE to the Git revision used for automatic target selection.
+USAGE
+}
+
+case "${1:-help}" in
+    help|-h|--help) usage; exit 0 ;;
+esac
+
+if [[ $(uname -s) != Linux ]]; then
+    printf 'scripts/dev: run this command in the Scaleway checkout\n' >&2
+    exit 2
+fi
+
+script_path=$(readlink -f -- "${BASH_SOURCE[0]}")
+cass=$(cd -- "$(dirname -- "$script_path")/.." && pwd -P)
+work=${CASS_DEV_ROOT:-$(dirname "$cass")}
+fad="$work/franken_agent_detection"
+fs="$work/frankensearch"
+text_project="$cass/tools/cass-text"
+targets_root=${CASS_DEV_TARGETS:-$work/dev-targets}
+receipts=${CASS_DEV_RECEIPTS:-$work/dev-receipts}
+mode=${CASS_DEV_MODE:-dev}
+lock=${CASS_CARGO_LOCK:-$HOME/work/wave-e/locks/cargo-global.lock}
+action=$1
+selected=${2:-auto}
+filter=${3:-}
+
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+export RUSTC_WRAPPER=${RUSTC_WRAPPER:-$HOME/.local/bin/sccache}
+export SCCACHE_CONF=${SCCACHE_CONF:-$HOME/.config/sccache/cass.toml}
+export SCCACHE_SERVER_UDS=${SCCACHE_SERVER_UDS:-/var/tmp/sccache-ubuntu.sock}
+export SCCACHE_DIR=${SCCACHE_DIR:-$HOME/.cache/sccache}
+case "$mode" in
+    dev) export CARGO_INCREMENTAL=${CASS_DEV_INCREMENTAL:-1} ;;
+    verify) export CARGO_INCREMENTAL=0 ;;
+    *) printf 'Unknown CASS_DEV_MODE: %s\n' "$mode" >&2; exit 2 ;;
+esac
+
+repo_for_cwd() {
+    local actual
+    actual=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null || :)
+    case "$actual" in
+        "$fad") printf 'fad\n' ;;
+        "$fs") printf 'fs\n' ;;
+        *) printf 'cass\n' ;;
+    esac
+}
+
+route_path() {
+    local project=$1 path=$2
+    case "$project:$path" in
+        fad:crates/franken-agent-codex/*|fad:tests/codex_*) printf 'codex\n' ;;
+        fad:*) printf 'fad\n' ;;
+        fs:crates/frankensearch-quill/*) printf 'quill\n' ;;
+        fs:crates/frankensearch-index/*) printf 'index\n' ;;
+        fs:crates/frankensearch-embed/*) printf 'embed\n' ;;
+        fs:crates/frankensearch-rerank/*) printf 'rerank\n' ;;
+        fs:crates/frankensearch-fusion/*) printf 'fusion\n' ;;
+        fs:*) printf 'fs\n' ;;
+        cass:tools/cass-text/*) printf 'text\n' ;;
+        cass:crates/cass-viewer-bridge/src/viewer_bridge/protocol.rs|cass:crates/cass-viewer-bridge/Cargo.toml) printf 'full\n' ;;
+        cass:crates/cass-viewer-bridge/*) printf 'viewer\n' ;;
+        cass:crates/cass-lexical/src/index_writer/legacy_merge.rs|cass:crates/cass-lexical/Cargo.toml) printf 'full\n' ;;
+        cass:crates/cass-lexical/*) printf 'writer\n' ;;
+        cass:crates/cass-search/src/search/pack_planner*|cass:crates/cass-search/src/search/pack_planner/*) printf 'pack\n' ;;
+        cass:crates/cass-search/Cargo.toml) printf 'full\n' ;;
+        cass:crates/cass-search/*) printf 'search\n' ;;
+        *) printf 'full\n' ;;
+    esac
+}
+
+selection() {
+    if [[ "$selected" != auto ]]; then
+        printf '%s\n' "$selected"
+        return
+    fi
+    local project repo broad path target output
+    project=$(repo_for_cwd)
+    case "$project" in
+        fad) repo="$fad"; broad=fad ;;
+        fs) repo="$fs"; broad=fs ;;
+        *) repo="$cass"; broad=full ;;
+    esac
+    git -C "$repo" rev-parse --verify "${CASS_DEV_BASE:-HEAD}^{commit}" >/dev/null
+    output=$(
+        { git -C "$repo" diff --name-only -z "${CASS_DEV_BASE:-HEAD}" --; git -C "$repo" ls-files --others --exclude-standard -z; } |
+        while IFS= read -r -d '' path; do
+            route_path "$project" "$path"
+        done | sort -u
+    )
+    if [[ -z "$output" ]] || grep -qxF "$broad" <<< "$output"; then
+        printf '%s\n' "$broad"
+    else
+        printf '%s\n' "$output"
+    fi
+}
+
+configure_target() {
+    repo="$cass"
+    args=()
+    case "$1" in
+        text) repo="$text_project"; bin=cass-text ;;
+        full) args=(-p coding-agent-search); bin=cass ;;
+        viewer) args=(-p cass-viewer-bridge); bin=cass-viewer-bridge ;;
+        writer) args=(-p cass-lexical --features index-writer); bin= ;;
+        search) args=(-p cass-search); bin= ;;
+        pack) args=(-p cass-search --features answer-pack); bin= ;;
+        codex) repo="$fad"; args=(-p franken-agent-codex --features codex-zstd); bin= ;;
+        fad) repo="$fad"; args=(-p franken-agent-detection --features all-connectors); bin= ;;
+        quill|index|embed|rerank|fusion) repo="$fs"; args=(-p "frankensearch-$1"); bin= ;;
+        fs) repo="$fs"; args=(--workspace); bin= ;;
+        *) printf 'Unknown dev target: %s\n' "$1" >&2; return 2 ;;
+    esac
+    if [[ "$mode" == verify ]]; then
+        export CARGO_TARGET_DIR="$repo/target"
+    else
+        local identity
+        identity=$(printf '%s' "$repo" | sha256sum | cut -c1-12)
+        export CARGO_TARGET_DIR="$targets_root/$(basename "$repo")-$identity/target-dev"
+    fi
+    mkdir -p "$CARGO_TARGET_DIR" "$(dirname "$lock")"
+}
+
+cargo_for_target() {
+    (cd "$repo"; flock --close "$lock" cargo "$@")
+}
+
+snapshot() {
+    local top
+    top=$(git -C "$1" rev-parse --show-toplevel)
+    (
+        cd "$top"
+        git rev-parse HEAD
+        git diff --binary HEAD -- | sha256sum
+        git ls-files --others --exclude-standard -z | xargs -0 -r sha256sum -- | sha256sum
+    ) | sha256sum | cut -c1-16
+}
+
+target_snapshot() {
+    if [[ "$1" == text ]]; then
+        printf '%s:%s\n' "$(snapshot "$repo")" "$(snapshot "$fad")"
+    else
+        snapshot "$repo"
+    fi
+}
+
+run_target() {
+    local target=$1
+    case "$action" in
+        check) cargo_for_target check --locked "${args[@]}" ;;
+        graph) cargo_for_target tree --locked "${args[@]}" -e normal,build,dev ;;
+        build)
+            if [[ -n "$bin" ]]; then
+                cargo_for_target build --locked "${args[@]}" --bin "$bin"
+            else
+                cargo_for_target build --locked "${args[@]}"
+            fi
+            ;;
+        test)
+            if [[ "$target" == full && -z "$filter" ]]; then
+                cargo_for_target test --locked --workspace --lib || return
+                cargo_for_target build --locked -p cass-viewer-bridge --bin cass-viewer-bridge || return
+                CASS_VIEWER_BRIDGE_BIN="$CARGO_TARGET_DIR/debug/cass-viewer-bridge" \
+                    cargo_for_target test --locked "${args[@]}" --test viewer_bridge_contract \
+                    --test viewer_bridge_recall --test source_ingest_contract --test cli_logical_archive
+            elif [[ "$target" == text ]]; then
+                cargo_for_target test --locked "${args[@]}" ${filter:+"$filter"}
+            else
+                cargo_for_target test --locked "${args[@]}" --lib ${filter:+"$filter"}
+            fi
+            ;;
+    esac
+}
+
+record_target() (
+    set -o pipefail
+    umask 077
+    local target=$1 before=$2 after path status=0
+    mkdir -p "$receipts"
+    path=$(mktemp "$receipts/$action-$target.XXXXXX.log")
+    run_target "$target" 2>&1 | tee "$path" || status=$?
+    after=$(target_snapshot "$target")
+    jq -n --arg action "$action" --arg target "$target" --arg root "$repo" \
+        --arg mode "$mode" --arg filter "$filter" --arg before "$before" --arg after "$after" \
+        --arg toolchain "$(cd "$repo"; rustc --version)" --arg log "$path" --arg dir "$CARGO_TARGET_DIR" \
+        --argjson exit "$status" \
+        '{action:$action,target:$target,checkout:$root,mode:$mode,filter:$filter,
+          snapshot_before:$before,snapshot_after:$after,toolchain:$toolchain,target_dir:$dir,
+          log:$log,exit:$exit,stable_snapshot:($before==$after)}' > "${path%.log}.json"
+    printf 'receipt: %s\n' "${path%.log}.json"
+    return "$status"
+)
+
+smoke() {
+    local corpus smoke_dir relative_path query matched=0 binary receipt full manifest_before
+    corpus=$(realpath "${CASS_DEV_CORPUS:-$work/codex-history-smoke.F4FQUD}")
+    if [[ ! -f "$corpus/manifest.json" ]]; then
+        printf 'Missing smoke manifest: %s/manifest.json\n' "$corpus" >&2
+        return 2
+    fi
+    umask 077
+    configure_target text
+    cargo_for_target build --locked --bin "$bin"
+    binary="$CARGO_TARGET_DIR/debug/$bin"
+    smoke_dir=$(mktemp -d "$work/cass-text-smoke.XXXXXX")
+    printf 'smoke artifacts: %s\n' "$smoke_dir"
+    mkdir -p "$smoke_dir"/{home,xdg-config,xdg-data,xdg-cache}
+    local -a runtime=(
+        env -i HOME="$smoke_dir/home" PATH=/usr/bin:/bin LANG=C.UTF-8
+        XDG_CONFIG_HOME="$smoke_dir/xdg-config" XDG_DATA_HOME="$smoke_dir/xdg-data"
+        XDG_CACHE_HOME="$smoke_dir/xdg-cache" timeout --kill-after=10s 180s
+    )
+    cd "$smoke_dir"
+    "${runtime[@]}" "$binary" --data-dir "$smoke_dir/data" index --codex-home "$corpus/codex" > "$smoke_dir/index-first.json"
+    "${runtime[@]}" "$binary" --data-dir "$smoke_dir/data" index --codex-home "$corpus/codex" > "$smoke_dir/index-repeat.json"
+    jq -e --argjson expected "$(jq 'map(.selected_messages) | add' "$corpus/manifest.json")" \
+        '.inserted_messages == $expected and .live_documents == $expected' "$smoke_dir/index-first.json" >/dev/null
+    jq -e --argjson expected "$(jq 'map(.selected_messages) | add' "$corpus/manifest.json")" \
+        '.inserted_messages == 0 and .live_documents == $expected' "$smoke_dir/index-repeat.json" >/dev/null
+    local -a manifests=()
+    mapfile -d '' -t manifests < <(find "$smoke_dir/data/index" -maxdepth 2 -name MANIFEST -type f -print0)
+    test "${#manifests[@]}" -eq 1
+    manifest_before=$(sha256sum "${manifests[0]}")
+    full=${CASS_DEV_FULL_CONSUMER:-}
+    if [[ -n "$full" ]]; then test -x "$full"; fi
+    while IFS=$'\t' read -r relative_path query; do
+        receipt="$smoke_dir/search-$matched.json"
+        "${runtime[@]}" "$binary" --data-dir "$smoke_dir/data" search "$query" |
+            jq 'del(.hits[].content)' > "$receipt"
+        jq -e --arg path "$corpus/$relative_path" 'any(.hits[]; .source_path == $path)' "$receipt" >/dev/null
+        if [[ -n "$full" ]]; then
+            "${runtime[@]}" "$full" search "$query" --mode lexical --data-dir "$smoke_dir/data" --limit 20 --fields minimal --json |
+                jq -e --arg path "$corpus/$relative_path" 'any(.hits[]; .source_path == $path)' > "$smoke_dir/full-search-$matched.json"
+        fi
+        matched=$((matched + 1))
+    done < <(jq -r '.[] | [.path, .query] | @tsv' "$corpus/manifest.json")
+    test "$matched" -gt 0
+    test "$matched" -eq "$(jq length "$corpus/manifest.json")"
+    test "$manifest_before" = "$(sha256sum "${manifests[0]}")"
+    jq -n --argjson sessions "$matched" --slurpfile first "$smoke_dir/index-first.json" \
+        '{sessions_found:$sessions,live_documents:$first[0].live_documents,repeat_inserted_messages:0}' |
+        tee "$smoke_dir/summary.json"
+}
+
+case "$action" in
+    smoke) smoke ;;
+    gate)
+        mode=verify
+        export CARGO_INCREMENTAL=0
+        configure_target full
+        (cd "$repo"; flock --close "$lock" bash scripts/gate.sh)
+        ;;
+    check|test|build|plan|graph)
+        planned=$(selection)
+        needs_smoke=0
+        while IFS= read -r target; do
+            configure_target "$target"
+            current=$(target_snapshot "$target")
+            printf '%s: %s; repo=%s; target=%s; mode=%s; HEAD=%s; snapshot=%s\n' \
+                "$action" "$target" "$repo" "$CARGO_TARGET_DIR" "$mode" "$(git -C "$repo" rev-parse --short HEAD)" "$current"
+            if [[ "$action" != plan ]]; then
+                record_target "$target" "$current"
+            fi
+            if [[ "$action" == test && "$selected" == auto && -z "$filter" ]]; then
+                case "$target" in codex|fad|writer|quill|text) needs_smoke=1 ;; esac
+            fi
+        done <<< "$planned"
+        if [[ "$needs_smoke" == 1 ]]; then
+            smoke
+        fi
+        ;;
+    *) usage >&2; exit 2 ;;
+esac

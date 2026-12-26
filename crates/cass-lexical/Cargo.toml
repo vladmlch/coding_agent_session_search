@@ -11,9 +11,27 @@ test = true
 
 [features]
 default = []
+index-writer = [
+    "dep:cass-model",
+    "dep:cass-normalized-bridge",
+    "dep:cass-runtime-support",
+    "dep:cass-storage",
+    "dep:franken-agent-types",
+    "dep:fs2",
+    "dep:tempfile",
+]
+legacy-tantivy = ["index-writer", "dep:frankensearch", "frankensearch/cass-compat"]
 test-support = []
 
 [dependencies]
+cass-model = { workspace = true, optional = true }
+cass-normalized-bridge = { workspace = true, optional = true }
+cass-runtime-support = { workspace = true, optional = true }
+cass-storage = { workspace = true, optional = true }
+franken-agent-types = { workspace = true, features = ["normalized"], optional = true }
+frankensearch = { workspace = true, optional = true }
+fs2 = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
 franken-agent-sqlite.workspace = true
 libc.workspace = true
 rand.workspace = true
@@ -34,6 +52,7 @@ cass-model.workspace = true
 cass-storage.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true
+walkdir.workspace = true
 
 [lints]
 workspace = true

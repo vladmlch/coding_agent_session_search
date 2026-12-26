@@ -843,7 +843,7 @@ UBS_FILES=()
 # cli_dispatch_coverage holds the pending:false removed-command rejection
 # probes the audit cross-checks; outside the gate a regrowing matrix ran
 # in no receipt.
-INTEGRATION_TESTS=(cli_robot bookmarks_cli search_metamorphic pages_bundle search_service local_only_audit cli_dispatch_coverage)
+INTEGRATION_TESTS=(cli_robot bookmarks_cli search_metamorphic pages_bundle search_service local_only_audit cli_dispatch_coverage viewer_bridge_recall)
 while [ $# -gt 0 ]; do
     case "$1" in
         --lib-filter) LIB_FILTER="$2"; shift 2 ;;
@@ -1009,6 +1009,18 @@ fi
 EXPECTED_STAGES+=(doc-tests doc ubs job-complete)
 
 # Every stage records its own exit code and preserves complete test output.
+run_integration_target() {
+    local test_target="$1"
+    shift
+    if [ "$test_target" = "viewer_bridge_recall" ]; then
+        run_cargo build --locked -p cass-viewer-bridge --bin cass-viewer-bridge || return
+        CASS_VIEWER_BRIDGE_BIN="${CASS_CARGO_TARGET_DIR}/debug/cass-viewer-bridge" \
+            run_cargo test -p coding-agent-search --locked --test "$test_target" -- "$@"
+    else
+        run_cargo test -p coding-agent-search --locked --test "$test_target" -- "$@"
+    fi
+}
+
 run_stages() {
     local entry t filter fw build_rc
     local -a int_filter_words int_filter_checks
@@ -1045,7 +1057,7 @@ run_stages() {
                 int_filter_checks+=(--filter "$fw")
             done
             run_tests "test-${t}" "${int_filter_checks[@]}" \
-                run_cargo test -p coding-agent-search --locked --test "$t" -- "${int_filter_words[@]}"
+                run_integration_target "$t" "${int_filter_words[@]}"
         done
         if [ "$RUN_BIN" = 1 ]; then
             run_cargo test -p coding-agent-search --locked --bin cass --no-run

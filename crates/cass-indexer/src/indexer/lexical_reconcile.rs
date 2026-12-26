@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use cass_model::model::types::Message;
 use cass_search::search::asset_state::SearchMaintenanceMode;
-use cass_search::search::tantivy::{TantivyIndex, expected_index_dir};
+use cass_lexical::index_writer::{TantivyIndex, admit_live_lexical_index_write, expected_index_dir};
 use cass_storage::storage::sqlite::{FrankenStorage, LexicalRebuildConversationRow};
 
 mod canary;
@@ -358,7 +358,7 @@ pub fn run_lexical_conversation_reconcile(
         super::maintenance_job_kind_for_mode(SearchMaintenanceMode::Index),
     )?;
     let index_path = expected_index_dir(data_dir);
-    cass_search::search::tantivy::admit_live_lexical_index_write(&index_path)?;
+    admit_live_lexical_index_write(&index_path)?;
 
     let storage = FrankenStorage::open_readonly(db_path)
         .with_context(|| format!("opening canonical archive {} read-only", db_path.display()))?;

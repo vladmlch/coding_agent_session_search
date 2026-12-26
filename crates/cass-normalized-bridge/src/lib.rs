@@ -9,6 +9,8 @@ use cass_model::model::conversation_packet::{
 };
 use franken_agent_types::{NormalizedConversation, NormalizedMessage, NormalizedSnippet};
 
+pub mod conv_map;
+
 /// Build a [`ConversationPacket`] from a raw normalized connector conversation.
 #[must_use]
 pub fn conversation_packet_from_normalized(

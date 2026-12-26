@@ -1,13 +1,14 @@
 use std::collections::BTreeSet;
 
 use anyhow::{Context, Result};
-use frankensearch::quill::cass::{
+use frankensearch_quill::cass::{
     CassDocument as FsCassDocument, CassDocumentRef as FsCassDocumentRef,
 };
 
 use franken_agent_types::{NormalizedConversation, NormalizedMessage};
-use crate::model::conversation_packet::{ConversationPacket, ConversationPacketMessage};
-use crate::search::canonicalize::is_hard_message_noise;
+use cass_model::model::conversation_packet::{ConversationPacket, ConversationPacketMessage};
+use cass_model::resource_plan::text_filters::is_hard_message_noise;
+use cass_viewer_extensions::viewer_extensions;
 
 use super::{
     TantivyIndex, normalized_index_origin_host, normalized_index_origin_kind,
@@ -179,7 +180,7 @@ pub(super) fn cass_document_for_packet_message(
 
 #[allow(clippy::too_many_arguments)]
 fn push_packet_message_into_pending<F>(
-    inner: &mut crate::search::quill_bridge::QuillCassIndex,
+    inner: &mut crate::quill_bridge::QuillCassIndex,
     context: &CassDocContext,
     msg: &ConversationPacketMessage,
     docs: &mut Vec<FsCassDocument>,
@@ -413,9 +414,9 @@ impl TantivyIndex {
                 pending_bytes = pending_bytes.saturating_add(doc.content.len());
                 docs.push(doc);
             } else {
-                let identity = frankensearch::quill::cass::cass_document_identity(
+                let identity = frankensearch_quill::cass::cass_document_identity(
                     &context.source_id,
-                    frankensearch::quill::cass::CassConversationKey {
+                    frankensearch_quill::cass::CassConversationKey {
                         source_path: &context.source_path,
                         id: context.conversation_id,
                     },
@@ -462,7 +463,7 @@ impl TantivyIndex {
     /// already own the writer. Returns documents upserted.
     pub fn stage_search_region_docs(
         &mut self,
-        db: &impl crate::viewer_extensions::facts::FactsDb,
+        db: &impl viewer_extensions::facts::FactsDb,
         conversation_id: i64,
     ) -> Result<usize> {
         // Idempotent within one writer generation: the per-session ingest
@@ -480,7 +481,7 @@ impl TantivyIndex {
         // Task 8: the first staged work on this writer captures the
         // coverage floor its eventual commit will certify.
         self.capture_publication_floor(db)?;
-        let (docs, stamp) = crate::viewer_extensions::search_regions::stage_region_docs(
+        let (docs, stamp) = viewer_extensions::search_regions::stage_region_docs(
             &mut self.inner,
             db,
             conversation_id,
@@ -499,13 +500,13 @@ impl TantivyIndex {
     /// may use this; a lane that builds a fresh index must stage every
     /// session so the new snapshot carries the region documents.
     ///
-    /// [`region_docs_published_current`]: crate::viewer_extensions::search_regions::region_docs_published_current
+    /// [`region_docs_published_current`]: cass_viewer_extensions::viewer_extensions::search_regions::region_docs_published_current
     pub fn stage_search_region_docs_unless_published(
         &mut self,
-        db: &impl crate::viewer_extensions::facts::FactsDb,
+        db: &impl viewer_extensions::facts::FactsDb,
         conversation_id: i64,
     ) -> Result<usize> {
-        if crate::viewer_extensions::search_regions::region_docs_published_current(
+        if viewer_extensions::search_regions::region_docs_published_current(
             db,
             conversation_id,
         )? {
@@ -571,7 +572,7 @@ impl TantivyIndex {
     /// lane).
     pub fn converge_pending_search_region_docs(
         &mut self,
-        db: &impl crate::viewer_extensions::facts::FactsDb,
+        db: &impl viewer_extensions::facts::FactsDb,
         limit: i64,
     ) -> Result<usize> {
         // Task 8: capture the coverage floor before this pass touches any
@@ -579,7 +580,7 @@ impl TantivyIndex {
         // most what was committed when this writer began covering work.
         self.capture_publication_floor(db)?;
         let pending =
-            crate::viewer_extensions::search_regions::pending_region_doc_sessions(db, limit)?;
+            viewer_extensions::search_regions::pending_region_doc_sessions(db, limit)?;
         let unstaged_pending = pending
             .iter()
             .filter(|id| !self.staged_region_doc_sessions.contains(id))
@@ -616,7 +617,7 @@ impl TantivyIndex {
     /// duplicate a live id. Returns the number of documents staged.
     fn stage_region_doc_sessions_batched(
         &mut self,
-        db: &impl crate::viewer_extensions::facts::FactsDb,
+        db: &impl viewer_extensions::facts::FactsDb,
         sessions: &[i64],
     ) -> Result<usize> {
         let max_docs = tantivy_prebuilt_add_batch_max_messages();
@@ -630,7 +631,7 @@ impl TantivyIndex {
             // already staged in this writer generation is not re-upserted.
             if !self.staged_region_doc_sessions.contains(&conversation_id)
                 && let Some((session_docs, stamp)) =
-                    crate::viewer_extensions::search_regions::region_doc_stage(db, conversation_id)?
+                    viewer_extensions::search_regions::region_doc_stage(db, conversation_id)?
             {
                 docs += session_docs.len();
                 batch_chars = session_docs.iter().fold(batch_chars, |sum, doc| {
@@ -673,11 +674,11 @@ impl TantivyIndex {
     /// (hours on a 6,484-session archive, versus minutes from scratch).
     pub fn converge_all_search_region_docs(
         &mut self,
-        db: &impl crate::viewer_extensions::facts::FactsDb,
+        db: &impl viewer_extensions::facts::FactsDb,
         limit: i64,
     ) -> Result<(usize, usize)> {
         let sessions =
-            crate::viewer_extensions::search_regions::marked_region_doc_sessions(db, limit)?;
+            viewer_extensions::search_regions::marked_region_doc_sessions(db, limit)?;
         if sessions.is_empty() {
             return Ok((0, 0));
         }

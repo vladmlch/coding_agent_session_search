@@ -86,7 +86,7 @@ proptest = "1.11.0"
 serial_test = "4.0.1"
 asupersync = { version = "=0.5.0" }
 rusqlite = { version = "=0.40.2", features = ["bundled", "modern_sqlite"] }
-frankensearch = { version = "=0.7.1", git = "https://github.com/vladmlch/frankensearch", rev = "84a8740277be124e737696e1ea816a9c94a2d754", default-features = false, features = ["hash", "cass-compat", "quill", "ann", "native"] }
+frankensearch = { version = "=0.7.1", git = "https://github.com/vladmlch/frankensearch", rev = "84a8740277be124e737696e1ea816a9c94a2d754", default-features = false, features = ["hash", "quill", "ann", "native"] }
 frankensearch-quill = { version = "=0.4.1", git = "https://github.com/vladmlch/frankensearch", rev = "84a8740277be124e737696e1ea816a9c94a2d754" }
 franken-agent-detection = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "a027d91a361ac07d4194b8065f6e40185da9f3fd", features = ["connectors", "cursor", "chatgpt", "opencode", "devin", "codex-zstd", "qoder-sqlite"] }
 franken-agent-types = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "a027d91a361ac07d4194b8065f6e40185da9f3fd" }
@@ -182,7 +182,7 @@ bytemuck = "1.25.0"
 # concurrent segment verification on open (GH #501), snippets only for
 # returned hits, and a read-only refresh that skips the reopen when nothing
 # was published.
-frankensearch = { workspace = true }
+frankensearch = { workspace = true, features = ["cass-compat"] }
 # Native OpenClaw transcripts and legacy VS Code Copilot sessions require SQLite.
 # Keep both readers unconditional, including --no-default-features builds.
 # codex-zstd reads Codex rollouts compressed to .jsonl.zst (GH #513).

@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use frankensearch::lexical_tantivy::cass_sanitize_query as fs_cass_sanitize_query;
+use cass_lexical::query_syntax::cass_sanitize_query as fs_cass_sanitize_query;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};

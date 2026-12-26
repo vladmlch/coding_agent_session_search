@@ -590,6 +590,7 @@ dependencies = [
  "cass-codex-format",
  "cass-env-test-support",
  "cass-model",
+ "cass-normalized-bridge",
  "cass-provenance",
  "cass-runtime-support",
  "cass-source-policy",
@@ -707,6 +708,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "cass-connectors",
+ "cass-lexical",
  "cass-model",
  "cass-normalized-bridge",
  "cass-search",
@@ -753,11 +755,16 @@ dependencies = [
  "blake3",
  "cass-env-test-support",
  "cass-model",
+ "cass-normalized-bridge",
+ "cass-runtime-support",
  "cass-storage",
  "cass-viewer-extensions",
  "dotenvy",
  "franken-agent-sqlite",
+ "franken-agent-types",
+ "frankensearch",
  "frankensearch-quill",
+ "fs2",
  "libc",
  "rand 0.10.3",
  "serde",
@@ -765,6 +772,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "walkdir",
 ]
 
 [[package]]
@@ -798,6 +806,7 @@ version = "0.11.0"
 dependencies = [
  "cass-model",
  "franken-agent-types",
+ "rayon",
  "serde_json",
 ]
 

@@ -451,44 +451,11 @@ strip = false
 # Pair with: RUSTFLAGS="-C force-frame-pointers=yes" cargo bench --profile release-perf
 ```
 
-### One Rust compilation at a time on this machine (owner rule, 2026-11-07)
+### Scaleway development
 
-Never run more than one Rust compilation (`cargo build`/`check`/`clippy`/`test`/
-`bench`/`run`, `rustc`) at a time on this machine, across all worktrees, target
-dirs and agents. Parallel agents may read, analyse and run already-built
-binaries concurrently, but their cargo invocations queue behind one
-machine-wide lock. Wrap every cargo command in it:
-
-```bash
-lockf -k /tmp/cass-cargo.lock cargo test --test viewer_bridge_extensions
-```
-
-Because only one compilation runs, it uses every core: plain `cargo` already
-defaults to one job per logical CPU, and `scripts/lib/run_cargo.sh` now does
-too. Do not cap jobs below the CPU count unless the user asks. The optimized
-profiles use thin LTO over 16 codegen units, so they build in parallel too;
-only an explicit fat-LTO build (next section) runs single-threaded.
-
-`lockf` (macOS `/usr/bin/lockf`) blocks until the lock is free, so a waiting
-command counts against the caller's tool timeout: run long cargo commands in
-the background or with a generous timeout instead of retrying in a loop. An
-orchestrator schedules delegated work so that at most one agent is compiling,
-and tells every delegated agent to use the lock.
-
-### Long builds and full test suites run on Colab (owner rule, 2026-11-11)
-
-Standing Colab VMs (high-RAM CPU, 8 cores, GCS sccache), one per repo: `cass-main`,
-`fad-main`, `fs-main` (frankensearch), `fsq-main` (frankensqlite). The owner rule is to
-never stop them: no `colab stop`, no `colab run`, no `mise run stop`. The recipe for
-running a suite there (detached script + rc file + polling; exit codes through
-`colab exec` are not trusted) is in `~/.pw-devin/AGENTS.md`, section "Running a build or
-test suite on a VM". The branch must be pushed to the owner fork first.
-
-- **On a VM:** full test suites (`scripts/gate.sh`, the lib suite, integration batches,
-  fork test suites), workspace-wide clippy, post-merge verification.
-- **On the Mac only:** anything that reads the owner's cass archive (it never leaves the
-  Mac), building the installed macOS `cass`/`cass-viewer-bridge`, and quick edit-loop
-  checks (`cargo check`, a single test), all under the one-compilation lock.
+**Builds, tests, and gates:** follow [Build and test on Scaleway](docs/dev-scaleway.md).
+Use `cass-dev` for target selection, the history smoke, and the host-wide Cargo lock.
+Keep owner-managed Colab VMs running; they are outside this workflow.
 
 ### Do not pay for LTO unless the result needs it (owner rule, 2026-11-07)
 
@@ -562,36 +529,20 @@ All console output should be **informative, detailed, stylish, and colorful** by
 
 All compilation runs **locally** — there is no remote build executor.
 
-**After any substantive code changes, you MUST verify no errors were introduced:**
-
-```bash
-# Check for compiler errors and warnings
-cargo check --all-targets
-
-# Check for clippy lints
-cargo clippy --all-targets -- -D warnings
-
-# Verify formatting
-cargo fmt --check
-```
-
-Shared cargo defaults come from `scripts/lib/run_cargo.sh` (sourced by the dev scripts;
-`run_cargo` resolves them and invokes `cargo` locally). Each value resolves by priority —
-**an explicit cargo flag > the environment variable (`CARGO_TARGET_DIR`,
-`CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`/`NEXTEST_TEST_THREADS`) > the user's Cargo config
-(`build.target-dir`, `build.jobs`) > the project default**. Project defaults: the target
-dir is the main checkout's `target/` (worktrees share its dependency cache), build jobs
-are the logical CPU count (one compilation at a time gets the whole machine), test
-threads are 2.
+**After substantive changes, run the relevant `cass-dev check` and `cass-dev test`
+on Scaleway.** The full gate covers formatting, compiler errors, and clippy
+`-D warnings`. The underlying gate resolves build and test settings through
+`scripts/lib/run_cargo.sh`.
 
 If you see errors, **carefully understand and resolve each issue**. Read sufficient context to fix them the RIGHT way.
 
 ### Full gate
 
-Run the whole verification suite as one admission: `scripts/gate.sh` — fmt, clippy
+Run the whole verification suite as one admission with `cass-dev gate` — fmt, clippy
 `-D warnings`, the lib suite, targeted integration tests (`--integration name:filter,...`),
-goldens, and a UBS scan, all locally, printing one `STAGE=<name> EXIT=<code>` receipt per
-stage. A stage failure never stops later stages. Split a long run: `--lib-only`
+goldens, and a UBS scan, printing one `STAGE=<name> EXIT=<code>` receipt per stage.
+A stage failure never stops later stages. For a filtered invocation of the underlying
+`scripts/gate.sh`, use the same host lock. Split a long run: `--lib-only`
 (fmt + clippy + lib) then `--no-lib` (integration + goldens); narrow with `--lib-filter
 'name ...'`, `--no-bin`, `--no-goldens`, or `--ubs-files a,b`. `--regen-goldens` runs
 `UPDATE_GOLDENS=1` then still verifies — read every golden diff before committing it;

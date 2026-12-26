@@ -121,10 +121,9 @@ pub(in crate::indexer) use cass_search::search::policy::SEMANTIC_SCHEMA_VERSION;
 pub(in crate::indexer) use cass_search::search::semantic_manifest::ArtifactRecord;
 pub(in crate::indexer) use cass_search::search::semantic_manifest::SemanticManifest;
 pub(in crate::indexer) use cass_search::search::semantic_manifest::TierKind as SemanticTierKind;
-pub(in crate::indexer) use cass_search::search::tantivy::SearchableIndexSummary;
-pub(in crate::indexer) use cass_search::search::tantivy::TantivyIndex;
-pub(in crate::indexer) use cass_search::search::tantivy::index_dir;
-pub(in crate::indexer) use cass_search::search::tantivy::schema_hash_matches;
+pub(in crate::indexer) use cass_lexical::index_writer::{
+    SearchableIndexSummary, TantivyIndex, index_dir, schema_hash_matches,
+};
 pub(in crate::indexer) use cass_search::search::vector_index::ROLE_ASSISTANT;
 pub(in crate::indexer) use cass_search::search::vector_index::ROLE_SYSTEM;
 pub(in crate::indexer) use cass_search::search::vector_index::ROLE_TOOL;
@@ -458,9 +457,11 @@ pub(in crate::indexer) use lexical_rebuild_controller::{
     should_persist_lexical_rebuild_progress,
 };
 pub(in crate::indexer) use lexical_rebuild_once::rebuild_tantivy_from_db_with_options;
+#[cfg(test)]
+pub(in crate::indexer) use cass_lexical::canonical_index::lexical_rebuild_conversation_chunks;
 pub(in crate::indexer) use lexical_rebuild_producer::{
     LexicalRebuildPipelineMessage, LexicalRebuildPreparedPage, StreamingByteReservation,
-    lexical_rebuild_conversation_chunks, lexical_rebuild_prepared_page_reserved_bytes,
+    lexical_rebuild_prepared_page_reserved_bytes,
     rebuild_tantivy_from_db_deferred_startup_with_options,
     rebuild_tantivy_from_db_deferred_startup_with_progress_bump,
     rebuild_tantivy_from_db_with_progress_bump, spawn_lexical_rebuild_packet_producer,

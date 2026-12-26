@@ -1,10 +1,49 @@
-use frankensearch::lexical_tantivy::{
+use cass_lexical::query_syntax::{
     CassQueryToken as FsCassQueryToken, CassWildcardPattern as FsCassWildcardPattern,
     cass_parse_boolean_query as fs_cass_parse_boolean_query,
 };
 
 use super::sqlite_hydration::nfc_sanitize_query;
 use super::types::{MatchType, SearchFilters};
+
+#[cfg(all(test, feature = "legacy-tantivy"))]
+#[test]
+fn fallback_syntax_matches_incumbent_tokens_and_wildcards() {
+    use frankensearch::lexical_tantivy as legacy;
+
+    for query in [
+        "\"точная фраза\"",
+        "AND&&OR||NOT\"фраза\"",
+        "-(foo AND b*r)",
+        "alpha\rbravo",
+        "code(foo) && (a OR (b -ccc))",
+        "инпут* -готово",
+        "\"unterminated",
+        "e\u{301} OR é",
+    ] {
+        assert_eq!(
+            format!("{:?}", fs_cass_parse_boolean_query(query)),
+            format!("{:?}", legacy::cass_parse_boolean_query(query)),
+            "{query}",
+        );
+        assert_eq!(
+            cass_lexical::query_syntax::cass_has_boolean_operators(query),
+            legacy::cass_has_boolean_operators(query),
+            "{query}",
+        );
+        assert_eq!(
+            cass_lexical::query_syntax::cass_sanitize_query(query),
+            legacy::cass_sanitize_query(query),
+            "{query}",
+        );
+    }
+    for term in ["точ*", "*НАд", "f*o", "a*b.c", "*e\u{301}*", "**", "**alpha**beta***"] {
+        let current = FsCassWildcardPattern::parse(term);
+        let incumbent = legacy::CassWildcardPattern::parse(term);
+        assert_eq!(format!("{current:?}"), format!("{incumbent:?}"), "{term}");
+        assert_eq!(current.to_regex(), incumbent.to_regex(), "{term}");
+    }
+}
 
 /// A CASS query as the fallback lanes (SQLite FTS5 and the source scan)
 /// evaluate it, parsed with the lexical engine's grammar (2l1b0.52): NOT

@@ -3335,6 +3335,18 @@ to exact owner-fork revisions.
 - `asupersync`: `runtime::RuntimeBuilder` and `http::h1::HttpClient::builder()`.
 - `toon` (`tru`): `toon::encode(...)`.
 
+Package-scoped Search builds use Quill and the SQLite fallback without compiling
+Tantivy. Run `cargo test --locked -p cass-search --lib --features legacy-tantivy`
+for foreign-index assembly and compatibility tests. The full `cass` build
+retains `cass-compat` for indexing and repair of legacy formats.
+
+For daily development, see [Build and test on Scaleway](docs/dev-scaleway.md).
+
+The Quill writer and canonical SQLite replay live in `cass-lexical/index-writer`.
+Test that profile on its own with `cargo test --locked -p cass-lexical
+--features index-writer --lib`; add `legacy-tantivy` only for the compatibility
+paths. The indexer's semantic orchestration remains in the full CASS build.
+
 When intentionally updating one of these sibling crates, update the manifest pin, the `build.rs` contract, and the compile-contract test together.
 
 ---

@@ -352,7 +352,20 @@ impl BridgeHarness {
         db: PathBuf,
         extra_args: &[&str],
     ) -> Result<Self> {
-        let mut command = Command::new(std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge").map(std::path::PathBuf::from).unwrap_or_else(|| { let base = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target")); base.join("debug").join(if cfg!(windows) { "cass-viewer-bridge.exe" } else { "cass-viewer-bridge" }) }));
+        let executable = std::env::var_os("CASS_VIEWER_BRIDGE_BIN")
+            .or_else(|| std::env::var_os("CARGO_BIN_EXE_cass-viewer-bridge"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                let base = std::env::var_os("CARGO_TARGET_DIR")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"));
+                base.join("debug").join(if cfg!(windows) {
+                    "cass-viewer-bridge.exe"
+                } else {
+                    "cass-viewer-bridge"
+                })
+            });
+        let mut command = Command::new(executable);
         command
             .arg("--stdio")
             .arg("--data-dir")

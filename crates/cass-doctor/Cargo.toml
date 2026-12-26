@@ -25,7 +25,7 @@ colored = "3.1.1"
 dirs.workspace = true
 dotenvy.workspace = true
 franken-agent-discovery.workspace = true
-frankensearch.workspace = true
+frankensearch = { workspace = true, features = ["cass-compat"] }
 fs2.workspace = true
 glob.workspace = true
 indicatif = "0.18.4"

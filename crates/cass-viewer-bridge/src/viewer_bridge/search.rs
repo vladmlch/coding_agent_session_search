@@ -3,12 +3,11 @@ use std::path::Path;
 
 use anyhow::Result;
 use cass_lexical::quill_bridge::{
-    QuillCassFields, QuillLexicalPage, open_cass_reader, search_paginated, stored_i64, stored_text,
-    stored_u64,
+    QuillCassFields, QuillLexicalPage, search_paginated, stored_i64, stored_text, stored_u64,
 };
 use cass_lexical::index_meta::{
-    expected_index_dir, open_federated_search_readers, searchable_index_fingerprint,
-    validate_searchable_index_contract,
+    FederatedShardLimit, expected_index_dir, open_federated_search_readers_with_limit,
+    open_single_search_reader, searchable_index_fingerprint,
 };
 use frankensearch_quill::QuillSearchIndex;
 use frankensearch_quill::query::{
@@ -35,19 +34,25 @@ impl ReaderSet {
                 "No published lexical index at the selected data directory",
             )
         })?;
-        let readers = if let Some(readers) = open_federated_search_readers(&path)? {
+        let federated = open_federated_search_readers_with_limit(&path, 32).map_err(|error| {
+            if error.is::<FederatedShardLimit>() {
+                refuse("ranking_budget_exceeded", error.to_string())
+            } else {
+                refuse("index_unavailable", format!("Lexical index failed contract validation: {error}"))
+            }
+        })?;
+        let readers = if let Some(readers) = federated {
             readers
                 .into_iter()
                 .map(|(reader, _)| reader)
                 .collect::<Vec<_>>()
         } else {
-            validate_searchable_index_contract(&path).map_err(|e| {
+            vec![open_single_search_reader(&path).map_err(|e| {
                 refuse(
                     "index_unavailable",
                     format!("Lexical index failed contract validation: {e}"),
                 )
-            })?;
-            vec![open_cass_reader(&path)?]
+            })?]
         };
         if readers.is_empty() || readers.len() > 32 {
             return Err(refuse(

@@ -1,14 +1,18 @@
 use super::federated::{
     EVIDENCE_BUNDLE_MANIFEST_TEMP_FILE, FEDERATED_SEARCH_MANIFEST_FILE,
     FEDERATED_SEARCH_MANIFEST_KIND, FEDERATED_SEARCH_MANIFEST_VERSION, FederatedSearchManifest,
-    FederatedSearchShardManifest, LEXICAL_SIDECAR_FILES_CARRIED_ACROSS_MATERIALIZATION,
+    FederatedSearchShardManifest,
     ensure_replaceable_federated_materialization_root, load_federated_search_manifest_internal,
     meta_fingerprint_for_existing_index_dir, write_root_schema_hash_file,
 };
+#[cfg(feature = "legacy-tantivy")]
+use super::federated::LEXICAL_SIDECAR_FILES_CARRIED_ACROSS_MATERIALIZATION;
 use super::*;
-use crate::connectors::{NormalizedConversation, NormalizedMessage};
-use crate::evidence_bundle::EvidenceBundleChunkRole;
-use frankensearch::quill::cass::CASS_SCHEMA_HASH;
+#[cfg(feature = "legacy-tantivy")]
+use crate::quill_bridge;
+use cass_model::evidence_bundle::{self, EvidenceBundleChunkRole};
+use franken_agent_types::{NormalizedConversation, NormalizedMessage};
+use frankensearch_quill::cass::CASS_SCHEMA_HASH;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,6 +27,7 @@ use tempfile::TempDir;
 // tests that must pass, and a weakened assertion would hide that they no
 // longer run.
 #[ignore = "Tantivy-only shard merge; unreachable on the Quill backend"]
+#[cfg(feature = "legacy-tantivy")]
 fn merge_compatible_index_directories_roundtrips_docs_into_single_segment() {
     let root = TempDir::new().expect("temp dir");
     let shard_a = root.path().join("shard-a");
@@ -87,7 +92,7 @@ fn merge_compatible_index_directories_roundtrips_docs_into_single_segment() {
         "merged shard indices should collapse into a single searchable segment"
     );
     let reader = merged_index.reader().expect("reader");
-    crate::search::quill_bridge::refresh_reader(&reader).expect("reload");
+    quill_bridge::refresh_reader(&reader).expect("reload");
     assert_eq!(reader.doc_count().expect("doc count"), 4);
 }
 
@@ -100,6 +105,7 @@ fn merge_compatible_index_directories_roundtrips_docs_into_single_segment() {
 // tests that must pass, and a weakened assertion would hide that they no
 // longer run.
 #[ignore = "Tantivy-only shard merge; unreachable on the Quill backend"]
+#[cfg(feature = "legacy-tantivy")]
 fn merge_compatible_index_directories_rejects_non_empty_output_directory() {
     let root = TempDir::new().expect("temp dir");
     let shard = root.path().join("shard");
@@ -155,6 +161,7 @@ fn merge_compatible_index_directories_rejects_non_empty_output_directory() {
 // tests that must pass, and a weakened assertion would hide that they no
 // longer run.
 #[ignore = "Tantivy-only shard merge; unreachable on the Quill backend"]
+#[cfg(feature = "legacy-tantivy")]
 fn assemble_compatible_index_directories_roundtrips_docs_into_multi_segment_generation() {
     let root = TempDir::new().expect("temp dir");
     let shard_a = root.path().join("shard-a");
@@ -214,7 +221,7 @@ fn assemble_compatible_index_directories_roundtrips_docs_into_multi_segment_gene
         TantivyIndex::assemble_compatible_index_directories(&assembled, &[&shard_a, &shard_b])
             .expect("assemble shard indices");
     let reader = assembled_index.reader().expect("reader");
-    crate::search::quill_bridge::refresh_reader(&reader).expect("reload");
+    quill_bridge::refresh_reader(&reader).expect("reload");
     assert_eq!(reader.doc_count().expect("doc count"), 4);
     assert_eq!(
         assembled_index.segment_count(),
@@ -417,14 +424,6 @@ fn federated_manifest_validation_rejects_unsupported_remote_contracts() {
 }
 
 #[test]
-// Exercises the Tantivy-only shard-merge / federated-bundle machinery.
-// Quill has no N-directory merge, and the staged-shard rebuild strategy
-// that needed one is disabled for the Quill backend (see the comment at
-// the `staged_shard_plan` binding in indexer/mod.rs). Ignored rather than
-// deleted or weakened: if an N-directory merge is ever built these are the
-// tests that must pass, and a weakened assertion would hide that they no
-// longer run.
-#[ignore = "Tantivy-only shard merge; unreachable on the Quill backend"]
 fn open_federated_search_readers_rejects_corrupt_shard_fingerprint() {
     let root = TempDir::new().expect("temp dir");
     let published = publish_test_federated_bundle(root.path());
@@ -448,6 +447,29 @@ fn open_federated_search_readers_rejects_corrupt_shard_fingerprint() {
         format!("{error:#}").contains("federated lexical shard fingerprint mismatch"),
         "unexpected fingerprint error: {error:#}"
     );
+}
+
+#[cfg(feature = "legacy-tantivy")]
+#[test]
+fn legacy_assembly_preserves_documents_from_real_tantivy_shards() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let shard_paths = [fixture.path().join("one"), fixture.path().join("two")];
+    for shard in &shard_paths {
+        fs::create_dir(shard)?;
+        let mut index = Index::create_in_dir(shard, build_schema())?;
+        ensure_tokenizer(&mut index);
+        let content = index.schema().get_field("content")?;
+        let mut writer = index.writer(32 * 1024 * 1024)?;
+        writer.add_document(frankensearch::lexical_tantivy::tantivy_crate::doc!(
+            content => "legacy transcript"
+        ))?;
+        writer.commit()?;
+    }
+    let output = fixture.path().join("assembled");
+    TantivyIndex::assemble_compatible_index_directory_files(&output, &shard_paths)?;
+    let index = Index::open_in_dir(output)?;
+    assert_eq!(index.reader()?.searcher().num_docs(), 2);
+    Ok(())
 }
 
 fn write_minimal_federated_artifact(root: &Path, segment_bytes: &[u8]) {
@@ -514,9 +536,9 @@ fn lexical_evidence_manifest_excludes_writer_temp_file_before_save() {
     );
 
     manifest.save(root.path()).expect("save evidence manifest");
-    let report = crate::evidence_bundle::verify_evidence_bundle_manifest_file(
+    let report = evidence_bundle::verify_evidence_bundle_manifest_file(
         root.path(),
-        &crate::evidence_bundle::EvidenceBundleManifest::path(root.path()),
+        &evidence_bundle::EvidenceBundleManifest::path(root.path()),
     );
     assert!(report.is_complete(), "{report:?}");
 }
@@ -568,7 +590,7 @@ fn federated_evidence_manifest_is_deterministic_and_detects_mutation() {
             .issues
             .iter()
             .any(|issue| issue.kind
-                == crate::evidence_bundle::EvidenceBundleIssueKind::DigestMismatch),
+                == evidence_bundle::EvidenceBundleIssueKind::DigestMismatch),
         "expected digest mismatch after segment mutation: {report:?}"
     );
 }
@@ -602,6 +624,7 @@ fn federated_evidence_manifest_rejects_symlink_artifacts() {
 // tests that must pass, and a weakened assertion would hide that they no
 // longer run.
 #[ignore = "Tantivy-only shard merge; unreachable on the Quill backend"]
+#[cfg(feature = "legacy-tantivy")]
 fn open_or_create_materializes_federated_bundle_back_into_mutable_index() {
     let root = TempDir::new().expect("temp dir");
     let shard_a = root.path().join("shard-a");
@@ -665,7 +688,7 @@ fn open_or_create_materializes_federated_bundle_back_into_mutable_index() {
     let mutable_index =
         TantivyIndex::open_or_create(&published).expect("materialize mutable index");
     let reader = mutable_index.reader().expect("reader");
-    crate::search::quill_bridge::refresh_reader(&reader).expect("reload");
+    quill_bridge::refresh_reader(&reader).expect("reload");
     assert_eq!(reader.doc_count().expect("doc count"), 4);
     assert!(
         published.join("meta.json").exists(),
@@ -694,6 +717,7 @@ fn open_or_create_materializes_federated_bundle_back_into_mutable_index() {
 // tests that must pass, and a weakened assertion would hide that they no
 // longer run.
 #[ignore = "Tantivy-only shard merge; unreachable on the Quill backend"]
+#[cfg(feature = "legacy-tantivy")]
 fn open_or_create_materialization_carries_lexical_sidecar_files() {
     let root = TempDir::new().expect("temp dir");
     let shard_a = root.path().join("shard-a");
@@ -753,7 +777,7 @@ fn open_or_create_materialization_carries_lexical_sidecar_files() {
     let mutable_index =
         TantivyIndex::open_or_create(&published).expect("materialize mutable index");
     let reader = mutable_index.reader().expect("reader");
-    crate::search::quill_bridge::refresh_reader(&reader).expect("reload");
+    quill_bridge::refresh_reader(&reader).expect("reload");
     assert_eq!(reader.doc_count().expect("doc count"), 2);
 
     for (sidecar, payload) in &sidecar_payloads {

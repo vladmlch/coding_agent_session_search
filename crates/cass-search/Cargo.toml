@@ -11,12 +11,13 @@ test = true
 
 [features]
 default = []
-test-support = []
+legacy-tantivy = ["cass-lexical/legacy-tantivy", "frankensearch/cass-compat"]
+test-support = ["cass-lexical/test-support"]
 cass-layer-b-conformance = []
 answer-pack = ["dep:toon"]
 
 [dependencies]
-cass-lexical.workspace = true
+cass-lexical = { workspace = true, features = ["index-writer"] }
 cass-model.workspace = true
 cass-provenance.workspace = true
 cass-storage.workspace = true

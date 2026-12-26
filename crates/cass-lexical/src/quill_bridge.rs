@@ -369,10 +369,20 @@ impl QuillCassIndex {
         Self::open_or_create_with_config(path, &cass_quill_config())
     }
 
+    pub fn open_existing(path: &Path) -> Result<Self> {
+        Self::open_with_config(path, &cass_quill_config(), false)
+    }
+
     /// [`Self::open_or_create`] under an explicit engine configuration; tests
     /// use it to isolate one knob against the engine's own behaviour.
     fn open_or_create_with_config(path: &Path, config: &QuillConfig) -> Result<Self> {
-        std::fs::create_dir_all(path)?;
+        Self::open_with_config(path, config, true)
+    }
+
+    fn open_with_config(path: &Path, config: &QuillConfig, create: bool) -> Result<Self> {
+        if create {
+            std::fs::create_dir_all(path)?;
+        }
         let directory = path.to_path_buf();
         // Create ONLY when the directory holds no published manifest.
         //
@@ -387,7 +397,7 @@ impl QuillCassIndex {
         // `create_with_schema` is create-or-open-compatible, so two processes
         // racing on a fresh directory both end up with the same index rather
         // than one failing.
-        let index_exists = path.join(QUILL_INDEX_MARKER).exists();
+        let index_exists = !create || path.join(QUILL_INDEX_MARKER).try_exists()?;
         let index = drive(|cx| {
             let directory = directory.clone();
             let config = config.clone();

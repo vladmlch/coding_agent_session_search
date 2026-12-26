@@ -1,8 +1,8 @@
 use rayon::prelude::*;
 
-use crate::connectors::{NormalizedConversation, NormalizedMessage};
-use crate::model::types::{Conversation, Message, MessageRole, Snippet};
-use crate::resource_plan::redact_secrets::{
+use franken_agent_types::{NormalizedConversation, NormalizedInvocation, NormalizedMessage};
+use cass_model::model::{origin_identity, types::{Conversation, Message, MessageRole, Snippet}};
+use cass_model::resource_plan::redact_secrets::{
     MemoizingRedactor, redact_json, redact_text, redaction_enabled,
 };
 
@@ -29,12 +29,12 @@ pub fn extract_provenance(metadata: &serde_json::Value) -> (String, Option<Strin
     let raw_origin_kind = cass_origin
         .and_then(|o| o.get("kind"))
         .and_then(|v| v.as_str());
-    let origin_host = crate::model::origin_identity::normalized_index_origin_host(
+    let origin_host = origin_identity::normalized_index_origin_host(
         cass_origin
             .and_then(|o| o.get("host"))
             .and_then(|v| v.as_str()),
     );
-    let source_id = crate::model::origin_identity::normalized_index_source_id(
+    let source_id = origin_identity::normalized_index_source_id(
         raw_source_id,
         raw_origin_kind,
         origin_host.as_deref(),
@@ -149,7 +149,7 @@ pub fn map_to_internal_with_redactor_and_callback(
 /// path already performed.
 fn merge_invocations_into_extra<'a>(
     extra: &'a serde_json::Value,
-    invocations: &[franken_agent_detection::NormalizedInvocation],
+    invocations: &[NormalizedInvocation],
 ) -> std::borrow::Cow<'a, serde_json::Value> {
     // Skip when there is nothing to persist; when `extra.cass.invocations`
     // already exists (Antigravity's planner dual-write, or a source line
