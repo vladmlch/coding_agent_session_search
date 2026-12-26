@@ -17,8 +17,20 @@ use std::path::{Component, Path, PathBuf};
 
 use toml::Value;
 
+const PRESENTATION_CRATES: &[&str] = &["cass-export"];
 const PRESENTATION_DIRECTORIES: &[&str] = &["src/html_export", "src/pages_assets"];
 const PRESENTATION_FILES: &[&str] = &["src/doctor_robot_docs.rs", "src/recipes_robot_docs.rs"];
+
+fn crate_member_name(path: &Path) -> Option<&str> {
+    let mut components = path.components();
+    if let (Some(Component::Normal(root)), Some(Component::Normal(member))) =
+        (components.next(), components.next())
+        && root == "crates"
+    {
+        return member.to_str();
+    }
+    None
+}
 
 fn normalized_source_path(path: &Path) -> PathBuf {
     let mut components = path.components();
@@ -34,6 +46,14 @@ fn normalized_source_path(path: &Path) -> PathBuf {
 }
 
 fn presentation_only(path: &Path) -> bool {
+    if let Some(member) = crate_member_name(path)
+        && PRESENTATION_CRATES.contains(&member)
+    {
+        let normalized = normalized_source_path(path);
+        if normalized.starts_with("src") {
+            return true;
+        }
+    }
     let normalized = normalized_source_path(path);
     PRESENTATION_DIRECTORIES
         .iter()
@@ -66,11 +86,12 @@ pub fn emit_contract(
         PathBuf::from("Cargo.lock"),
         PathBuf::from("build.rs"),
     ]);
+    let mut watched_paths: BTreeSet<PathBuf> = BTreeSet::new();
     let mut directories = vec![PathBuf::from("src"), PathBuf::from("build_support")];
     let crates_rel = Path::new("crates");
     let crates_abs = manifest_dir.join(crates_rel);
     if crates_abs.is_dir() {
-        watch(crates_rel);
+        watched_paths.insert(crates_rel.to_path_buf());
         let crate_entries =
             fs::read_dir(&crates_abs).map_err(|error| input_error(crates_rel, error))?;
         for entry in crate_entries {
@@ -84,19 +105,21 @@ pub fn emit_contract(
             }
             let member_manifest_rel = member_rel.join("Cargo.toml");
             if manifest_dir.join(&member_manifest_rel).is_file() {
-                inputs.insert(member_manifest_rel.clone());
-                watch(&member_manifest_rel);
+                inputs.insert(member_manifest_rel);
             }
             let src_rel = member_rel.join("src");
-            if manifest_dir.join(&src_rel).is_dir() {
+            if manifest_dir.join(&src_rel).is_dir() && !presentation_only(&src_rel) {
                 directories.push(src_rel);
             }
         }
     }
     while let Some(directory) = directories.pop() {
-        // Watching directories also notices newly added or removed producer
-        // files. A presentation edit may rerun build.rs but keeps the digest.
-        watch(&directory);
+        if presentation_only(&directory) {
+            continue;
+        }
+        // Watching non-presentation directories notices newly added or removed
+        // producer files while keeping presentation-only trees unwatched.
+        watched_paths.insert(directory.clone());
         let entries = fs::read_dir(manifest_dir.join(&directory))
             .map_err(|error| input_error(&directory, error))?;
         for entry in entries {
@@ -116,10 +139,14 @@ pub fn emit_contract(
         }
     }
 
+    watched_paths.extend(inputs.iter().cloned());
+    for watched in &watched_paths {
+        watch(watched);
+    }
+
     update(b"cass-source-ingest-contract-v3\0");
     update(&(inputs.len() as u64).to_le_bytes());
     for input in inputs {
-        watch(&input);
         let name = input.to_string_lossy().replace('\\', "/");
         emit_field(&mut update, name.as_bytes());
         match name.as_str() {
@@ -405,6 +432,73 @@ pub fn dependency_blocks_reuse(
         crate_version,
         &BTreeSet::new(),
     )
+}
+
+/// Resolve Git metadata files to watch for `CASS_BUILD_COMMIT` without assuming
+/// `.git` is a directory. Supports regular checkouts, linked worktrees (`.git`
+/// file pointing to `gitdir:` + optional `commondir`), detached HEAD, and
+/// archive/tarball builds (no `.git`).
+#[allow(dead_code)]
+pub fn resolve_git_watch_paths(manifest_dir: &Path) -> Vec<PathBuf> {
+    let dot_git = manifest_dir.join(".git");
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else if dot_git.is_file() {
+        let Ok(contents) = fs::read_to_string(&dot_git) else {
+            return Vec::new();
+        };
+        let Some(raw_gitdir) = contents.trim().strip_prefix("gitdir:") else {
+            return Vec::new();
+        };
+        let raw_gitdir = raw_gitdir.trim();
+        if raw_gitdir.is_empty() {
+            return Vec::new();
+        }
+        let candidate = PathBuf::from(raw_gitdir);
+        if candidate.is_absolute() {
+            candidate
+        } else {
+            manifest_dir.join(candidate)
+        }
+    } else {
+        return Vec::new();
+    };
+
+    let common_dir = fs::read_to_string(git_dir.join("commondir"))
+        .ok()
+        .map(|raw| raw.trim().to_string())
+        .filter(|raw| !raw.is_empty())
+        .map(|raw| {
+            let candidate = PathBuf::from(raw);
+            if candidate.is_absolute() {
+                candidate
+            } else {
+                git_dir.join(candidate)
+            }
+        })
+        .unwrap_or_else(|| git_dir.clone());
+
+    let mut watches = Vec::new();
+    let head = git_dir.join("HEAD");
+    if head.is_file() {
+        watches.push(head.clone());
+        if let Ok(head_contents) = fs::read_to_string(&head)
+            && let Some(reference) = head_contents.trim().strip_prefix("ref: ")
+        {
+            let git_ref = git_dir.join(reference);
+            let common_ref = common_dir.join(reference);
+            if git_ref.is_file() {
+                watches.push(git_ref);
+            } else if common_ref.is_file() {
+                watches.push(common_ref);
+            }
+            let packed_refs = common_dir.join("packed-refs");
+            if packed_refs.is_file() {
+                watches.push(packed_refs);
+            }
+        }
+    }
+    watches
 }
 
 #[cfg(test)]
@@ -853,6 +947,7 @@ checksum = "same-name-dependency"
             "crates/cass-pages/src/pages_assets/viewer.js",
             "crates/cass-doctor/src/doctor_robot_docs.rs",
             "crates/cass-cli/src/recipes_robot_docs.rs",
+            "crates/cass-export/src/export.rs",
         ] {
             fixture.write(path, b"original presentation");
             assert_eq!(fixture.stream(&[]), original, "added {path}");
@@ -864,7 +959,6 @@ checksum = "same-name-dependency"
             "crates/cass-model/src/lib.rs",
             "crates/cass-pages/src/html_exporter/parser.rs",
             "crates/cass-pages/src/nested/html_export/renderer.rs",
-            "crates/cass-export/src/export.rs",
             "crates/cass-viewer-bridge/src/viewer_bridge/revisions.rs",
             "crates/cass-indexer/src/indexer/redact_secrets.rs",
             "crates/cass-indexer/src/connector_ingest_diagnostics.rs",
@@ -1363,5 +1457,99 @@ checksum = "same-name-dependency"
                 assert_ne!(fixture.stream(&[]), original, "{pkg} mutation {case}");
             }
         }
+    }
+    #[test]
+    fn cass_export_sources_are_excluded_from_contract_and_watches() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "crates/cass-export/Cargo.toml",
+            b"[package]\nname = \"cass-export\"\nversion = \"0.11.0\"\n",
+        );
+        fixture.write("crates/cass-export/src/export.rs", b"export-v1");
+        fixture.write(
+            "crates/cass-export/src/conversation_view/loader.rs",
+            b"loader-v1",
+        );
+        fixture.write(
+            "crates/cass-connectors/Cargo.toml",
+            b"[package]\nname = \"cass-connectors\"\nversion = \"0.11.0\"\n",
+        );
+        fixture.write("crates/cass-connectors/src/lib.rs", b"connectors-v1");
+
+        let mut watched_vec = Vec::new();
+        let mut before_bytes = Vec::new();
+        emit_contract(
+            &fixture.0,
+            std::iter::empty::<(String, String)>(),
+            |part| before_bytes.extend_from_slice(part),
+            |path| watched_vec.push(path.to_path_buf()),
+        )
+        .expect("emit baseline contract");
+
+        let unique: BTreeSet<_> = watched_vec.iter().cloned().collect();
+        assert_eq!(
+            watched_vec.len(),
+            unique.len(),
+            "rerun-if-changed watches must not contain duplicates"
+        );
+        assert!(
+            !unique.iter().any(|p| p.starts_with("crates/cass-export/src")),
+            "crates/cass-export/src must not be watched"
+        );
+        assert!(unique.contains(Path::new("crates/cass-connectors/src/lib.rs")));
+
+        fixture.write("crates/cass-export/src/export.rs", b"export-v2-changed");
+        fixture.write("crates/cass-export/src/new_renderer.rs", b"brand-new-ui");
+        let mut after_export_edit = Vec::new();
+        emit_contract(
+            &fixture.0,
+            std::iter::empty::<(String, String)>(),
+            |part| after_export_edit.extend_from_slice(part),
+            |_| {},
+        )
+        .expect("emit after export edit");
+        assert_eq!(before_bytes, after_export_edit);
+
+        fixture.write("crates/cass-connectors/src/lib.rs", b"connectors-v2");
+        let mut after_producer_edit = Vec::new();
+        emit_contract(
+            &fixture.0,
+            std::iter::empty::<(String, String)>(),
+            |part| after_producer_edit.extend_from_slice(part),
+            |_| {},
+        )
+        .expect("emit after producer edit");
+        assert_ne!(before_bytes, after_producer_edit);
+    }
+
+    #[test]
+    fn resolve_git_watch_paths_handles_regular_worktree_detached_and_archive() {
+        let archive = Fixture::new();
+        assert!(resolve_git_watch_paths(&archive.0).is_empty());
+
+        let regular = Fixture::new();
+        regular.write(".git/HEAD", b"ref: refs/heads/main\n");
+        regular.write(".git/refs/heads/main", b"0123456789abcdef\n");
+        regular.write(".git/packed-refs", b"# pack-refs\n");
+        let reg_watches = resolve_git_watch_paths(&regular.0);
+        assert!(reg_watches.contains(&regular.0.join(".git/HEAD")));
+        assert!(reg_watches.contains(&regular.0.join(".git/refs/heads/main")));
+        assert!(reg_watches.contains(&regular.0.join(".git/packed-refs")));
+
+        let detached = Fixture::new();
+        detached.write(".git/HEAD", b"0123456789abcdef0123456789abcdef01234567\n");
+        let det_watches = resolve_git_watch_paths(&detached.0);
+        assert_eq!(det_watches, vec![detached.0.join(".git/HEAD")]);
+
+        let wt = Fixture::new();
+        wt.write("common_git/refs/heads/feature", b"fedcba9876543210\n");
+        wt.write("common_git/packed-refs", b"# packed\n");
+        wt.write("common_git/worktrees/wt1/HEAD", b"ref: refs/heads/feature\n");
+        wt.write("common_git/worktrees/wt1/commondir", b"../..\n");
+        wt.write("wt_checkout/.git", b"gitdir: ../common_git/worktrees/wt1\n");
+        let wt_watches = resolve_git_watch_paths(&wt.0.join("wt_checkout"));
+        assert!(wt_watches.iter().any(|p| p.ends_with("common_git/worktrees/wt1/HEAD")));
+        assert!(wt_watches.iter().any(|p| p.ends_with("refs/heads/feature")));
+        assert!(wt_watches.iter().any(|p| p.ends_with("packed-refs")));
     }
 }
