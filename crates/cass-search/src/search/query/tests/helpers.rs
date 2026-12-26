@@ -8,7 +8,7 @@ use crate::search::embedder::Embedder;
 use crate::search::tantivy::TantivyIndex;
 use crate::search::vector_index::{ROLE_USER, VectorIndex};
 use crate::storage::sqlite::FrankenStorage;
-use frankensearch::lexical_tantivy::CASS_SCHEMA_HASH as FS_CASS_SCHEMA_HASH;
+use frankensearch::quill::cass::CASS_SCHEMA_HASH as FS_CASS_SCHEMA_HASH;
 use serde_json::json;
 use tempfile::TempDir;
 

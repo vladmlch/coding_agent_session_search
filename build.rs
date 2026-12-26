@@ -140,7 +140,7 @@ const CONTRACTS: &[DependencyContract] = &[
         // resolves from this one repository revision so Cargo cannot split
         // sibling crates between Git and crates.io identities.
         expected_git: "https://github.com/vladmlch/frankensearch",
-        expected_rev: "859df7a26d2253970c1a260ddafbbfbf750a238f",
+        expected_rev: "dd6edfb7fe764703ec2874cf8502d42b7d72fc49",
         expected_version: "0.7.1",
         // cass #308: the ort/ONNX `fastembed` stack was removed; semantic
         // embedding + reranking are now pure-Rust via frankensearch's `native`
@@ -376,7 +376,7 @@ fn validate_quill_source_pin(manifest_dir: &Path, manifest: &Value, packaged_man
     // contract: no per-crate `[patch.crates-io]` redirect remains, and the
     // lockfile must contain exactly one resolution for each family package.
     const EXPECTED_FORK_GIT: &str = "https://github.com/vladmlch/frankensearch";
-    const EXPECTED_FORK_REV: &str = "859df7a26d2253970c1a260ddafbbfbf750a238f";
+    const EXPECTED_FORK_REV: &str = "dd6edfb7fe764703ec2874cf8502d42b7d72fc49";
     const EXPECTED_VERSION: &str = "0.4.1";
     // A full-sha `rev = "<sha>"` git source serializes in Cargo.lock as
     // `git+<url>?rev=<sha>#<sha>`; with a full-sha rev the resolved

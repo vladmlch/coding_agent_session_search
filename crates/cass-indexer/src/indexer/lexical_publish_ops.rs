@@ -847,7 +847,7 @@ pub(in crate::indexer) fn finalize_staged_lexical_rebuild_publish_artifact(
 ) -> Result<LexicalRebuildFinalMergeArtifact> {
     let mut input_artifacts = Vec::with_capacity(input_paths.len());
     for (idx, input_path) in input_paths.iter().enumerate() {
-        let summary = cass_search::search::tantivy::searchable_index_summary(input_path)?
+        let summary = cass_lexical::index_writer::searchable_index_summary(input_path)?
             .ok_or_else(|| {
                 anyhow::anyhow!(
                     "staged lexical rebuild artifact is not searchable: {}",
@@ -889,7 +889,7 @@ pub(in crate::indexer) fn finalize_staged_lexical_rebuild_publish_artifact_from_
             publish_path = %publish_path.display(),
             "reusing already-final staged lexical rebuild artifact without redundant final merge"
         );
-        cass_search::search::tantivy::validate_searchable_index_contract(&publish_path)
+        cass_lexical::index_writer::validate_searchable_index_contract(&publish_path)
             .with_context(|| {
                 format!(
                     "single-input staged lexical rebuild artifact is not searchable: {}",
@@ -923,7 +923,7 @@ pub(in crate::indexer) fn finalize_staged_lexical_rebuild_publish_artifact_from_
         })
         .collect::<Vec<_>>();
     let summary =
-        cass_search::search::tantivy::publish_federated_searchable_index_directories_with_summaries(
+        cass_lexical::index_writer::publish_federated_searchable_index_directories_with_summaries(
             output_path,
             &publish_inputs,
         )?;
@@ -940,7 +940,7 @@ pub(in crate::indexer) fn merge_lexical_rebuild_shard_index_tree(
     input_paths: &[PathBuf],
     stage_root: &Path,
     max_parallel_jobs: usize,
-) -> Result<cass_search::search::tantivy::TantivyIndex> {
+) -> Result<TantivyIndex> {
     const MERGE_FAN_IN: usize = 4;
 
     if input_paths.is_empty() {
@@ -950,7 +950,7 @@ pub(in crate::indexer) fn merge_lexical_rebuild_shard_index_tree(
     }
 
     if input_paths.len() <= MERGE_FAN_IN {
-        return cass_search::search::tantivy::TantivyIndex::merge_compatible_index_directories(
+        return TantivyIndex::merge_compatible_index_directories(
             output_path,
             input_paths,
         );
@@ -1001,7 +1001,7 @@ pub(in crate::indexer) fn merge_lexical_rebuild_shard_index_tree(
         );
 
         let merge_job = |job: LexicalRebuildShardMergeWork| {
-            cass_search::search::tantivy::TantivyIndex::merge_compatible_index_directories(
+            TantivyIndex::merge_compatible_index_directories(
                 &job.output_path,
                 &job.input_paths,
             )
@@ -1035,5 +1035,5 @@ pub(in crate::indexer) fn merge_lexical_rebuild_shard_index_tree(
         round = round.saturating_add(1);
     }
 
-    cass_search::search::tantivy::TantivyIndex::open_or_create(output_path)
+    TantivyIndex::open_or_create(output_path)
 }

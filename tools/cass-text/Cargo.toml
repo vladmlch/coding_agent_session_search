@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+
+[package]
+name = "cass-text"
+version = "0.11.0"
+edition = "2024"
+description = "Codex import and Quill keyword search for the CASS development workflow"
+license-file = "../../LICENSE"
+publish = false
+
+[dependencies]
+anyhow = "1"
+cass-lexical = { path = "../../crates/cass-lexical", features = ["index-writer"] }
+cass-model = { path = "../../crates/cass-model" }
+cass-normalized-bridge = { path = "../../crates/cass-normalized-bridge" }
+cass-storage = { path = "../../crates/cass-storage" }
+clap = { version = "4.6.1", features = ["derive"] }
+franken-agent-detection = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "d5bef405c411ea90b69ee08e52085657a0150e8d", features = ["connectors", "codex-zstd"] }
+franken-agent-scan-core = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "d5bef405c411ea90b69ee08e52085657a0150e8d" }
+frankensearch-quill = { version = "=0.4.1", git = "https://github.com/vladmlch/frankensearch", rev = "dd6edfb7fe764703ec2874cf8502d42b7d72fc49" }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3.27"

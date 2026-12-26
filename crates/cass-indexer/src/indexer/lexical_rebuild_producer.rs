@@ -426,34 +426,7 @@ pub(in crate::indexer) fn lexical_rebuild_shard_merge_injected_panic_hook(output
     );
 }
 
-/// Split a conversation's `(idx, indexed bytes)` footprints (in idx order) into
-/// inclusive idx ranges of at most `chunk_bytes` of text each; a single larger
-/// message is a range of its own. One range means the conversation fits.
-pub(in crate::indexer) fn lexical_rebuild_conversation_chunks(
-    footprints: &[(i64, usize)],
-    chunk_bytes: usize,
-) -> Vec<(i64, i64)> {
-    let mut chunks = Vec::new();
-    let mut current: Option<(i64, i64, usize)> = None;
-    for &(idx, bytes) in footprints {
-        match current.as_mut() {
-            Some((_, last, used)) if used.saturating_add(bytes) <= chunk_bytes => {
-                *last = idx;
-                *used = used.saturating_add(bytes);
-            }
-            _ => {
-                if let Some((first, last, _)) = current.take() {
-                    chunks.push((first, last));
-                }
-                current = Some((idx, idx, bytes));
-            }
-        }
-    }
-    if let Some((first, last, _)) = current {
-        chunks.push((first, last));
-    }
-    chunks
-}
+use cass_lexical::canonical_index::lexical_rebuild_conversation_chunks;
 
 /// An early part of a page: packets handed to the consumer ahead of the page's
 /// completion (bgn6s). It holds no flow reservation and never finishes a

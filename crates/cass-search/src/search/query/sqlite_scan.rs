@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use frankensearch::lexical_tantivy::{
+use cass_lexical::query_syntax::{
     CassQueryToken as FsCassQueryToken, CassWildcardPattern as FsCassWildcardPattern,
 };
 use std::cmp::Ordering as CmpOrdering;

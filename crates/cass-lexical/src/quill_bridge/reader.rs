@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use anyhow::{Result, anyhow};
-use frankensearch::quill::cass::CASS_MERGE_SEGMENT_THRESHOLD;
-use frankensearch::quill::schema::CASS_SEMANTIC_SCHEMA;
-use frankensearch::quill::{QuillConfig, QuillSearchIndex};
+use frankensearch_quill::cass::CASS_MERGE_SEGMENT_THRESHOLD;
+use frankensearch_quill::schema::CASS_SEMANTIC_SCHEMA;
+use frankensearch_quill::{QuillConfig, QuillSearchIndex};
 
 use super::{QUILL_INDEX_MARKER, cass_quill_config, drive, published_manifest_path};
 
@@ -37,7 +37,7 @@ pub fn refresh_reader(reader: &QuillSearchIndex) -> Result<bool> {
 /// Returns an error when the current publication cannot be read for any
 /// other reason.
 pub fn refresh_reader_or_detect_republish(reader: &QuillSearchIndex) -> Result<Option<String>> {
-    use frankensearch::quill::{QuillIndexError, SnapshotError};
+    use frankensearch_quill::{QuillIndexError, SnapshotError};
     match drive(|cx| async move { reader.refresh(&cx).await }) {
         Ok(_) => Ok(None),
         Err(QuillIndexError::Snapshot(
@@ -64,7 +64,7 @@ pub struct QuillLexicalDocHit {
     /// Snapshot-global document id, used to read stored columns back.
     pub global_docid: u32,
     /// External document identity, as minted by
-    /// [`frankensearch::quill::cass::cass_document_identity`].
+    /// [`frankensearch_quill::cass::cass_document_identity`].
     ///
     /// Deliberately NOT documented as a literal format string: the shape is the
     /// engine's to define and it has already changed once (it was
@@ -97,7 +97,7 @@ pub struct QuillLexicalPage {
 /// Returns an error when execution, scoring, or collection fails.
 pub fn search_paginated(
     reader: &QuillSearchIndex,
-    query: &frankensearch::quill::query::Query,
+    query: &frankensearch_quill::query::Query,
     limit: usize,
     offset: usize,
     exact_count: bool,
@@ -144,19 +144,19 @@ pub fn search_paginated(
 /// already charged to `limit` upstream.
 #[must_use]
 pub fn canonical_message_query(
-    query: frankensearch::quill::query::Query,
-) -> frankensearch::quill::query::Query {
-    use frankensearch::quill::query::{BooleanClause, Occur, QueryValue};
+    query: frankensearch_quill::query::Query,
+) -> frankensearch_quill::query::Query {
+    use frankensearch_quill::query::{BooleanClause, Occur, QueryValue};
     use std::ops::Bound;
-    frankensearch::quill::query::Query::boolean(
+    frankensearch_quill::query::Query::boolean(
         Vec::from([
             BooleanClause::new(Occur::Must, query),
             BooleanClause::new(
                 Occur::MustNot,
-                frankensearch::quill::query::Query::range(
-                    frankensearch::quill::cass::field::MSG_IDX,
+                frankensearch_quill::query::Query::range(
+                    frankensearch_quill::cass::field::MSG_IDX,
                     Bound::Included(QueryValue::U64(
-                        crate::viewer_extensions::search_regions::REGION_DOC_BASE,
+                        cass_viewer_extensions::viewer_extensions::search_regions::REGION_DOC_BASE,
                     )),
                     Bound::Unbounded,
                 ),
@@ -179,19 +179,19 @@ pub fn canonical_message_query(
 /// honest.
 #[must_use]
 pub fn region_documents_query(
-    query: frankensearch::quill::query::Query,
-) -> frankensearch::quill::query::Query {
-    use frankensearch::quill::query::{BooleanClause, Occur, QueryValue};
+    query: frankensearch_quill::query::Query,
+) -> frankensearch_quill::query::Query {
+    use frankensearch_quill::query::{BooleanClause, Occur, QueryValue};
     use std::ops::Bound;
-    frankensearch::quill::query::Query::boolean(
+    frankensearch_quill::query::Query::boolean(
         Vec::from([
             BooleanClause::new(Occur::Must, query),
             BooleanClause::new(
                 Occur::MustNot,
-                frankensearch::quill::query::Query::range(
-                    frankensearch::quill::cass::field::MSG_IDX,
+                frankensearch_quill::query::Query::range(
+                    frankensearch_quill::cass::field::MSG_IDX,
                     Bound::Included(QueryValue::U64(
-                        crate::viewer_extensions::search_regions::SESSION_DOC_BASE,
+                        cass_viewer_extensions::viewer_extensions::search_regions::SESSION_DOC_BASE,
                     )),
                     Bound::Unbounded,
                 ),
@@ -208,19 +208,19 @@ pub fn region_documents_query(
 /// region documents and canonical messages stay out of the posting set.
 #[must_use]
 pub fn session_scope_documents_query(
-    query: frankensearch::quill::query::Query,
-) -> frankensearch::quill::query::Query {
-    use frankensearch::quill::query::{BooleanClause, Occur, QueryValue};
+    query: frankensearch_quill::query::Query,
+) -> frankensearch_quill::query::Query {
+    use frankensearch_quill::query::{BooleanClause, Occur, QueryValue};
     use std::ops::Bound;
-    frankensearch::quill::query::Query::boolean(
+    frankensearch_quill::query::Query::boolean(
         Vec::from([
             BooleanClause::new(Occur::Must, query),
             BooleanClause::new(
                 Occur::Must,
-                frankensearch::quill::query::Query::range(
-                    frankensearch::quill::cass::field::MSG_IDX,
+                frankensearch_quill::query::Query::range(
+                    frankensearch_quill::cass::field::MSG_IDX,
                     Bound::Included(QueryValue::U64(
-                        crate::viewer_extensions::search_regions::SESSION_DOC_BASE,
+                        cass_viewer_extensions::viewer_extensions::search_regions::SESSION_DOC_BASE,
                     )),
                     Bound::Unbounded,
                 ),
@@ -316,9 +316,9 @@ fn stored_numeric_bytes(
 #[must_use]
 pub fn content_snippet_generator(
     terms: &[String],
-    config: frankensearch::quill::SnippetConfig,
-) -> frankensearch::quill::SnippetGenerator {
-    use frankensearch::quill::{SnippetGenerator, SnippetTerm, schema::Analyzer};
+    config: frankensearch_quill::SnippetConfig,
+) -> frankensearch_quill::SnippetGenerator {
+    use frankensearch_quill::{SnippetGenerator, SnippetTerm, schema::Analyzer};
     SnippetGenerator::new(
         Analyzer::CassHyphenNormalize,
         terms
@@ -355,7 +355,7 @@ pub fn open_cass_reader(path: &Path) -> Result<QuillSearchIndex> {
 
 /// [`open_cass_reader`] with its own query-fuel ceiling, for tests that need a
 /// query to run out of fuel without a process-wide environment variable.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn open_cass_reader_with_query_fuel_budget(
     path: &Path,
     query_fuel_budget: u64,
@@ -486,7 +486,7 @@ pub struct QuillManifestLiveDocs {
 }
 
 /// The durable MANIFEST slot a read served: the engine's read-only two-slot
-/// recovery (`frankensearch::quill::ManifestSource`) as the readiness surfaces
+/// recovery (`frankensearch_quill::ManifestSource`) as the readiness surfaces
 /// name it. Ordered by severity, so a federated bundle reports its worst shard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum QuillManifestSource {
@@ -514,8 +514,8 @@ impl QuillManifestSource {
         }
     }
 
-    fn from_engine(source: frankensearch::quill::ManifestSource) -> Self {
-        use frankensearch::quill::ManifestSource;
+    fn from_engine(source: frankensearch_quill::ManifestSource) -> Self {
+        use frankensearch_quill::ManifestSource;
         match source {
             // `load_manifest_pair` reads a directory and never reports the
             // owned-buffer genesis snapshot, which is current by definition.
@@ -532,7 +532,7 @@ impl QuillManifestSource {
 /// corrupt generation is reported by the readiness surfaces on their own).
 #[must_use]
 pub fn manifest_live_doc_count(path: &Path) -> Option<QuillManifestLiveDocs> {
-    let loaded = frankensearch::quill::load_manifest_pair(path).ok()?;
+    let loaded = frankensearch_quill::load_manifest_pair(path).ok()?;
     let manifest = &loaded.manifest;
     let mut live_docs = 0_u64;
     let mut sealed_docs = 0_u64;
@@ -596,7 +596,7 @@ pub(super) const QUILL_RETIREMENT_RECEIPT_SUFFIX: &str = ".retired";
 #[must_use]
 pub fn quill_directory_footprint(path: &Path) -> Option<QuillDirectoryFootprint> {
     published_manifest_path(path)?;
-    let loaded = frankensearch::quill::load_manifest_pair(path).ok()?;
+    let loaded = frankensearch_quill::load_manifest_pair(path).ok()?;
     let live_segments: std::collections::HashSet<String> = loaded
         .manifest
         .segments

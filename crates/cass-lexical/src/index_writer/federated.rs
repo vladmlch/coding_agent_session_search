@@ -1,24 +1,34 @@
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
+#[cfg(feature = "legacy-tantivy")]
 use frankensearch::lexical_tantivy::Index;
-use frankensearch::quill::cass::CASS_SCHEMA_HASH;
-use serde::{Deserialize, Serialize};
+use frankensearch_quill::cass::CASS_SCHEMA_HASH;
+pub use crate::index_meta::{
+    SearchableIndexSummary, federated_search_manifest_path, open_federated_search_readers,
+};
+pub(super) use crate::index_meta::{
+    FEDERATED_SEARCH_MANIFEST_FILE, FEDERATED_SEARCH_MANIFEST_KIND, FEDERATED_SEARCH_MANIFEST_VERSION,
+    FederatedSearchManifest, FederatedSearchShardManifest, current_schema_hash_file_matches,
+    load_federated_search_manifest as load_federated_search_manifest_internal,
+    meta_fingerprint_for_existing_index_dir, write_root_schema_hash_file,
+};
+use crate::index_meta::{
+    federated_search_manifest_summary, open_single_search_reader, validate_federated_search_manifest,
+};
 
-use crate::evidence_bundle::{
+use crate::quill_bridge;
+use cass_model::evidence_bundle::{
     EVIDENCE_BUNDLE_MANIFEST_FILE, EvidenceBundleChunk, EvidenceBundleChunkRole,
     EvidenceBundleKind, EvidenceBundleManifest,
 };
 
-use super::legacy_merge::ensure_empty_merge_output_directory;
-use super::{Fields, TantivyIndex, cass_field_handles, ensure_tokenizer};
+use super::{Fields, cass_field_handles};
+#[cfg(feature = "legacy-tantivy")]
+use super::{TantivyIndex, ensure_tokenizer};
 
-pub(super) const FEDERATED_SEARCH_MANIFEST_FILE: &str = "federated-search-manifest.json";
-pub(super) const FEDERATED_SEARCH_MANIFEST_VERSION: u32 = 1;
-pub(super) const FEDERATED_SEARCH_MANIFEST_KIND: &str = "cass-federated-lexical-index";
 pub(super) const EVIDENCE_BUNDLE_MANIFEST_TEMP_FILE: &str = "evidence-bundle-manifest.json.tmp";
 
 /// Cass-owned sidecar metadata files that live alongside the Tantivy
@@ -35,6 +45,7 @@ pub(super) const EVIDENCE_BUNDLE_MANIFEST_TEMP_FILE: &str = "evidence-bundle-man
 /// repeated-authoritative-rebuild loop (#289). The federated manifest itself
 /// is intentionally absent here: after materialization the bundle is no
 /// longer federated.
+#[cfg(feature = "legacy-tantivy")]
 pub(super) const LEXICAL_SIDECAR_FILES_CARRIED_ACROSS_MATERIALIZATION: &[&str] = &[
     ".lexical-rebuild-state.json",
     ".lexical-refresh-ledger.json",
@@ -42,212 +53,8 @@ pub(super) const LEXICAL_SIDECAR_FILES_CARRIED_ACROSS_MATERIALIZATION: &[&str] =
     ".lexical-rebuild-equivalence.json",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SearchableIndexSummary {
-    pub docs: usize,
-    pub segments: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct FederatedSearchManifest {
-    pub(super) version: u32,
-    pub(super) kind: String,
-    pub(super) schema_hash: String,
-    pub(super) shards: Vec<FederatedSearchShardManifest>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct FederatedSearchShardManifest {
-    pub(super) relative_path: String,
-    pub(super) docs: usize,
-    pub(super) segments: usize,
-    pub(super) meta_fingerprint: String,
-}
-
-pub fn federated_search_manifest_path(index_path: &Path) -> PathBuf {
-    // ubs:ignore[rust.security.path-traversal] — joins compile-time FEDERATED_SEARCH_MANIFEST_FILE constant
-    index_path.join(FEDERATED_SEARCH_MANIFEST_FILE)
-}
-
-/// Write the schema-generation sentinel.
-///
-/// Deliberately a plain `fs::write` rather than a temp-file-plus-rename. A crash
-/// mid-write leaves a truncated file, which `current_schema_hash_file_matches`
-/// fails to parse and `wipe_index_dir_on_schema_hash_mismatch` therefore treats
-/// as a mismatch — the index is discarded and rebuilt. That is the FAIL-SAFE
-/// direction: the cost of a torn sentinel is a rebuild, never a stale-schema
-/// index read as current. Making it atomic would only save an unnecessary
-/// rebuild in a rare crash window, and the atomic helpers in this tree are
-/// private to other modules.
-pub(super) fn write_root_schema_hash_file(index_path: &Path) -> Result<()> {
-    fs::write(
-        index_path.join("schema_hash.json"),
-        format!("{{\"schema_hash\":\"{CASS_SCHEMA_HASH}\"}}"),
-    )
-    .with_context(|| {
-        format!(
-            "writing cass schema hash metadata for searchable index {}",
-            index_path.display()
-        )
-    })?;
-    Ok(())
-}
-
 fn manifest_relative_shard_path(shard_idx: usize) -> String {
     format!("shards/shard-{shard_idx:05}")
-}
-
-pub(super) fn meta_fingerprint_for_existing_index_dir(index_path: &Path) -> Result<String> {
-    let quill_manifest = index_path.join(crate::search::quill_bridge::QUILL_INDEX_MARKER);
-    match fs::read(&quill_manifest) {
-        Ok(bytes) => return Ok(blake3::hash(&bytes).to_hex().to_string()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => {
-            return Err(err).with_context(|| {
-                format!("reading Quill index manifest {}", quill_manifest.display())
-            });
-        }
-    }
-    let meta_path = index_path.join("meta.json");
-    let bytes = fs::read(&meta_path)
-        .with_context(|| format!("reading Tantivy meta file {}", meta_path.display()))?;
-    Ok(blake3::hash(&bytes).to_hex().to_string())
-}
-
-fn validate_federated_shard_relative_path(relative_path: &str) -> Result<()> {
-    if relative_path.trim().is_empty() {
-        return Err(anyhow::anyhow!(
-            "federated lexical shard path must not be empty"
-        ));
-    }
-
-    let path = Path::new(relative_path);
-    let mut components = path.components();
-    match components.next() {
-        Some(std::path::Component::Normal(component))
-            if component == std::ffi::OsStr::new("shards") => {}
-        _ => {
-            return Err(anyhow::anyhow!(
-                "federated lexical shard path must stay under shards/: {}",
-                relative_path
-            ));
-        }
-    }
-
-    let mut has_child = false;
-    for component in components {
-        match component {
-            std::path::Component::Normal(_) => has_child = true,
-            _ => {
-                return Err(anyhow::anyhow!(
-                    "federated lexical shard path must be a clean relative path: {}",
-                    relative_path
-                ));
-            }
-        }
-    }
-
-    if !has_child {
-        return Err(anyhow::anyhow!(
-            "federated lexical shard path must name a shard directory under shards/: {}",
-            relative_path
-        ));
-    }
-
-    Ok(())
-}
-
-fn validate_federated_shard_meta_fingerprint(fingerprint: &str) -> Result<()> {
-    if fingerprint.len() != 64 || !fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(anyhow::anyhow!(
-            "federated lexical shard meta fingerprint must be a 64-character hex BLAKE3 digest"
-        ));
-    }
-    Ok(())
-}
-
-fn federated_search_manifest_summary(
-    index_path: &Path,
-    manifest: &FederatedSearchManifest,
-) -> Result<SearchableIndexSummary> {
-    let mut docs = 0usize;
-    let mut segments = 0usize;
-    for shard in &manifest.shards {
-        docs = docs.checked_add(shard.docs).with_context(|| {
-            format!(
-                "federated search manifest doc count overflows platform usize: {}",
-                index_path.display()
-            )
-        })?;
-        segments = segments.checked_add(shard.segments).with_context(|| {
-            format!(
-                "federated search manifest segment count overflows platform usize: {}",
-                index_path.display()
-            )
-        })?;
-    }
-    Ok(SearchableIndexSummary { docs, segments })
-}
-
-fn validate_federated_search_manifest(
-    index_path: &Path,
-    manifest: &FederatedSearchManifest,
-    verify_shard_fingerprints: bool,
-) -> Result<()> {
-    if manifest.version != FEDERATED_SEARCH_MANIFEST_VERSION {
-        return Err(anyhow::anyhow!(
-            "unsupported federated search manifest version: expected {}, got {}",
-            FEDERATED_SEARCH_MANIFEST_VERSION,
-            manifest.version
-        ));
-    }
-    if manifest.kind != FEDERATED_SEARCH_MANIFEST_KIND {
-        return Err(anyhow::anyhow!(
-            "unexpected federated search manifest kind: expected {}, got {}",
-            FEDERATED_SEARCH_MANIFEST_KIND,
-            manifest.kind
-        ));
-    }
-    if manifest.schema_hash != CASS_SCHEMA_HASH {
-        return Err(anyhow::anyhow!(
-            "federated search manifest schema mismatch: expected {}, got {}",
-            CASS_SCHEMA_HASH,
-            manifest.schema_hash
-        ));
-    }
-    if manifest.shards.is_empty() {
-        return Err(anyhow::anyhow!(
-            "federated search manifest must contain at least one shard"
-        ));
-    }
-
-    let mut seen_relative_paths = BTreeSet::new();
-    for shard in &manifest.shards {
-        validate_federated_shard_relative_path(&shard.relative_path)?;
-        validate_federated_shard_meta_fingerprint(&shard.meta_fingerprint)?;
-        if !seen_relative_paths.insert(shard.relative_path.as_str()) {
-            return Err(anyhow::anyhow!(
-                "federated search manifest contains duplicate shard path: {}",
-                shard.relative_path
-            ));
-        }
-
-        if verify_shard_fingerprints {
-            let shard_path = index_path.join(&shard.relative_path);
-            let actual = meta_fingerprint_for_existing_index_dir(&shard_path)?;
-            if actual != shard.meta_fingerprint {
-                return Err(anyhow::anyhow!(
-                    "federated lexical shard fingerprint mismatch for {}: expected {}, got {}",
-                    shard_path.display(),
-                    shard.meta_fingerprint,
-                    actual
-                ));
-            }
-        }
-    }
-
-    federated_search_manifest_summary(index_path, manifest)?;
-    Ok(())
 }
 
 fn federated_evidence_chunk_role(relative_path: &str) -> EvidenceBundleChunkRole {
@@ -271,39 +78,6 @@ fn standard_lexical_evidence_chunk_role(relative_path: &str) -> EvidenceBundleCh
     } else {
         EvidenceBundleChunkRole::LexicalShard
     }
-}
-
-pub(super) fn current_schema_hash_file_matches(index_path: &Path) -> Result<()> {
-    let schema_hash_path = index_path.join("schema_hash.json");
-    let content = fs::read_to_string(&schema_hash_path).with_context(|| {
-        format!(
-            "reading cass schema hash metadata for lexical artifact {}",
-            schema_hash_path.display()
-        )
-    })?;
-    let value: serde_json::Value = serde_json::from_str(&content).with_context(|| {
-        format!(
-            "parsing cass schema hash metadata for lexical artifact {}",
-            schema_hash_path.display()
-        )
-    })?;
-    let stored_hash = value
-        .get("schema_hash")
-        .and_then(|value| value.as_str())
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "lexical artifact schema hash metadata is missing schema_hash: {}",
-                schema_hash_path.display()
-            )
-        })?;
-    if stored_hash != CASS_SCHEMA_HASH {
-        return Err(anyhow::anyhow!(
-            "lexical artifact schema mismatch: expected {}, got {}",
-            CASS_SCHEMA_HASH,
-            stored_hash
-        ));
-    }
-    Ok(())
 }
 
 fn relative_artifact_path_string(relative_path: &Path) -> Result<String> {
@@ -470,45 +244,12 @@ pub fn write_lexical_search_evidence_bundle_manifest(index_path: &Path) -> Resul
     manifest.save(index_path)
 }
 
-pub(super) fn load_federated_search_manifest_internal(
-    index_path: &Path,
-) -> Result<Option<FederatedSearchManifest>> {
-    let manifest_path = federated_search_manifest_path(index_path);
-    match fs::read(&manifest_path) {
-        Ok(bytes) => {
-            let manifest =
-                serde_json::from_slice::<FederatedSearchManifest>(&bytes).with_context(|| {
-                    format!(
-                        "parsing federated search manifest {}",
-                        manifest_path.display()
-                    )
-                })?;
-            validate_federated_search_manifest(index_path, &manifest, false).with_context(
-                || {
-                    format!(
-                        "validating federated search manifest {}",
-                        manifest_path.display()
-                    )
-                },
-            )?;
-            Ok(Some(manifest))
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err).with_context(|| {
-            format!(
-                "reading federated search manifest {}",
-                manifest_path.display()
-            )
-        }),
-    }
-}
-
 pub fn searchable_index_exists(index_path: &Path) -> bool {
     // A Quill index announces itself with its MANIFEST; `meta.json` is
     // the Tantivy-era marker and is still accepted so a not-yet-migrated
     // directory is recognized as an index (and therefore rebuilt) rather than
     // being mistaken for an empty one.
-    crate::search::quill_bridge::published_manifest_path(index_path).is_some()
+    crate::quill_bridge::published_manifest_path(index_path).is_some()
         || index_path.join("meta.json").exists()
         || federated_search_manifest_path(index_path).exists()
 }
@@ -518,8 +259,8 @@ pub fn searchable_index_exists(index_path: &Path) -> bool {
 /// after the strict read-only contract check has already succeeded.
 pub struct OpenedLexicalIndex {
     pub path: PathBuf,
-    pub reader: Option<(frankensearch::quill::QuillSearchIndex, Fields)>,
-    pub federated_readers: Option<Vec<(frankensearch::quill::QuillSearchIndex, Fields)>>,
+    pub reader: Option<(frankensearch_quill::QuillSearchIndex, Fields)>,
+    pub federated_readers: Option<Vec<(frankensearch_quill::QuillSearchIndex, Fields)>>,
 }
 
 impl std::fmt::Debug for OpenedLexicalIndex {
@@ -577,14 +318,14 @@ pub fn open_validated_lexical_index(index_path: &Path) -> Result<OpenedLexicalIn
     // current engine?", and a Tantivy `meta.json` is not: Quill cannot read
     // those segments. Accepting it here would report a contract-valid index
     // that no reader can open.
-    if crate::search::quill_bridge::published_manifest_path(index_path).is_none() {
+    if crate::quill_bridge::published_manifest_path(index_path).is_none() {
         return Err(anyhow::anyhow!(
             "standard lexical index metadata is missing in {}",
             index_path.display()
         ));
     }
     current_schema_hash_file_matches(index_path)?;
-    let reader = crate::search::quill_bridge::open_cass_reader(index_path).with_context(|| {
+    let reader = crate::quill_bridge::open_cass_reader(index_path).with_context(|| {
         format!(
             "opening standard lexical index reader {}",
             index_path.display()
@@ -600,7 +341,7 @@ pub fn open_validated_lexical_index(index_path: &Path) -> Result<OpenedLexicalIn
 pub fn searchable_index_modified_time(index_path: &Path) -> Option<SystemTime> {
     // Prefer the active engine's publication authority. The remaining paths
     // support legacy Tantivy generations and federated lexical bundles.
-    if let Some(manifest) = crate::search::quill_bridge::published_manifest_path(index_path) {
+    if let Some(manifest) = crate::quill_bridge::published_manifest_path(index_path) {
         return fs::metadata(manifest).and_then(|m| m.modified()).ok();
     }
 
@@ -621,7 +362,7 @@ pub fn searchable_index_fingerprint(index_path: &Path) -> Result<Option<String>>
     // directory, and returning None for a live Quill index silently broke the
     // daemon's served-generation tracking and the rebuild checkpoint's meta
     // fingerprint (both treat None as "no published index").
-    if let Some(manifest) = crate::search::quill_bridge::published_manifest_path(index_path) {
+    if let Some(manifest) = crate::quill_bridge::published_manifest_path(index_path) {
         return fs::read(&manifest)
             .map(|bytes| Some(blake3::hash(&bytes).to_hex().to_string()))
             .with_context(|| format!("reading Quill index manifest {}", manifest.display()));
@@ -653,13 +394,8 @@ pub fn searchable_index_summary(index_path: &Path) -> Result<Option<SearchableIn
     if let Some(manifest) = load_federated_search_manifest_internal(index_path)? {
         return federated_search_manifest_summary(index_path, &manifest).map(Some);
     }
-
-    // A Quill index reports its own doc and segment counts; the Tantivy-era
-    // `meta.json` read below remains for a not-yet-migrated directory so a
-    // pre-flip index still summarizes (and therefore still rebuilds) instead of
-    // reading as "no index".
-    if crate::search::quill_bridge::published_manifest_path(index_path).is_some() {
-        let reader = crate::search::quill_bridge::open_cass_reader(index_path)?;
+    if let Some(_manifest) = crate::quill_bridge::published_manifest_path(index_path) {
+        let reader = crate::quill_bridge::open_cass_reader(index_path)?;
         return Ok(Some(SearchableIndexSummary {
             docs: usize::try_from(reader.doc_count()?).unwrap_or(usize::MAX),
             segments: reader.segment_count()?,
@@ -675,6 +411,11 @@ pub fn searchable_index_summary(index_path: &Path) -> Result<Option<SearchableIn
         return Ok(Some(summary));
     }
 
+    legacy_searchable_index_summary(index_path).map(Some)
+}
+
+#[cfg(feature = "legacy-tantivy")]
+fn legacy_searchable_index_summary(index_path: &Path) -> Result<SearchableIndexSummary> {
     let mut index = Index::open_in_dir(index_path).with_context(|| {
         format!(
             "opening searchable Tantivy index directory for summary: {}",
@@ -685,13 +426,21 @@ pub fn searchable_index_summary(index_path: &Path) -> Result<Option<SearchableIn
     let segment_metas = index
         .searchable_segment_metas()
         .context("reading searchable segment metadata for Tantivy summary")?;
-    Ok(Some(SearchableIndexSummary {
+    Ok(SearchableIndexSummary {
         docs: segment_metas
             .iter()
             .map(|segment| segment.num_docs() as usize)
             .sum(),
         segments: segment_metas.len(),
-    }))
+    })
+}
+
+#[cfg(not(feature = "legacy-tantivy"))]
+fn legacy_searchable_index_summary(index_path: &Path) -> Result<SearchableIndexSummary> {
+    anyhow::bail!(
+        "reading the legacy Tantivy index at {} requires the legacy-tantivy profile",
+        index_path.display()
+    )
 }
 
 /// Live-document count of a searchable lexical generation from manifest
@@ -711,7 +460,7 @@ pub struct SearchableLiveDocs {
     pub live_docs: u64,
     /// The worst MANIFEST slot any shard was read from (mknmt): a federated
     /// bundle serves an older generation as soon as one shard does.
-    pub manifest_source: crate::search::quill_bridge::QuillManifestSource,
+    pub manifest_source: quill_bridge::QuillManifestSource,
 }
 
 /// [`searchable_index_live_doc_count`] together with the MANIFEST slot it was
@@ -721,10 +470,10 @@ pub fn searchable_index_live_docs(index_path: &Path) -> Option<SearchableLiveDoc
     if let Ok(Some(manifest)) = load_federated_search_manifest_internal(index_path) {
         let mut total = SearchableLiveDocs {
             live_docs: 0,
-            manifest_source: crate::search::quill_bridge::QuillManifestSource::Current,
+            manifest_source: quill_bridge::QuillManifestSource::Current,
         };
         for shard in &manifest.shards {
-            let shard_live = crate::search::quill_bridge::manifest_live_doc_count(
+            let shard_live = quill_bridge::manifest_live_doc_count(
                 &index_path.join(&shard.relative_path),
             )?;
             total.live_docs = total.live_docs.saturating_add(shard_live.live_docs);
@@ -732,7 +481,7 @@ pub fn searchable_index_live_docs(index_path: &Path) -> Option<SearchableLiveDoc
         }
         return Some(total);
     }
-    crate::search::quill_bridge::manifest_live_doc_count(index_path).map(|live| {
+    quill_bridge::manifest_live_doc_count(index_path).map(|live| {
         SearchableLiveDocs {
             live_docs: live.live_docs,
             manifest_source: live.source,
@@ -783,37 +532,7 @@ pub(super) fn searchable_index_summary_from_tantivy_meta(
     }))
 }
 
-/// Open one reader per federated shard.
-///
-/// `reload_policy` is retained for caller shape but has no Quill equivalent: a
-/// Quill reader is bound to the snapshot it opened, so freshness comes from
-/// reopening rather than from a watch policy.
-pub fn open_federated_search_readers(
-    index_path: &Path,
-) -> Result<Option<Vec<(frankensearch::quill::QuillSearchIndex, Fields)>>> {
-    let Some(manifest) = load_federated_search_manifest_internal(index_path)? else {
-        return Ok(None);
-    };
-    validate_federated_search_manifest(index_path, &manifest, true)?;
-
-    let readers = manifest
-        .shards
-        .into_iter()
-        .map(|shard| {
-            let shard_path = index_path.join(&shard.relative_path);
-            crate::search::quill_bridge::open_cass_reader(&shard_path)
-                .map(|reader| (reader, cass_field_handles()))
-                .with_context(|| {
-                    format!(
-                        "opening federated lexical shard reader {}",
-                        shard_path.display()
-                    )
-                })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Some(readers))
-}
-
+#[cfg(feature = "legacy-tantivy")]
 pub(super) fn materialize_federated_search_bundle_for_write(index_path: &Path) -> Result<()> {
     let Some(manifest) = load_federated_search_manifest_internal(index_path)? else {
         return Ok(());
@@ -898,6 +617,17 @@ pub(super) fn materialize_federated_search_bundle_for_write(index_path: &Path) -
     Ok(())
 }
 
+#[cfg(not(feature = "legacy-tantivy"))]
+pub(super) fn materialize_federated_search_bundle_for_write(index_path: &Path) -> Result<()> {
+    anyhow::ensure!(
+        load_federated_search_manifest_internal(index_path)?.is_none(),
+        "materializing a federated bundle at {} requires the legacy-tantivy profile",
+        index_path.display()
+    );
+    Ok(())
+}
+
+#[cfg(any(test, feature = "legacy-tantivy"))]
 pub(super) fn ensure_replaceable_federated_materialization_root(index_path: &Path) -> Result<bool> {
     match fs::symlink_metadata(index_path) {
         Ok(metadata) => {
@@ -924,6 +654,35 @@ pub(super) fn ensure_replaceable_federated_materialization_root(index_path: &Pat
             )
         }),
     }
+}
+
+pub(super) fn ensure_empty_merge_output_directory(output_path: &Path) -> Result<()> {
+    match fs::metadata(output_path) {
+        Ok(metadata) => {
+            anyhow::ensure!(
+                metadata.is_dir(),
+                "merged index output path is not a directory: {}",
+                output_path.display()
+            );
+            let mut entries = fs::read_dir(output_path).with_context(|| {
+                format!("reading merged index output directory {}", output_path.display())
+            })?;
+            anyhow::ensure!(
+                entries.next().transpose()?.is_none(),
+                "merged index output directory must be empty before merge: {}",
+                output_path.display()
+            );
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(output_path).with_context(|| {
+                format!("creating merged index output directory {}", output_path.display())
+            })?;
+        }
+        Err(error) => return Err(error).with_context(|| {
+            format!("checking merged index output directory {}", output_path.display())
+        }),
+    }
+    Ok(())
 }
 
 pub fn publish_federated_searchable_index_directories<P: AsRef<Path>>(

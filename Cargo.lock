@@ -590,6 +590,7 @@ dependencies = [
  "cass-codex-format",
  "cass-env-test-support",
  "cass-model",
+ "cass-normalized-bridge",
  "cass-provenance",
  "cass-runtime-support",
  "cass-source-policy",
@@ -707,6 +708,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "cass-connectors",
+ "cass-lexical",
  "cass-model",
  "cass-normalized-bridge",
  "cass-search",
@@ -745,6 +747,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "cass-lexical"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "asupersync",
+ "blake3",
+ "cass-env-test-support",
+ "cass-model",
+ "cass-normalized-bridge",
+ "cass-runtime-support",
+ "cass-storage",
+ "cass-viewer-extensions",
+ "dotenvy",
+ "franken-agent-sqlite",
+ "franken-agent-types",
+ "frankensearch",
+ "frankensearch-quill",
+ "fs2",
+ "libc",
+ "rand 0.10.3",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+ "walkdir",
+]
+
+[[package]]
 name = "cass-model"
 version = "0.11.0"
 dependencies = [
@@ -775,6 +807,7 @@ version = "0.11.0"
 dependencies = [
  "cass-model",
  "franken-agent-types",
+ "rayon",
  "serde_json",
 ]
 
@@ -845,10 +878,11 @@ dependencies = [
  "asupersync",
  "blake3",
  "cass-codex-format",
- "cass-connectors",
  "cass-env-test-support",
+ "cass-lexical",
  "cass-model",
  "cass-normalized-bridge",
+ "cass-provenance",
  "cass-runtime-support",
  "cass-storage",
  "cass-viewer-extensions",
@@ -959,9 +993,8 @@ version = "0.11.0"
 dependencies = [
  "anyhow",
  "blake3",
- "cass-connectors",
+ "cass-lexical",
  "cass-model",
- "cass-search",
  "cass-storage",
  "cass-viewer-extensions",
  "clap",
@@ -2257,7 +2290,7 @@ dependencies = [
 [[package]]
 name = "frankensearch"
 version = "0.7.1"
-source = "git+https://github.com/vladmlch/frankensearch?rev=859df7a26d2253970c1a260ddafbbfbf750a238f#859df7a26d2253970c1a260ddafbbfbf750a238f"
+source = "git+https://github.com/vladmlch/frankensearch?rev=dd6edfb7fe764703ec2874cf8502d42b7d72fc49#dd6edfb7fe764703ec2874cf8502d42b7d72fc49"
 dependencies = [
  "asupersync",
  "frankensearch-core",
@@ -2276,7 +2309,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-core"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=859df7a26d2253970c1a260ddafbbfbf750a238f#859df7a26d2253970c1a260ddafbbfbf750a238f"
+source = "git+https://github.com/vladmlch/frankensearch?rev=dd6edfb7fe764703ec2874cf8502d42b7d72fc49#dd6edfb7fe764703ec2874cf8502d42b7d72fc49"
 dependencies = [
  "asupersync",
  "compact_str 0.10.0",
@@ -2292,7 +2325,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-embed"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=859df7a26d2253970c1a260ddafbbfbf750a238f#859df7a26d2253970c1a260ddafbbfbf750a238f"
+source = "git+https://github.com/vladmlch/frankensearch?rev=dd6edfb7fe764703ec2874cf8502d42b7d72fc49#dd6edfb7fe764703ec2874cf8502d42b7d72fc49"
 dependencies = [
  "asupersync",
  "frankensearch-core",
@@ -2307,7 +2340,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-fusion"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=859df7a26d2253970c1a260ddafbbfbf750a238f#859df7a26d2253970c1a260ddafbbfbf750a238f"
+source = "git+https://github.com/vladmlch/frankensearch?rev=dd6edfb7fe764703ec2874cf8502d42b7d72fc49#dd6edfb7fe764703ec2874cf8502d42b7d72fc49"
 dependencies = [
  "ahash",
  "asupersync",
@@ -2327,7 +2360,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-index"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=859df7a26d2253970c1a260ddafbbfbf750a238f#859df7a26d2253970c1a260ddafbbfbf750a238f"
+source = "git+https://github.com/vladmlch/frankensearch?rev=dd6edfb7fe764703ec2874cf8502d42b7d72fc49#dd6edfb7fe764703ec2874cf8502d42b7d72fc49"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2354,7 +2387,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-lexical"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=859df7a26d2253970c1a260ddafbbfbf750a238f#859df7a26d2253970c1a260ddafbbfbf750a238f"
+source = "git+https://github.com/vladmlch/frankensearch?rev=dd6edfb7fe764703ec2874cf8502d42b7d72fc49#dd6edfb7fe764703ec2874cf8502d42b7d72fc49"
 dependencies = [
  "asupersync",
  "frankensearch-core",
@@ -2368,7 +2401,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-mmap"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=859df7a26d2253970c1a260ddafbbfbf750a238f#859df7a26d2253970c1a260ddafbbfbf750a238f"
+source = "git+https://github.com/vladmlch/frankensearch?rev=dd6edfb7fe764703ec2874cf8502d42b7d72fc49#dd6edfb7fe764703ec2874cf8502d42b7d72fc49"
 dependencies = [
  "libc",
  "memmap2",
@@ -2377,7 +2410,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-quill"
 version = "0.4.1"
-source = "git+https://github.com/vladmlch/frankensearch?rev=859df7a26d2253970c1a260ddafbbfbf750a238f#859df7a26d2253970c1a260ddafbbfbf750a238f"
+source = "git+https://github.com/vladmlch/frankensearch?rev=dd6edfb7fe764703ec2874cf8502d42b7d72fc49#dd6edfb7fe764703ec2874cf8502d42b7d72fc49"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2404,7 +2437,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-rerank"
 version = "0.5.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=859df7a26d2253970c1a260ddafbbfbf750a238f#859df7a26d2253970c1a260ddafbbfbf750a238f"
+source = "git+https://github.com/vladmlch/frankensearch?rev=dd6edfb7fe764703ec2874cf8502d42b7d72fc49#dd6edfb7fe764703ec2874cf8502d42b7d72fc49"
 dependencies = [
  "asupersync",
  "bytemuck",

@@ -88,7 +88,7 @@ fn segments_after_single_document_commits(commits: usize, tier_fanout: usize) ->
 /// on its top tier; CASS's capped planners are the only merge authority.
 #[test]
 fn cass_commits_never_run_the_engine_tier_merge() {
-    let fanout = frankensearch::quill::config::DEFAULT_TIER_FANOUT;
+    let fanout = frankensearch_quill::config::DEFAULT_TIER_FANOUT;
     let commits = fanout + 1;
     let (engine_segments, engine_docs) = segments_after_single_document_commits(commits, fanout);
     assert!(
@@ -431,11 +431,11 @@ fn lexical_round_trip_restores_full_and_restricted_callers() {
             assert_eq!(nested, 1);
             assert_caller();
             let reader = index.reader().expect("published reader");
-            let parser = frankensearch::quill::query::CassQueryParser::new(CASS_SEMANTIC_SCHEMA)
+            let parser = frankensearch_quill::query::CassQueryParser::new(CASS_SEMANTIC_SCHEMA)
                 .expect("CASS query parser");
             let parsed = parser.parse(
                 "migration",
-                &frankensearch::quill::query::CassQueryFilters::default(),
+                &frankensearch_quill::query::CassQueryFilters::default(),
             );
             let page = search_paginated(&reader, &parsed.query, 10, 0, true)
                 .expect("query published document");
@@ -517,7 +517,7 @@ fn upsert_refs_converge_where_add_refuses_duplicates() {
     assert!(
         duplicate.as_ref().is_err_and(|error| {
             error
-                .downcast_ref::<frankensearch::quill::QuillIndexError>()
+                .downcast_ref::<frankensearch_quill::QuillIndexError>()
                 .is_some()
         }),
         "ingest errors must retain the typed engine cause: {duplicate:?}"
@@ -668,12 +668,12 @@ fn gh518_two_word_query_fuel_is_linear_in_segment_count() {
         })
         .expect("open reader")
     };
-    let parser = frankensearch::quill::query::CassQueryParser::new(CASS_SEMANTIC_SCHEMA)
+    let parser = frankensearch_quill::query::CassQueryParser::new(CASS_SEMANTIC_SCHEMA)
         .expect("CASS query parser");
     let query = parser
         .parse(
             "git fixture",
-            &frankensearch::quill::query::CassQueryFilters::default(),
+            &frankensearch_quill::query::CassQueryFilters::default(),
         )
         .query;
 
@@ -706,8 +706,8 @@ fn query_fuel_exhaustion_is_recognised_through_the_cause_chain() {
 /// cancellation, and reader faults must stay outside the class.
 #[test]
 fn cursor_invariant_failure_is_recognised_from_the_engine_display() {
-    use frankensearch::quill::QuillIndexError;
-    use frankensearch::quill::argus::ArgusError;
+    use frankensearch_quill::QuillIndexError;
+    use frankensearch_quill::argus::ArgusError;
 
     let engine_error = |error: ArgusError| {
         anyhow!(
@@ -884,7 +884,7 @@ fn quill_directory_footprint_splits_manifest_referenced_bytes_from_retired_input
 
     // The live figure is exactly what the MANIFEST references plus the
     // non-segment bookkeeping files.
-    let manifest = frankensearch::quill::load_manifest_pair(directory.path())
+    let manifest = frankensearch_quill::load_manifest_pair(directory.path())
         .expect("load manifest")
         .manifest;
     let referenced: u64 = manifest

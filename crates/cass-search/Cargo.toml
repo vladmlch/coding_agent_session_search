@@ -11,12 +11,15 @@ test = true
 
 [features]
 default = []
-test-support = []
+legacy-tantivy = ["cass-lexical/legacy-tantivy", "frankensearch/cass-compat"]
+test-support = ["cass-lexical/test-support"]
 cass-layer-b-conformance = []
+answer-pack = ["dep:toon"]
 
 [dependencies]
+cass-lexical = { workspace = true, features = ["index-writer"] }
 cass-model.workspace = true
-cass-connectors.workspace = true
+cass-provenance.workspace = true
 cass-storage.workspace = true
 cass-viewer-extensions.workspace = true
 anyhow.workspace = true
@@ -52,16 +55,16 @@ serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-toon.workspace = true
+toon = { workspace = true, optional = true }
 tracing.workspace = true
 unicode-normalization.workspace = true
 walkdir.workspace = true
 xxhash-rust.workspace = true
 
 [dev-dependencies]
+cass-lexical = { workspace = true, features = ["test-support"] }
 # Internal context constructors are available only to cass-search test targets.
 asupersync = { workspace = true, features = ["test-internals"] }
-cass-connectors = { workspace = true, features = ["test-support"] }
 cass-env-test-support.workspace = true
 cass-storage = { workspace = true, features = ["test-support"] }
 cass-viewer-extensions = { workspace = true, features = ["test-support"] }

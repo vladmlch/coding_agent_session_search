@@ -17,6 +17,7 @@ cass-source-policy.workspace = true
 cass-env-test-support = { workspace = true, optional = true }
 cass-runtime-support.workspace = true
 cass-codex-format.workspace = true
+cass-normalized-bridge.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 chrono.workspace = true

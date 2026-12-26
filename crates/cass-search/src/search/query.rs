@@ -9,7 +9,7 @@ pub(in crate::search::query) use frankensearch::index::{
     VectorIndex as FsVectorIndex,
 };
 #[cfg(test)]
-pub(in crate::search::query) use frankensearch::lexical_tantivy::{
+pub(in crate::search::query) use cass_lexical::query_syntax::{
     CassQueryToken as FsCassQueryToken, CassWildcardPattern as FsCassWildcardPattern,
     cass_has_boolean_operators as fs_cass_has_boolean_operators,
     cass_parse_boolean_query as fs_cass_parse_boolean_query,

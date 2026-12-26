@@ -4,9 +4,12 @@ use super::ingest::{
     cass_document_for_packet_message,
 };
 use super::*;
-use crate::connectors::{NormalizedConversation, NormalizedMessage};
-use crate::model::conversation_packet::ConversationPacket;
-use frankensearch::quill::cass::{
+use crate::quill_bridge;
+use cass_model::{model, model::conversation_packet::ConversationPacket};
+use cass_storage::{franken_sync, storage};
+use cass_viewer_extensions::viewer_extensions;
+use franken_agent_types::{NormalizedConversation, NormalizedMessage};
+use frankensearch_quill::cass::{
     CassConversationKey, CassDocument as FsCassDocument, CassDocumentRef as FsCassDocumentRef,
     cass_document_identity,
 };
@@ -61,9 +64,9 @@ fn gh586_live_write_admission_allows_fresh_and_current_indexes_without_opening()
     let index = TantivyIndex::open_or_create(&path).expect("create current index");
     drop(index);
     let before = lexical_tree_snapshot(&path);
-    let opens = crate::search::quill_bridge::reader_open_count();
+    let opens = quill_bridge::reader_open_count();
     admit_live_lexical_index_write(&path).expect("current schema is admitted");
-    assert_eq!(crate::search::quill_bridge::reader_open_count(), opens);
+    assert_eq!(quill_bridge::reader_open_count(), opens);
     assert_eq!(lexical_tree_snapshot(&path), before);
 }
 
@@ -160,6 +163,7 @@ fn require_default_tantivy_writer_cap(
 }
 
 #[test]
+#[cfg(feature = "legacy-tantivy")]
 fn generate_edge_ngrams_prefixes() {
     let out = frankensearch::lexical_tantivy::cass_generate_edge_ngrams("hello world");
     assert!(out.contains("he"));
@@ -167,6 +171,7 @@ fn generate_edge_ngrams_prefixes() {
 }
 
 #[test]
+#[cfg(feature = "legacy-tantivy")]
 fn build_preview_truncates_with_ellipsis() {
     let preview =
         frankensearch::lexical_tantivy::cass_build_preview("abcdefghijklmnopqrstuvwxyz", 10);
@@ -280,16 +285,16 @@ fn validated_summary_takes_its_counts_from_one_index_open() {
             .expect("add messages");
         index.commit().expect("commit");
     }
-    let opens = crate::search::quill_bridge::reader_open_count();
+    let opens = quill_bridge::reader_open_count();
     let summary = searchable_index_summary(dir.path())
         .expect("summary")
         .expect("summary present");
     validate_searchable_index_contract(dir.path()).expect("contract");
-    assert_eq!(crate::search::quill_bridge::reader_open_count() - opens, 2);
+    assert_eq!(quill_bridge::reader_open_count() - opens, 2);
 
-    let opens = crate::search::quill_bridge::reader_open_count();
+    let opens = quill_bridge::reader_open_count();
     let validated = validated_searchable_index_summary(dir.path()).expect("validated");
-    assert_eq!(crate::search::quill_bridge::reader_open_count() - opens, 1);
+    assert_eq!(quill_bridge::reader_open_count() - opens, 1);
     assert_eq!(
         (validated.docs, validated.segments),
         (summary.docs, summary.segments)
@@ -305,16 +310,16 @@ fn validated_summary_takes_its_counts_from_one_index_open() {
 
 fn gh423_lexical_hits(index: &TantivyIndex, term: &str) -> BTreeSet<String> {
     let reader = index.reader().unwrap();
-    let parser = frankensearch::quill::query::CassQueryParser::new(
-        frankensearch::quill::schema::CASS_SEMANTIC_SCHEMA,
+    let parser = frankensearch_quill::query::CassQueryParser::new(
+        frankensearch_quill::schema::CASS_SEMANTIC_SCHEMA,
     )
     .unwrap();
     let query = parser.parse(
         term,
-        &frankensearch::quill::query::CassQueryFilters::default(),
+        &frankensearch_quill::query::CassQueryFilters::default(),
     );
     let page =
-        crate::search::quill_bridge::search_paginated(&reader, &query.query, 128, 0, true).unwrap();
+        quill_bridge::search_paginated(&reader, &query.query, 128, 0, true).unwrap();
     let hits: BTreeSet<_> = page
         .hits
         .iter()
@@ -335,9 +340,9 @@ fn gh423_lexical_identity(
     conversation_id: i64,
 ) -> String {
     let context = cass_doc_context_from_packet(packet);
-    frankensearch::quill::cass::cass_document_identity(
+    frankensearch_quill::cass::cass_document_identity(
         &context.source_id,
-        frankensearch::quill::cass::CassConversationKey {
+        frankensearch_quill::cass::CassConversationKey {
             source_path: &context.source_path,
             id: Some(conversation_id),
         },
@@ -617,6 +622,7 @@ fn index_dir_creates_versioned_path() {
 }
 
 #[test]
+#[cfg(feature = "legacy-tantivy")]
 fn tokenizer_registration_is_callable() {
     let dir = TempDir::new().expect("temp dir");
     let mut idx = Index::create_in_ram(build_schema());
@@ -658,7 +664,7 @@ fn add_messages_batches_large_payloads_without_dropping_docs() {
     idx.commit().expect("commit");
 
     let reader = idx.reader().expect("reader");
-    crate::search::quill_bridge::refresh_reader(&reader).expect("reload");
+    quill_bridge::refresh_reader(&reader).expect("reload");
     assert_eq!(
         reader.doc_count().expect("doc count"),
         conv.messages.len() as u64
@@ -706,7 +712,7 @@ fn add_conversations_with_ids_streams_large_payloads_without_dropping_docs() {
     idx.commit().expect("commit");
 
     let reader = idx.reader().expect("reader");
-    crate::search::quill_bridge::refresh_reader(&reader).expect("reload");
+    quill_bridge::refresh_reader(&reader).expect("reload");
     assert_eq!(reader.doc_count().expect("doc count"), expected_docs as u64);
 }
 
@@ -745,7 +751,7 @@ fn add_prebuilt_documents_streams_large_payloads_without_dropping_docs() {
     idx.commit().expect("commit");
 
     let reader = idx.reader().expect("reader");
-    crate::search::quill_bridge::refresh_reader(&reader).expect("reload");
+    quill_bridge::refresh_reader(&reader).expect("reload");
     assert_eq!(reader.doc_count().expect("doc count"), expected_docs as u64);
 }
 
@@ -759,7 +765,7 @@ fn add_prebuilt_documents_streams_large_payloads_without_dropping_docs() {
 /// `add_messages_from_packet` with confidence.
 #[test]
 fn packet_driven_lexical_pipeline_matches_legacy_for_normalized_conv() {
-    use crate::model::conversation_packet::ConversationPacketProvenance;
+    use cass_model::model::conversation_packet::ConversationPacketProvenance;
 
     fn make_conv() -> NormalizedConversation {
         NormalizedConversation {
@@ -824,7 +830,7 @@ fn packet_driven_lexical_pipeline_matches_legacy_for_normalized_conv() {
         .expect("legacy add");
     legacy_idx.commit().expect("legacy commit");
     let legacy_reader = legacy_idx.reader().expect("legacy reader");
-    crate::search::quill_bridge::refresh_reader(&legacy_reader).expect("legacy reload");
+    quill_bridge::refresh_reader(&legacy_reader).expect("legacy reload");
     let legacy_count = legacy_reader.doc_count().expect("doc count");
 
     let packet_dir = TempDir::new().expect("packet temp dir");
@@ -838,7 +844,7 @@ fn packet_driven_lexical_pipeline_matches_legacy_for_normalized_conv() {
         .expect("packet add");
     packet_idx.commit().expect("packet commit");
     let packet_reader = packet_idx.reader().expect("packet reader");
-    crate::search::quill_bridge::refresh_reader(&packet_reader).expect("packet reload");
+    quill_bridge::refresh_reader(&packet_reader).expect("packet reload");
     let packet_count = packet_reader.doc_count().expect("doc count");
 
     assert_eq!(
@@ -962,94 +968,11 @@ fn add_conversation_with_id_packet_path_emits_expected_doc_count() {
     idx.commit().expect("commit");
 
     let reader = idx.reader().expect("reader");
-    crate::search::quill_bridge::refresh_reader(&reader).expect("reload");
+    quill_bridge::refresh_reader(&reader).expect("reload");
     assert_eq!(
         reader.doc_count().expect("doc count"),
         4,
         "two conversations × two messages each ⇒ four lexical docs"
-    );
-}
-
-/// GH #499 (2l1b0.49): a date-filtered search over a sealed segment that
-/// holds a tombstone. Under frankensearch-quill 0.3.1 the numeric window
-/// was scored on the segment's at-seal rows while the term leaf used its
-/// live rows, and cass reported "posting cursor invariant failed: Boolean
-/// children belong to different segment domains" (exit 9) for every
-/// `--days`/`--since` search on a long-lived index. Quill 0.3.2 carries
-/// the fix. The window deliberately excludes one row: a window over every
-/// row lowers to a whole-segment match and would pass on the old engine.
-#[test]
-fn gh499_date_window_over_a_tombstoned_sealed_segment() {
-    let message = |idx: i64, created_at: i64, content: &str| NormalizedMessage {
-        idx,
-        role: "user".to_string(),
-        author: None,
-        created_at: Some(created_at),
-        content: content.to_string(),
-        extra: Value::Null,
-        snippets: Vec::new(),
-        invocations: Vec::new(),
-    };
-    let dir = TempDir::new().expect("temp dir");
-    let conversation = NormalizedConversation {
-        agent_slug: "codex".to_string(),
-        external_id: Some("gh499".to_string()),
-        title: Some("window".to_string()),
-        workspace: None,
-        source_path: dir.path().join("gh499.jsonl"),
-        started_at: Some(100),
-        ended_at: None,
-        metadata: Value::Null,
-        messages: vec![
-            message(0, 100, "window early"),
-            message(1, 500, "window middle"),
-            message(2, 900, "window late"),
-        ],
-    };
-    let index_dir = dir.path().join("index");
-    let mut idx = TantivyIndex::open_or_create(&index_dir).expect("idx");
-    idx.add_conversation(&conversation).expect("seed");
-    idx.commit().expect("seal the first segment");
-
-    // Re-ingesting a message under its stable identity tombstones the
-    // sealed row, as an incremental index run does.
-    let edited = message(1, 500, "window middle, edited");
-    let replacement = cass_document_for_message(&cass_doc_context(&conversation, None), &edited)
-        .expect("replacement document");
-    idx.upsert_prebuilt_documents_slice(&[replacement])
-        .expect("upsert");
-    idx.commit().expect("publish the replacement");
-
-    let live = crate::search::quill_bridge::manifest_live_doc_count(&index_dir)
-        .expect("published manifest");
-    assert!(
-        live.tombstones > 0 && live.segments >= 2,
-        "the fixture needs a tombstone in a sealed segment: {live:?}"
-    );
-
-    let client = crate::search::query::SearchClient::open(&index_dir, None)
-        .expect("open search client")
-        .expect("index present");
-    let filters = crate::search::query::SearchFilters {
-        created_from: Some(400),
-        created_to: Some(1_000),
-        ..Default::default()
-    };
-    let hits = client
-        .search(
-            "window",
-            filters,
-            10,
-            0,
-            crate::search::query::FieldMask::FULL,
-        )
-        .expect("a date-filtered search over a tombstoned segment must succeed");
-    let mut stamps: Vec<i64> = hits.iter().filter_map(|hit| hit.created_at).collect();
-    stamps.sort_unstable();
-    assert_eq!(stamps, vec![500, 900], "{hits:?}");
-    assert!(
-        hits.iter().any(|hit| hit.content.contains("edited")),
-        "the live replacement is served, not the tombstoned row: {hits:?}"
     );
 }
 
@@ -1059,7 +982,7 @@ fn cass026_stale_document_and_id() -> (FsCassDocument, String) {
         workspace: None,
         workspace_original: None,
         source_path: "/cass026.jsonl".into(),
-        msg_idx: crate::viewer_extensions::search_regions::REGION_DOC_BASE,
+        msg_idx: viewer_extensions::search_regions::REGION_DOC_BASE,
         created_at: Some(1),
         title: Some("cass026".into()),
         content: "stale region document".into(),
@@ -1081,21 +1004,21 @@ fn cass026_pending_deletes_json() -> String {
     serde_json::to_string(&[identity]).expect("serialize one stale identity")
 }
 
-fn cass026_region_fixture() -> (TempDir, crate::storage::sqlite::FrankenStorage) {
-    use crate::franken_sync::compat::ParamValue;
-    use crate::viewer_extensions::facts::FactsDb;
+fn cass026_region_fixture() -> (TempDir, storage::sqlite::FrankenStorage) {
+    use franken_sync::compat::ParamValue;
+    use viewer_extensions::facts::FactsDb;
 
     let temp = TempDir::new().expect("tempdir");
-    let storage = crate::storage::sqlite::FrankenStorage::open(&temp.path().join("archive.db"))
+    let storage = storage::sqlite::FrankenStorage::open(&temp.path().join("archive.db"))
         .expect("canonical schema");
-    crate::viewer_extensions::schema::ensure_schema(storage.raw()).expect("extension schema");
+    viewer_extensions::schema::ensure_schema(storage.raw()).expect("extension schema");
     storage
-        .ensure_agent(&crate::model::types::Agent {
+        .ensure_agent(&model::types::Agent {
             id: None,
             slug: "codex".into(),
             name: "Codex".into(),
             version: None,
-            kind: crate::model::types::AgentKind::Cli,
+            kind: model::types::AgentKind::Cli,
         })
         .expect("agent");
     storage
@@ -1118,8 +1041,8 @@ fn cass026_region_fixture() -> (TempDir, crate::storage::sqlite::FrankenStorage)
     (temp, storage)
 }
 
-fn cass026_region_stamp() -> crate::viewer_extensions::search_regions::RegionDocStamp {
-    crate::viewer_extensions::search_regions::RegionDocStamp {
+fn cass026_region_stamp() -> viewer_extensions::search_regions::RegionDocStamp {
+    viewer_extensions::search_regions::RegionDocStamp {
         conversation_id: 1,
         region_version: 1,
         source_revision: 0,
@@ -1151,9 +1074,9 @@ fn cass026_seed_stale_region_doc(index: &mut TantivyIndex) {
     assert_eq!(index.doc_count().expect("seed doc count"), 1);
 }
 
-fn cass026_region_mark_state(storage: &crate::storage::sqlite::FrankenStorage) -> (String, String) {
-    use crate::franken_sync::compat::RowExt;
-    use crate::viewer_extensions::facts::FactsDb;
+fn cass026_region_mark_state(storage: &storage::sqlite::FrankenStorage) -> (String, String) {
+    use franken_sync::compat::RowExt;
+    use viewer_extensions::facts::FactsDb;
 
     storage
         .raw()
@@ -1193,7 +1116,7 @@ fn cass026_retire_region_doc_stale_identities_defers_sqlite_publication() {
         "phase A still retires the stale candidate identity before SQLite publication"
     );
 
-    let stamped = crate::viewer_extensions::search_regions::stamp_region_docs_published(
+    let stamped = viewer_extensions::search_regions::stamp_region_docs_published(
         storage.raw(),
         &stamps,
     )

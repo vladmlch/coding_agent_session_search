@@ -13,181 +13,16 @@ use crate::indexer::semantic::{
     EmbeddingInput, packet_embedding_inputs_from_storage_for_message_ids,
 };
 use cass_connectors::connectors::NormalizedConversation;
-use cass_model::model::conversation_packet::{ConversationPacket, ConversationPacketProvenance};
-use cass_model::model::types::{Conversation, Message};
-use cass_search::search::tantivy::TantivyIndex;
+use cass_model::model::conversation_packet::ConversationPacket;
+pub(super) use cass_lexical::canonical_index::lexical_packet_for_changed_messages;
+#[cfg(test)]
+pub(super) use cass_lexical::canonical_index::{
+    canonical_lexical_conversation, canonical_lexical_packet, replay_canonical_conversation_in_chunks,
+};
+pub(super) use cass_lexical::canonical_index::replay_canonical_conversation_for_rebuild;
+use cass_lexical::index_writer::TantivyIndex;
 use cass_storage::franken_sync::compat::{ConnectionExt, ParamValue, RowExt};
 use cass_storage::storage::sqlite::{FrankenStorage, InsertOutcome};
-
-/// Indexed-text bytes read per step when a whole canonical conversation is
-/// replayed inline, so a conversation with gigabytes of history never has
-/// more than one chunk in memory (bgn6s). Each message is still capped by
-/// `lexical_max_message_content_bytes`, so a chunk exceeds this only when
-/// it holds a single message.
-const CANONICAL_LEXICAL_REPLAY_CHUNK_BYTES: usize = 64 * 1024 * 1024;
-
-/// The canonical conversation a lexical packet is built on, without its
-/// messages. As in a full rebuild, stored metadata and snippets are
-/// omitted: only the origin envelope the lexical sink reads is synthesized
-/// from canonical columns, and the incoming transcript is never cloned.
-pub(super) fn canonical_lexical_conversation(
-    storage: &FrankenStorage,
-    conversation_id: i64,
-) -> Result<Conversation> {
-    let mut canonical = storage.raw().query_row_map(
-        "SELECT COALESCE(a.slug, 'unknown'), c.external_id, c.title, c.source_path,
-                c.started_at, c.ended_at, c.source_id, c.origin_host, w.path
-         FROM conversations c
-         LEFT JOIN agents a ON a.id = c.agent_id
-         LEFT JOIN workspaces w ON w.id = c.workspace_id
-         WHERE c.id = ?1",
-        &[ParamValue::from(conversation_id)],
-        |row| {
-            let raw_source_id: Option<String> = row.get_typed(6)?;
-            let raw_origin_host: Option<String> = row.get_typed(7)?;
-            let source_id = cass_search::search::tantivy::normalized_index_source_id(
-                raw_source_id.as_deref(),
-                None,
-                raw_origin_host.as_deref(),
-            );
-            let origin_host = if source_id == "local" {
-                None
-            } else {
-                cass_search::search::tantivy::normalized_index_origin_host(
-                    raw_origin_host.as_deref(),
-                )
-            };
-            Ok(Conversation {
-                id: Some(conversation_id),
-                agent_slug: row.get_typed(0)?,
-                external_id: row.get_typed(1)?,
-                title: row.get_typed(2)?,
-                source_path: row.get_typed::<String>(3)?.into(),
-                started_at: row.get_typed(4)?,
-                ended_at: row.get_typed(5)?,
-                workspace: row.get_typed::<Option<String>>(8)?.map(Into::into),
-                approx_tokens: None,
-                metadata_json: serde_json::Value::Null,
-                messages: Vec::new(),
-                source_id,
-                origin_host,
-            })
-        },
-    )?;
-    // Use the registered kind, as a full rebuild's source map does. Without
-    // it, a local source named anything but `local` (GH #524's
-    // `full-history-plan`) was replayed as remote and dropped out of
-    // local-only keyword searches.
-    let registered_kind = storage
-        .get_source(&canonical.source_id)?
-        .map(|source| source.kind);
-    let origin_kind = cass_search::search::tantivy::normalized_index_origin_kind(
-        &canonical.source_id,
-        registered_kind
-            .as_ref()
-            .map(cass_connectors::sources::provenance::SourceKind::as_str),
-    );
-    canonical.metadata_json = serde_json::json!({
-        "cass": {
-            "origin": {
-                "source_id": &canonical.source_id,
-                "kind": origin_kind,
-                "host": &canonical.origin_host,
-            }
-        }
-    });
-    Ok(canonical)
-}
-
-pub(super) fn canonical_lexical_packet(
-    conversation: &Conversation,
-    messages: Vec<Message>,
-) -> ConversationPacket {
-    // The envelope canonical_lexical_conversation synthesized already
-    // carries the registered kind.
-    let provenance = ConversationPacketProvenance {
-        source_id: conversation.source_id.clone(),
-        origin_kind: cass_search::search::tantivy::normalized_index_origin_kind(
-            &conversation.source_id,
-            conversation
-                .metadata_json
-                .pointer("/cass/origin/kind")
-                .and_then(serde_json::Value::as_str),
-        ),
-        origin_host: conversation.origin_host.clone(),
-    };
-    let mut canonical = conversation.clone();
-    canonical.messages = messages;
-    ConversationPacket::from_canonical_replay_owned(canonical, provenance)
-}
-
-/// The canonical rows of the message indices a persistence outcome
-/// changed. GH #466: persistence can retain an earlier message variant, so
-/// the packet carries what was stored, never the freshly parsed source.
-/// Only the changed rows are held, so an append to a long conversation
-/// never reads its older text into memory (bgn6s).
-pub(super) fn lexical_packet_for_changed_messages(
-    storage: &FrankenStorage,
-    conversation_id: i64,
-    changed_indices: &[i64],
-) -> Result<ConversationPacket> {
-    let conversation = canonical_lexical_conversation(storage, conversation_id)?;
-    let wanted: HashSet<i64> = changed_indices.iter().copied().collect();
-    let mut messages = Vec::with_capacity(wanted.len());
-    if let (Some(&first), Some(&last)) = (wanted.iter().min(), wanted.iter().max()) {
-        storage.for_each_lexical_rebuild_message(
-            conversation_id,
-            Some((first, last)),
-            |message| {
-                if wanted.contains(&message.idx) {
-                    messages.push(message);
-                }
-                Ok(true)
-            },
-        )?;
-    }
-    Ok(canonical_lexical_packet(&conversation, messages))
-}
-
-/// Reconcile every canonical message of a conversation, one bounded
-/// chunk at a time. Reconciliation publishes under stable per-message
-/// identities in independent engine batches and never promised
-/// whole-conversation atomicity, so chunking bounds memory without
-/// changing the published documents.
-pub(super) fn replay_canonical_conversation_for_rebuild(
-    storage: &FrankenStorage,
-    index: &mut TantivyIndex,
-    conversation_id: i64,
-) -> Result<()> {
-    replay_canonical_conversation_in_chunks(
-        storage,
-        index,
-        conversation_id,
-        CANONICAL_LEXICAL_REPLAY_CHUNK_BYTES,
-    )
-}
-
-pub(super) fn replay_canonical_conversation_in_chunks(
-    storage: &FrankenStorage,
-    index: &mut TantivyIndex,
-    conversation_id: i64,
-    chunk_bytes: usize,
-) -> Result<()> {
-    let conversation = canonical_lexical_conversation(storage, conversation_id)?;
-    let footprints = storage.lexical_rebuild_message_footprints(conversation_id)?;
-    for (first_idx, last_idx) in
-        crate::indexer::lexical_rebuild_conversation_chunks(&footprints, chunk_bytes)
-    {
-        let messages = storage.fetch_messages_for_lexical_rebuild_idx_range(
-            conversation_id,
-            first_idx,
-            last_idx,
-        )?;
-        let packet = canonical_lexical_packet(&conversation, messages);
-        publish_canonical_packet_for_rebuild(index, &packet, conversation_id)?;
-    }
-    Ok(())
-}
 
 /// Map `outcome.inserted_indices` (message idx values from
 /// `InsertOutcome`) onto positional indices into the packet's
@@ -309,17 +144,6 @@ pub(super) fn publish_changed_packet_messages(
     } else {
         index.add_messages_from_packet(packet, Some(positional), Some(conversation_id), |_| Ok(()))
     }
-}
-
-fn publish_canonical_packet_for_rebuild(
-    index: &mut TantivyIndex,
-    packet: &ConversationPacket,
-    conversation_id: i64,
-) -> Result<()> {
-    // Every provider now replays canonical history. Overlapping source
-    // packets can therefore cover the same rows within or across batches.
-    let positions: Vec<_> = (0..packet.payload.messages.len()).collect();
-    index.reconcile_messages_from_packet(packet, &positions, Some(conversation_id))
 }
 
 pub(in crate::indexer) fn replay_watch_canonical_conversation(

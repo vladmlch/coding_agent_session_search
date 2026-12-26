@@ -278,18 +278,7 @@ impl OwnedWriter {
     /// empty hit set as false negatives. `meta_pending` survives for the
     /// next ingest-time converge instead.
     pub fn converge_search_region_docs(&mut self, index_path: &Path) -> Result<()> {
-        if cass_search::search::tantivy::searchable_index_fingerprint(index_path)
-            .context("reading the published index fingerprint for region-doc convergence")?
-            .is_none()
-        {
-            return Ok(());
-        }
-        let mut index = cass_search::search::tantivy::TantivyIndex::open_or_create(index_path)
-            .context("opening the published lexical index for region-doc convergence")?;
-        index.converge_pending_search_region_docs(&self.connection, i64::MAX)?;
-        index
-            .commit_with_region_doc_stamps(&self.connection)
-            .context("committing converged search-region documents")
+        cass_lexical::index_meta::converge_search_region_docs(index_path, &self.connection)
     }
 
     /// `true` while any `viewer_search_region_marks` row still awaits doc

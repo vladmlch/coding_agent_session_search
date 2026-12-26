@@ -55,6 +55,7 @@ pub mod liveness_fixtures;
 pub mod model_acquisition;
 pub mod model_download;
 pub mod model_manager;
+#[cfg(feature = "answer-pack")]
 pub mod pack_planner;
 pub mod policy;
 #[doc(hidden)]

@@ -4,8 +4,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use frankensearch::lexical_tantivy::{Index, tantivy_crate};
-use frankensearch::quill::cass::CASS_SCHEMA_HASH;
+use frankensearch_quill::cass::CASS_SCHEMA_HASH;
 
+use super::federated::ensure_empty_merge_output_directory;
 use super::{TantivyIndex, ensure_tokenizer};
 
 impl TantivyIndex {
@@ -196,48 +197,6 @@ impl TantivyIndex {
         )?;
         Ok(())
     }
-}
-
-pub(super) fn ensure_empty_merge_output_directory(output_path: &Path) -> Result<()> {
-    match fs::metadata(output_path) {
-        Ok(metadata) => {
-            if !metadata.is_dir() {
-                return Err(anyhow::anyhow!(
-                    "merged Tantivy output path is not a directory: {}",
-                    output_path.display()
-                ));
-            }
-            let mut entries = fs::read_dir(output_path).with_context(|| {
-                format!(
-                    "reading merged Tantivy output directory before merge: {}",
-                    output_path.display()
-                )
-            })?;
-            if entries.next().transpose()?.is_some() {
-                return Err(anyhow::anyhow!(
-                    "merged Tantivy output directory must be empty before merge: {}",
-                    output_path.display()
-                ));
-            }
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir_all(output_path).with_context(|| {
-                format!(
-                    "creating merged Tantivy output directory before merge: {}",
-                    output_path.display()
-                )
-            })?;
-        }
-        Err(err) => {
-            return Err(err).with_context(|| {
-                format!(
-                    "checking merged Tantivy output directory before merge: {}",
-                    output_path.display()
-                )
-            });
-        }
-    }
-    Ok(())
 }
 
 fn link_or_copy_searchable_index_file(

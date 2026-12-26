@@ -1,0 +1,59 @@
+[package]
+name = "cass-lexical"
+version = "0.11.0"
+edition = "2024"
+description = "CASS lightweight Quill lexical bridge and viewer index helpers"
+license-file = "../../LICENSE"
+publish = false
+
+[lib]
+test = true
+
+[features]
+default = []
+index-writer = [
+    "dep:cass-model",
+    "dep:cass-normalized-bridge",
+    "dep:cass-runtime-support",
+    "dep:cass-storage",
+    "dep:franken-agent-types",
+    "dep:fs2",
+    "dep:tempfile",
+]
+legacy-tantivy = ["index-writer", "dep:frankensearch", "frankensearch/cass-compat"]
+test-support = []
+
+[dependencies]
+rayon = { workspace = true }
+cass-model = { workspace = true, optional = true }
+cass-normalized-bridge = { workspace = true, optional = true }
+cass-runtime-support = { workspace = true, optional = true }
+cass-storage = { workspace = true, optional = true }
+franken-agent-types = { workspace = true, features = ["normalized"], optional = true }
+frankensearch = { workspace = true, optional = true }
+fs2 = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+franken-agent-sqlite.workspace = true
+libc.workspace = true
+rand.workspace = true
+cass-viewer-extensions.workspace = true
+anyhow.workspace = true
+asupersync.workspace = true
+blake3.workspace = true
+dotenvy.workspace = true
+frankensearch-quill.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+asupersync = { workspace = true, features = ["test-internals"] }
+cass-env-test-support.workspace = true
+cass-model.workspace = true
+cass-storage.workspace = true
+tempfile.workspace = true
+tracing-subscriber.workspace = true
+walkdir.workspace = true
+
+[lints]
+workspace = true

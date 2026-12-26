@@ -17,6 +17,7 @@ cass-normalized-bridge.workspace = true
 cass-connectors.workspace = true
 cass-storage.workspace = true
 cass-viewer-extensions.workspace = true
+cass-lexical = { workspace = true, features = ["legacy-tantivy"] }
 cass-search.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
@@ -47,6 +48,7 @@ walkdir.workspace = true
 xxhash-rust.workspace = true
 
 [dev-dependencies]
+cass-lexical = { workspace = true, features = ["test-support"] }
 cass-model = { workspace = true, features = ["test-support"] }
 cass-connectors = { workspace = true, features = ["test-support"] }
 cass-storage = { workspace = true, features = ["test-support"] }

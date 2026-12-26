@@ -17,8 +17,8 @@ pub(in crate::indexer) fn run_index_with_storage_ownership(
         // A scoped watch must not discard an incompatible generation or start
         // archive-wide repair. Refuse before raw capture, canonical preparation
         // or checkpoint changes; the live open checks again under the run lease.
-        cass_search::search::tantivy::admit_live_lexical_index_write(
-            &cass_search::search::tantivy::expected_index_dir(&opts.data_dir),
+        cass_lexical::index_writer::admit_live_lexical_index_write(
+            &cass_lexical::index_writer::expected_index_dir(&opts.data_dir),
         )?;
     }
     let ControlFlow::Continue(preflight) = run_index_preflight_and_open(opts, maintain_raw_mirror)?

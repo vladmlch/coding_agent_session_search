@@ -20,6 +20,7 @@ resolver = "2"
 [workspace.dependencies]
 cass-provenance = { version = "0.11.0", path = "crates/cass-provenance" }
 sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
+cass-lexical = { path = "crates/cass-lexical", version = "0.11.0" }
 cass-model = { path = "crates/cass-model", version = "0.11.0" }
 cass-connectors = { path = "crates/cass-connectors", version = "0.11.0" }
 cass-storage = { path = "crates/cass-storage", version = "0.11.0" }
@@ -85,8 +86,8 @@ proptest = "1.11.0"
 serial_test = "4.0.1"
 asupersync = { version = "=0.5.0" }
 rusqlite = { version = "=0.40.2", features = ["bundled", "modern_sqlite"] }
-frankensearch = { version = "=0.7.1", git = "https://github.com/vladmlch/frankensearch", rev = "859df7a26d2253970c1a260ddafbbfbf750a238f", default-features = false, features = ["hash", "cass-compat", "quill", "ann", "native"] }
-frankensearch-quill = { version = "=0.4.1", git = "https://github.com/vladmlch/frankensearch", rev = "859df7a26d2253970c1a260ddafbbfbf750a238f" }
+frankensearch = { version = "=0.7.1", git = "https://github.com/vladmlch/frankensearch", rev = "dd6edfb7fe764703ec2874cf8502d42b7d72fc49", default-features = false, features = ["hash", "cass-compat", "quill", "ann", "native"] }
+frankensearch-quill = { version = "=0.4.1", git = "https://github.com/vladmlch/frankensearch", rev = "dd6edfb7fe764703ec2874cf8502d42b7d72fc49" }
 franken-agent-detection = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "d5bef405c411ea90b69ee08e52085657a0150e8d", features = ["connectors", "cursor", "chatgpt", "opencode", "devin", "codex-zstd", "qoder-sqlite"] }
 franken-agent-types = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "d5bef405c411ea90b69ee08e52085657a0150e8d" }
 franken-agent-discovery = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "d5bef405c411ea90b69ee08e52085657a0150e8d" }
