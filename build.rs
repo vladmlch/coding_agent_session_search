@@ -80,7 +80,7 @@ const CONTRACTS: &[DependencyContract] = &[
         // See that repo's LOCAL_FIXES.md. Return to the upstream URL/rev once
         // upstream carries every row there.
         expected_git: "https://github.com/vladmlch/franken_agent_detection",
-        expected_rev: "1082b7a2bace655840ff79a5de135ebf2e97f42b",
+        expected_rev: "8f36546b2feea6a76a8fa8042b07643023c5994c",
         expected_version: "0.3.11",
         // Match the always-on SQLite transcript readers in Cargo.toml. Their
         // features are required even for --no-default-features CASS builds.
@@ -140,7 +140,7 @@ const CONTRACTS: &[DependencyContract] = &[
         // resolves from this one repository revision so Cargo cannot split
         // sibling crates between Git and crates.io identities.
         expected_git: "https://github.com/vladmlch/frankensearch",
-        expected_rev: "54618760204f71f90bcc2cb27bde22a15cdb2d64",
+        expected_rev: "53efed283899380508d40ee77890217b52b856f0",
         expected_version: "0.7.1",
         // cass #308: the ort/ONNX `fastembed` stack was removed; semantic
         // embedding + reranking are now pure-Rust via frankensearch's `native`
@@ -388,7 +388,7 @@ fn validate_quill_source_pin(manifest_dir: &Path, manifest: &Value, packaged_man
     // contract: no per-crate `[patch.crates-io]` redirect remains, and the
     // lockfile must contain exactly one resolution for each family package.
     const EXPECTED_FORK_GIT: &str = "https://github.com/vladmlch/frankensearch";
-    const EXPECTED_FORK_REV: &str = "54618760204f71f90bcc2cb27bde22a15cdb2d64";
+    const EXPECTED_FORK_REV: &str = "53efed283899380508d40ee77890217b52b856f0";
     const EXPECTED_VERSION: &str = "0.4.1";
     // A full-sha `rev = "<sha>"` git source serializes in Cargo.lock as
     // `git+<url>?rev=<sha>#<sha>`; with a full-sha rev the resolved
