@@ -194,7 +194,7 @@ impl ExportPrivacy {
     pub(crate) fn redact_text(&mut self, text: &mut String) {
         if !self.include_secrets
             && let Cow::Owned(redacted) =
-                cass_model::resource_plan::redact_secrets::redact_text(text)
+                if text.contains('"') && text.contains(':') && (text.contains('{') || text.contains('[')) { std::borrow::Cow::<str>::Owned(cass_model::resource_plan::redact_secrets::redact_content(text)) } else { cass_model::resource_plan::redact_secrets::redact_text(text) }
         {
             *text = redacted;
             self.redaction_applied = true;

@@ -706,7 +706,11 @@ pub fn insert_redacted_json_entry(
 pub fn redact_json(value: &serde_json::Value) -> serde_json::Value {
     match value {
         serde_json::Value::String(s) => {
-            let redacted = redact_text(s).into_owned();
+            let redacted = if s.contains('"') && s.contains(':') && (s.contains('{') || s.contains('[')) {
+                redact_content(s)
+            } else {
+                redact_text(s).into_owned()
+            };
             serde_json::Value::String(redacted)
         }
         serde_json::Value::Array(arr) => {
@@ -2390,5 +2394,25 @@ mod tests {
         let sample = "  set-cookie: sid=abc123\n  server: nginx\n  done";
         let end = unfolded_end(sample, &(2..sample.len()));
         assert_eq!(&sample[..end], "  set-cookie: sid=abc123");
+    }
+}
+
+#[cfg(test)]
+mod gh622_prod_integration_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn gh622_prod_redact_json_masks_truncated_embedded_json() {
+        let payload = json!({
+            "role": "tool",
+            "content": "{\"password\":\"super_secret_pw9\",\"note\":\"walrus\",\"arr\":[1",
+            "safe": "sqlite:////home/u/app.sqlite3"
+        });
+        let redacted = redact_json(&payload);
+        let content = redacted["content"].as_str().unwrap();
+        assert!(!content.contains("super_secret_pw9"), "secret leaked: {content}");
+        assert!(content.contains("walrus"), "non-secret clobbered: {content}");
+        assert_eq!(redacted["safe"].as_str().unwrap(), "sqlite:////home/u/app.sqlite3");
     }
 }
