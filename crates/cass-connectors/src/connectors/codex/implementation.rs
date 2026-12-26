@@ -428,6 +428,22 @@ fn augment_modern_codex_reader_with_ordering(
         .enumerate()
         .map(|(index, message)| (modern_codex_raw_signature(&message.extra), index))
         .collect();
+    let mut tool_output_indices_by_call_id: HashMap<String, usize> = conversation
+        .messages
+        .iter()
+        .enumerate()
+        .filter_map(|(index, message)| {
+            modern_codex_tool_output_call_id(message).map(|call_id| (call_id, index))
+        })
+        .collect();
+    let mut message_indices_by_role_content: HashMap<(String, [u8; 32]), Vec<usize>> =
+        HashMap::new();
+    for (index, message) in conversation.messages.iter().enumerate() {
+        message_indices_by_role_content
+            .entry(modern_codex_role_content_key(message))
+            .or_default()
+            .push(index);
+    }
     // `idx` is a compacted transcript position, not evidence about this raw
     // rollout. Cross-pass evidence in `ordering` ties every matched or
     // recovered message to its `(segment, line)` raw position. The final
@@ -492,6 +508,7 @@ fn augment_modern_codex_reader_with_ordering(
         let message_signature = modern_codex_message_signature(&message);
         let mut message = message;
         message.idx = i64::try_from(line_no).unwrap_or(i64::MAX);
+        let role_content_key = modern_codex_role_content_key(&message);
         let existing_index = message_indices_by_raw_entry
             .get(&raw_signature)
             .copied()
@@ -500,11 +517,29 @@ fn augment_modern_codex_reader_with_ordering(
                     .find_map(|call_id| message_indices_by_call_id.get(&call_id).copied())
             })
             .or_else(|| {
+                modern_codex_tool_output_call_id(&message)
+                    .and_then(|call_id| tool_output_indices_by_call_id.get(&call_id).copied())
+            })
+            .or_else(|| {
                 message_indices_by_signature
                     .get(&message_signature)
                     .copied()
                     .filter(|index| {
                         compatible_tool_call_identity(&conversation.messages[*index], &message)
+                    })
+            })
+            .or_else(|| {
+                message_indices_by_role_content
+                    .get(&role_content_key)
+                    .and_then(|indices| {
+                        indices.iter().copied().find(|index| {
+                            let existing = &conversation.messages[*index];
+                            compatible_tool_call_identity(existing, &message)
+                                && timestamps_within_dedup_window(
+                                    existing.created_at,
+                                    message.created_at,
+                                )
+                        })
                     })
             });
 
@@ -541,6 +576,13 @@ fn augment_modern_codex_reader_with_ordering(
         message_indices_by_call_id
             .extend(modern_codex_message_call_ids(stored).map(|call_id| (call_id, message_index)));
         message_indices_by_raw_entry.insert(raw_signature, message_index);
+        if let Some(call_id) = modern_codex_tool_output_call_id(stored) {
+            tool_output_indices_by_call_id.insert(call_id, message_index);
+        }
+        message_indices_by_role_content
+            .entry(role_content_key)
+            .or_default()
+            .push(message_index);
     }
 
     if conversation.messages.len() > 1
@@ -862,12 +904,59 @@ struct ModernCodexMessageSignature {
     content_hash: [u8; 32],
 }
 
+fn normalized_dedup_content<'a>(role: &str, content: &'a str) -> &'a str {
+    let trimmed = content.trim();
+    if role == "tool" && trimmed.starts_with("[Tool output") {
+        if let Some(nl) = trimmed.find('\n') {
+            return trimmed[nl + 1..].trim();
+        }
+    }
+    trimmed
+}
+
+fn modern_codex_role_content_key(message: &NormalizedMessage) -> (String, [u8; 32]) {
+    let norm = normalized_dedup_content(&message.role, &message.content);
+    (message.role.clone(), *blake3::hash(norm.as_bytes()).as_bytes())
+}
+
+fn modern_codex_tool_output_call_id(message: &NormalizedMessage) -> Option<String> {
+    if message.role != "tool" {
+        return None;
+    }
+    for ptr in ["/payload/call_id", "/call_id", "/item/id", "/payload/item/id"] {
+        if let Some(id) = message.extra.pointer(ptr).and_then(Value::as_str) {
+            let id = id.trim();
+            if !id.is_empty() {
+                return Some(id.to_string());
+            }
+        }
+    }
+    let trimmed = message.content.trim_start();
+    if let Some(rest) = trimmed.strip_prefix("[Tool output: ") {
+        if let Some(end) = rest.find(']') {
+            let id = rest[..end].trim();
+            if !id.is_empty() {
+                return Some(id.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn timestamps_within_dedup_window(a: Option<i64>, b: Option<i64>) -> bool {
+    match (a, b) {
+        (Some(ta), Some(tb)) => (ta - tb).unsigned_abs() <= 5_000,
+        _ => true,
+    }
+}
+
 fn modern_codex_message_signature(message: &NormalizedMessage) -> ModernCodexMessageSignature {
+    let norm = normalized_dedup_content(&message.role, &message.content);
     ModernCodexMessageSignature {
         role: message.role.clone(),
         author: message.author.clone(),
         created_at: message.created_at,
-        content_hash: *blake3::hash(message.content.as_bytes()).as_bytes(),
+        content_hash: *blake3::hash(norm.as_bytes()).as_bytes(),
     }
 }
 

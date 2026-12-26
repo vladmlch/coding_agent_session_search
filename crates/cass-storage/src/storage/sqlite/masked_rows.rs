@@ -4,20 +4,33 @@
 use cass_model::resource_plan::redact_secrets::REDACTED;
 
 fn appears_in(stored: &str, source: &str) -> bool {
-    let mut from = 0;
-    let mut parts = stored.split(REDACTED).peekable();
-    while let Some(part) = parts.next() {
+    if !stored.contains(REDACTED) {
+        return stored == source;
+    }
+    let mut parts: Vec<&str> = stored.split(REDACTED).collect();
+    let mut rest = source;
+    if !stored.starts_with(REDACTED) {
+        let first = parts.remove(0);
+        let Some(after_first) = rest.strip_prefix(first) else {
+            return false;
+        };
+        rest = after_first;
+    }
+    if !stored.ends_with(REDACTED) {
+        let last = parts.pop().unwrap_or("");
+        let Some(before_last) = rest.strip_suffix(last) else {
+            return false;
+        };
+        rest = before_last;
+    }
+    for part in parts {
         if part.is_empty() {
             continue;
         }
-        let Some(offset) = source[from..].find(part) else {
+        let Some(offset) = rest.find(part) else {
             return false;
         };
-        from += offset + part.len();
-    }
-    if !stored.ends_with(REDACTED) && stored.contains(REDACTED) {
-        return source[from..].is_empty()
-            || source.ends_with(stored.rsplit(REDACTED).next().unwrap_or(""));
+        rest = &rest[offset + part.len()..];
     }
     true
 }

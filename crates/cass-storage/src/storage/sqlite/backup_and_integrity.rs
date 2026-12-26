@@ -718,15 +718,31 @@ pub(super) fn historical_bundle_uri(root_path: &Path) -> Result<String> {
 #[allow(dead_code)]
 fn is_recoverable_insert_line(line: &str) -> bool {
     let trimmed = line.trim_start();
-    (trimmed.starts_with("INSERT INTO ") || trimmed.starts_with("INSERT OR IGNORE INTO "))
-        && (trimmed.contains("'sources'")
-            || trimmed.contains("\"sources\"")
-            || trimmed.contains("'conversations'")
-            || trimmed.contains("\"conversations\"")
-            || trimmed.contains("'messages'")
-            || trimmed.contains("\"messages\"")
-            || trimmed.contains("'snippets'")
-            || trimmed.contains("\"snippets\""))
+    let Some(rest) = trimmed
+        .strip_prefix("INSERT INTO ")
+        .or_else(|| trimmed.strip_prefix("INSERT OR IGNORE INTO "))
+    else {
+        return false;
+    };
+    const TABLES: &[&str] = &[
+        "agents",
+        "workspaces",
+        "sources",
+        "conversations",
+        "messages",
+        "snippets",
+    ];
+    TABLES.iter().any(|table| {
+        for quote in ['\'', '"'] {
+            let prefix = format!("{quote}{table}{quote}");
+            if let Some(after) = rest.strip_prefix(&prefix) {
+                if after.starts_with(' ') || after.starts_with('(') {
+                    return true;
+                }
+            }
+        }
+        false
+    })
 }
 
 /// Import `sqlite3 .recover` INSERT lines inside a single native transaction.

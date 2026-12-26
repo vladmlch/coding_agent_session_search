@@ -162,8 +162,67 @@ struct YamlSecretBlock {
     span: std::ops::Range<usize>,
 }
 
-fn yaml_secret_blocks(_input: &str) -> impl Iterator<Item = YamlSecretBlock> {
-    std::iter::empty()
+fn yaml_secret_blocks(input: &str) -> impl Iterator<Item = YamlSecretBlock> {
+    const SECRET_KEYS: &[&str] = &[
+        "secret", "token", "password", "passwd", "api_key", "apikey",
+        "private_key", "access_key", "auth_token", "credential", "bearer",
+        "jwt", "pem", "signing_key",
+    ];
+    let mut blocks = Vec::new();
+    let bytes = input.as_bytes();
+    let mut pos = 0_usize;
+    while pos < bytes.len() {
+        let line_start = pos;
+        let line_end = bytes[pos..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(bytes.len(), |off| pos + off);
+        let line = &input[line_start..line_end];
+        let trimmed = line.trim();
+        let next_pos = if line_end < bytes.len() { line_end + 1 } else { bytes.len() };
+        if let Some((raw_key, raw_val)) = trimmed.split_once(':') {
+            let val = raw_val.trim();
+            let is_block_scalar = matches!(val, "|" | "|-" | "|+" | ">" | ">-" | ">+");
+            let key_lower = raw_key.trim().trim_start_matches('-').trim().to_ascii_lowercase();
+            let is_secret_key = SECRET_KEYS.iter().any(|kw| key_lower.contains(kw));
+            if is_block_scalar && is_secret_key {
+                let header_indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+                let mut scan = next_pos;
+                let mut block_start = None;
+                let mut block_end = next_pos;
+                while scan < bytes.len() {
+                    let s_end = bytes[scan..]
+                        .iter()
+                        .position(|&b| b == b'\n')
+                        .map_or(bytes.len(), |off| scan + off);
+                    let s_line = &input[scan..s_end];
+                    let s_next = if s_end < bytes.len() { s_end + 1 } else { bytes.len() };
+                    if s_line.trim().is_empty() {
+                        scan = s_next;
+                        continue;
+                    }
+                    let indent = s_line.len() - s_line.trim_start_matches([' ', '\t']).len();
+                    if indent <= header_indent {
+                        break;
+                    }
+                    if block_start.is_none() {
+                        block_start = Some(scan + indent);
+                    }
+                    block_end = s_end;
+                    scan = s_next;
+                }
+                if let Some(start) = block_start {
+                    if start < block_end {
+                        blocks.push(YamlSecretBlock { span: start..block_end });
+                    }
+                }
+                pos = scan;
+                continue;
+            }
+        }
+        pos = next_pos;
+    }
+    blocks.into_iter()
 }
 
 #[allow(dead_code)]
@@ -277,6 +336,8 @@ fn visit_match_spans<'r>(
 
 /// Redact message content, preserving non-secret structure in truncated or
 /// unparseable JSON and line-numbered tool outputs (GH #622).
+pub fn redact_archived_content(input: &str) -> String { redact_content(input) }
+
 pub fn redact_content(input: &str) -> String {
     let trimmed = input.trim();
     if (trimmed.starts_with('{') || trimmed.starts_with('['))
