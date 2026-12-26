@@ -307,13 +307,24 @@ pub(super) fn acquire_doctor_mutation_db_open_guard(
     }
 
     if let Some(parent) = lock_path.parent() {
-        fs::create_dir_all(parent).with_context(|| {
-            format!(
-                "creating doctor mutation lock directory {} before opening {}",
-                parent.display(),
-                db_path.display()
-            )
-        })?;
+        match fs::create_dir_all(parent) {
+            Ok(()) => {}
+            Err(err)
+                if err.kind() == std::io::ErrorKind::PermissionDenied
+                    || err.kind() == std::io::ErrorKind::ReadOnlyFilesystem =>
+            {
+                return Ok(DoctorMutationDbOpenGuard(None));
+            }
+            Err(err) => {
+                return Err(err).with_context(|| {
+                    format!(
+                        "creating doctor mutation lock directory {} before opening {}",
+                        parent.display(),
+                        db_path.display()
+                    )
+                });
+            }
+        }
     }
 
     let deadline = Instant::now() + timeout;
