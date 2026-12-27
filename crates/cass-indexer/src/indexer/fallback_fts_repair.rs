@@ -633,7 +633,7 @@ pub(in crate::indexer) fn lexical_rebuild_db_state_with_total_conversations(
         0,
         storage_fingerprint,
     );
-    state.archive_id = storage.archive_identity_token().ok().flatten();
+    state.archive_id = storage.archive_identity_token()?;
     Ok(state)
 }
 
@@ -667,7 +667,7 @@ pub(in crate::indexer) fn lexical_rebuild_db_state_with_exact_totals(
         total_messages,
         lexical_rebuild_content_fingerprint(storage, total_conversations)?,
     );
-    state.archive_id = storage.archive_identity_token().ok().flatten();
+    state.archive_id = storage.archive_identity_token()?;
     Ok(state)
 }
 

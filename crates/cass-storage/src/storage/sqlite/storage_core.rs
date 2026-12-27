@@ -535,6 +535,18 @@ impl FrankenStorage {
         self.rotate_archive_generation()
     }
 
+    /// Rotate `meta.archive_generation` inside an active SQLite transaction.
+    pub(crate) fn rotate_archive_generation_tx(
+        tx: &crate::franken_sync::compat::Transaction<'_>,
+    ) -> Result<String> {
+        let token = format!("{:032x}", rand::random::<u128>());
+        tx.execute_with_params(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('archive_generation', ?1)",
+            &[crate::franken_sync::SqliteValue::Text(token.clone().into())],
+        )?;
+        Ok(token)
+    }
+
     /// Rotate `meta.archive_generation` to a fresh 128-bit random token on archive content mutation.
     pub fn rotate_archive_generation(&self) -> Result<String> {
         let generated = format!("{:032x}", rand::random::<u128>());

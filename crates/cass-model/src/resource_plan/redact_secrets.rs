@@ -539,7 +539,7 @@ pub const OPENAI_API_KEY_PATTERN: &str =
 pub const ANTHROPIC_API_KEY_PATTERN: &str =
     r"(?-u:\b)sk-ant-(?:api[0-9]{2}-)?[A-Za-z0-9_-]{19,}[A-Za-z0-9_](?-u:\b)";
 // ubs:ignore[rust.security.hardcoded-secrets] — secret detection regex pattern, not a credential
-pub const BEARER_TOKEN_PATTERN: &str = r"(?i)(?-u:\b)(?:Bearer[ \t]+[A-Za-z0-9._~+/=-]{8,}|(?:proxy-)?authorization[ \t]*:[ \t]*(?:Basic|Token|Digest|AWS4-HMAC-SHA256)[ \t]+[^\r\n\s,;]{6,})";
+pub const BEARER_TOKEN_PATTERN: &str = r#"(?i)(?-u:\b)(?:Bearer[ \t]+[A-Za-z0-9._~+/=-]{8,}|(?:proxy-)?authorization[ \t]*:[ \t]*(?:Basic|Token|Digest|AWS4-HMAC-SHA256)[ \t]+[^\s\"\\,;=]+(?:=(?:\"[^\"\\\r\n]*\"|[^\s\"\\,;]*))?(?:[ \t]*[,;][ \t]*[^\s\"\\,;=]+(?:=(?:\"[^\"\\\r\n]*\"|[^\s\"\\,;]*))?)*|(?:set-)?cookie[ \t]*:[ \t]*[^\s\"\\,;]+(?:[ \t]*;[ \t]*[^\s\"\\,;]+)*)"#;
 pub const JWT_PATTERN: &str =
     r"(?-u:\b)eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+(?-u:\b)";
 pub const PRIVATE_KEY_BLOCK_PATTERN: &str = concat!(
