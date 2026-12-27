@@ -170,7 +170,8 @@ fn content_fingerprint(text: &str) -> String {
 /// tokens) and `@`-bearing words (possible emails) so even an opted-in
 /// snippet does not surface secrets verbatim.
 fn masked_snippet(text: &str, max_chars: usize) -> String {
-    let bounded: String = text.chars().take(max_chars).collect();
+    let secret_redacted = cass_model::resource_plan::redact_secrets::redact_text(text);
+    let bounded: String = secret_redacted.chars().take(max_chars).collect();
     bounded
         .split_whitespace()
         .map(|word| {
@@ -388,7 +389,7 @@ mod tests {
             !snippet.contains("sk_live_ABCDEF0123456789TOKEN"),
             "{snippet}"
         );
-        assert!(snippet.contains("[redacted]"), "{snippet}");
+        assert!(snippet.contains("[REDACTED]") || snippet.contains("[redacted]"), "{snippet}");
         // Tool payload is still suppressed.
         assert!(
             manifest

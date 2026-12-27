@@ -147,8 +147,21 @@ fn index(data_dir: &Path, codex_home: &Path) -> Result<Value> {
     let mut writer = TantivyIndex::open_or_create(&path)?;
     let scan = ScanContext::with_roots(source.clone(), vec![ScanRoot::local(source)], None)
         .without_local_default_stores();
+    let sync_receipt_path = data_dir.join(".cass-text-lexical-sync.json");
+    let pre_sqlite_convs: i64 = storage.raw().raw().query_row("SELECT COUNT(*) FROM conversations", [], |r| r.get(0)).unwrap_or(0);
+    let pre_sqlite_msgs: i64 = storage.raw().raw().query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0)).unwrap_or(0);
+    let receipt_matches = fs::read_to_string(&sync_receipt_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .map(|v| {
+            v.get("sqlite_conversations").and_then(Value::as_u64) == Some(pre_sqlite_convs as u64)
+                && v.get("sqlite_messages").and_then(Value::as_u64) == Some(pre_sqlite_msgs as u64)
+        })
+        .unwrap_or(false);
     let mut scanned_conversations = 0usize;
     let mut inserted_messages = 0usize;
+    let needs_full_lexical_sync = writer.doc_count()? == 0 || !receipt_matches;
+    let mut index_dirty = false;
     CodexConnector::new().scan_with_callback(&scan, &mut |normalized| {
         let conversation = map_to_internal(&normalized);
         let workspace = conversation
@@ -162,12 +175,35 @@ fn index(data_dir: &Path, codex_home: &Path) -> Result<Value> {
             &conversation,
             false,
         )?;
-        replay_canonical_conversation_for_rebuild(&storage, &mut writer, inserted.conversation_id)?;
+        if inserted.conversation_inserted || inserted.workspace_changed || needs_full_lexical_sync {
+            replay_canonical_conversation_for_rebuild(&storage, &mut writer, inserted.conversation_id)?;
+            index_dirty = true;
+        } else if !inserted.inserted_indices.is_empty() || !inserted.updated_indices.is_empty() {
+            replay_canonical_conversation_for_rebuild(&storage, &mut writer, inserted.conversation_id)?;
+            index_dirty = true;
+        }
         scanned_conversations += 1;
         inserted_messages += inserted.inserted_indices.len();
         Ok(())
     })?;
-    writer.commit()?;
+    if index_dirty {
+        writer.commit()?;
+    }
+    let post_sqlite_convs: i64 = storage.raw().raw().query_row("SELECT COUNT(*) FROM conversations", [], |r| r.get(0)).unwrap_or(0);
+    let post_sqlite_msgs: i64 = storage.raw().raw().query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0)).unwrap_or(0);
+    let post_lexical_docs = writer.doc_count().unwrap_or(0);
+    let receipt_body = serde_json::to_vec_pretty(&json!({
+        "sqlite_conversations": post_sqlite_convs,
+        "sqlite_messages": post_sqlite_msgs,
+        "lexical_docs": post_lexical_docs
+    }))?;
+    let receipt_tmp = data_dir.join(".cass-text-lexical-sync.json.tmp");
+    {
+        let mut f = fs::File::create(&receipt_tmp)?;
+        f.write_all(&receipt_body)?;
+        f.sync_all()?;
+    }
+    fs::rename(&receipt_tmp, &sync_receipt_path)?;
     Ok(json!({
         "scanned_conversations": scanned_conversations,
         "inserted_messages": inserted_messages,

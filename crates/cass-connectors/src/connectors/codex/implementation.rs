@@ -890,6 +890,9 @@ fn truncate_tool_output(output: &str) -> String {
         truncated.push(ch);
     }
     let omitted = chars.count();
+    if omitted == 0 {
+        return truncated;
+    }
     truncated.push_str(&format!(
         "\n[truncated {omitted} additional chars from tool output]"
     ));
@@ -945,8 +948,9 @@ fn modern_codex_tool_output_call_id(message: &NormalizedMessage) -> Option<Strin
 
 fn timestamps_within_dedup_window(a: Option<i64>, b: Option<i64>) -> bool {
     match (a, b) {
-        (Some(ta), Some(tb)) => (ta - tb).unsigned_abs() <= 5_000,
-        _ => true,
+        (Some(ta), Some(tb)) => ta.abs_diff(tb) <= 5_000,
+        (None, None) => true,
+        _ => false,
     }
 }
 

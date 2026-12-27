@@ -183,6 +183,7 @@ fn completed_checkpoint_must_not_resume_into_a_surviving_scratch_dir() {
 
     let db_state = LexicalRebuildDbState {
         db_path: "/fixture/agent_search.db".to_string(),
+        archive_id: None,
         total_conversations: 1,
         total_messages: 1,
         storage_fingerprint: "content-v1:1:1:1".to_string(),
@@ -262,6 +263,7 @@ fn staged_rebuild_checkpoint_fingerprints_the_content_dir_not_the_live_dir() {
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/fixture/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 1,
             total_messages: 1,
             storage_fingerprint: "content-v1:1:1:1".to_string(),

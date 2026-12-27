@@ -249,7 +249,7 @@ pub(crate) fn validate_successful_index_artifacts(
             retryable: true,
         })?;
         let checkpoint_valid = checkpoint.completed
-            && stored_path_identity_matches(&checkpoint.db_path, db_path)
+            && crate::storage::lexical_checkpoint_io::lexical_checkpoint_matches_db_strict(&checkpoint.db_path, checkpoint.archive_id.as_deref(), &checkpoint.storage_fingerprint, db_path)
             && checkpoint.schema_hash == crate::search::tantivy::SCHEMA_HASH
             && crate::indexer::lexical_rebuild_page_size_is_compatible(checkpoint.page_size)
             && checkpoint.processed_conversations == checkpoint.total_conversations

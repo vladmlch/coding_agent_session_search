@@ -64,7 +64,13 @@ pub(super) fn franken_update_daily_stats_in_tx(
         return Ok(());
     }
 
+    let mut seen: Vec<(&str, &str)> = Vec::with_capacity(targets.len());
     for target in targets {
+        let key = (target.agent_slug, target.source_id);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
         franken_apply_daily_stats_delta_in_tx(storage, tx, target, now, delta)?;
     }
 

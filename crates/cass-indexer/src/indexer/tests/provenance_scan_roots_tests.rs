@@ -1228,6 +1228,7 @@ fn reconcile_pending_lexical_commit_promotes_committed_offset_when_meta_changes(
 
     let db_state = LexicalRebuildDbState {
         db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
         total_conversations: 400,
         total_messages: 800,
         storage_fingerprint: "seed:400".to_string(),

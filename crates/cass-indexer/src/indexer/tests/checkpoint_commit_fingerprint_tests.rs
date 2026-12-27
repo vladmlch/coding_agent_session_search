@@ -391,6 +391,7 @@ fn lexical_rebuild_commit_intervals_keep_initial_slice_bounded_before_first_comm
     let state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 400,
             total_messages: 800,
             storage_fingerprint: "seed:400".to_string(),
@@ -422,6 +423,7 @@ fn lexical_rebuild_commit_intervals_return_to_steady_state_after_first_commit() 
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 400,
             total_messages: 800,
             storage_fingerprint: "seed:400".to_string(),
@@ -703,6 +705,7 @@ fn quarantine_failed_seed_bundle_moves_sidecars_and_uses_unique_paths() {
 fn record_pending_commit_derives_next_offset_from_processed_conversations() {
     let db_state = LexicalRebuildDbState {
         db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
         total_conversations: 100,
         total_messages: 200,
         storage_fingerprint: "seed:100".to_string(),
@@ -720,6 +723,7 @@ fn record_pending_commit_derives_next_offset_from_processed_conversations() {
 fn finalize_commit_derives_committed_offset_from_processed_conversations() {
     let db_state = LexicalRebuildDbState {
         db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
         total_conversations: 100,
         total_messages: 200,
         storage_fingerprint: "seed:100".to_string(),
@@ -738,6 +742,7 @@ fn finalize_commit_derives_committed_offset_from_processed_conversations() {
 fn keyset_checkpoint_round_trips_through_serialization() {
     let db_state = LexicalRebuildDbState {
         db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
         total_conversations: 500,
         total_messages: 1000,
         storage_fingerprint: "content-v1:500:999:5000".to_string(),
@@ -807,6 +812,7 @@ fn legacy_checkpoint_without_conversation_id_deserializes() {
 fn checkpoint_progress_is_monotone_across_commits() {
     let db_state = LexicalRebuildDbState {
         db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
         total_conversations: 1000,
         total_messages: 5000,
         storage_fingerprint: "seed:1000".to_string(),

@@ -658,7 +658,14 @@ impl FrankenConnectionManager {
         let mut guard = self.readers[slot].lock();
         let current_epoch = self.write_epoch.load(std::sync::atomic::Ordering::Acquire);
         if self.reader_epochs[slot].load(std::sync::atomic::Ordering::Acquire) != current_epoch
-            && let Ok(new_conn) = FrankenOwnerConnection::open_pool_reader(&self.db_path)
+            && let Ok(doctor_guard) = acquire_doctor_mutation_db_open_guard(
+                &self.db_path,
+                DOCTOR_MUTATION_DB_OPEN_LOCK_TIMEOUT,
+            )
+            && let Ok(new_conn) = FrankenOwnerConnection::open_pool_reader_with_doctor_guard(
+                &self.db_path,
+                &doctor_guard,
+            )
         {
             guard.close_best_effort_in_place();
             *guard = new_conn;

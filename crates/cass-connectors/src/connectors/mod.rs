@@ -198,6 +198,12 @@ fn collect_codex_rollout_files(sessions: &Path, since_ts: Option<i64>) -> io::Re
         entries.sort_by_key(|entry| entry.path());
         for entry in entries {
             let file_type = entry.file_type()?;
+            if file_type.is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "symlinked codex rollout entry requires directory-scan fallback",
+                ));
+            }
             let path = entry.path();
             if file_type.is_dir() {
                 pending_dirs.push(path);

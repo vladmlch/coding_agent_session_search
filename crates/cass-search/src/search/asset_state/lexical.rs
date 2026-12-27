@@ -228,7 +228,12 @@ pub fn lexical_generation_hollow_verdict(
 pub fn completed_lexical_checkpoint_indexed_docs(index_path: &Path, db_path: &Path) -> Option<u64> {
     let checkpoint = load_lexical_rebuild_checkpoint(index_path).ok().flatten()?;
     let certified = checkpoint.completed
-        && crate::stored_path_identity_matches(&checkpoint.db_path, db_path)
+        && cass_storage::storage::lexical_checkpoint_io::lexical_checkpoint_matches_db_strict(
+            &checkpoint.db_path,
+            checkpoint.archive_id.as_deref(),
+            &checkpoint.storage_fingerprint,
+            db_path,
+        )
         && checkpoint.schema_hash == SCHEMA_HASH
         && lexical_rebuild_page_size_is_compatible(checkpoint.page_size);
     certified.then_some(checkpoint.indexed_docs as u64)
@@ -270,8 +275,14 @@ pub(super) fn lexical_state_from_observations(
         && crate::search::quill_bridge::published_manifest_path(index_path).is_none()
         && !crate::search::tantivy::federated_search_manifest_path(index_path).exists()
         && index_path.join("meta.json").exists();
-    let checkpoint_db_matches =
-        checkpoint.map(|state| crate::stored_path_identity_matches(&state.db_path, db_path));
+    let checkpoint_db_matches = checkpoint.map(|state| {
+        cass_storage::storage::lexical_checkpoint_io::lexical_checkpoint_matches_db_strict(
+            &state.db_path,
+            state.archive_id.as_deref(),
+            &state.storage_fingerprint,
+            db_path,
+        )
+    });
     let schema_matches = checkpoint.map(|state| state.schema_hash == SCHEMA_HASH);
     let page_size_matches =
         checkpoint.map(|state| state.page_size == LEXICAL_REBUILD_PAGE_SIZE_PUBLIC);

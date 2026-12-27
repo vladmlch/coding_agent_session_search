@@ -159,6 +159,33 @@ pub(super) fn delete_duplicate_conversation_rows(
     // Explicit message delete (do not rely solely on cascade) so the
     // operation is correct even if FK enforcement is toggled off.
     tx.execute_compat(
+        "DELETE FROM snippets WHERE message_id IN (SELECT id FROM messages WHERE conversation_id = ?1)",
+        fparams![conversation_id],
+    )?;
+    tx.execute_compat(
+        "DELETE FROM conversation_tags WHERE conversation_id = ?1",
+        fparams![conversation_id],
+    )?;
+    tx.execute_compat(
+        "DELETE FROM viewer_search_regions WHERE conversation_id = ?1",
+        fparams![conversation_id],
+    )?;
+    tx.execute_compat(
+        "DELETE FROM viewer_search_region_marks WHERE conversation_id = ?1",
+        fparams![conversation_id],
+    )?;
+    for optional_sql in [
+        "DELETE FROM message_metrics WHERE conversation_id = ?1",
+        "DELETE FROM token_usage WHERE conversation_id = ?1",
+    ] {
+        if let Err(err) = tx.execute_compat(optional_sql, fparams![conversation_id]) {
+            let msg = err.to_string();
+            if !msg.contains("no such table") {
+                return Err(err.into());
+            }
+        }
+    }
+    tx.execute_compat(
         "DELETE FROM messages WHERE conversation_id = ?1",
         fparams![conversation_id],
     )?;

@@ -791,11 +791,17 @@ impl ModelDaemon {
 
                         self.touch_activity();
                         s.spawn(move || {
+                            struct ConnGuard<'a>(&'a std::sync::atomic::AtomicU64);
+                            impl Drop for ConnGuard<'_> {
+                                fn drop(&mut self) {
+                                    self.0.fetch_sub(1, Ordering::SeqCst);
+                                }
+                            }
+                            let _conn_guard = ConnGuard(&self.active_connections);
                             if let Err(e) = self.handle_connection(stream) {
                                 debug!(target: "coding_agent_search::daemon::core",
                                     error = %e, "Connection error");
                             }
-                            self.active_connections.fetch_sub(1, Ordering::SeqCst);
                         });
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {

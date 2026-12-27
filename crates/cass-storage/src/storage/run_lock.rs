@@ -131,7 +131,12 @@ pub fn lexical_rebuild_db_state_matches(
 ) -> bool {
     saved.total_conversations == current.total_conversations
         && saved.storage_fingerprint == current.storage_fingerprint
-        && lexical_rebuild_db_paths_match(&saved.db_path, &current.db_path)
+        && super::lexical_checkpoint_io::lexical_checkpoint_matches_db(
+            &saved.db_path,
+            saved.archive_id.as_deref(),
+            Path::new(&current.db_path),
+            current.archive_id.as_deref(),
+        )
 }
 
 pub fn lexical_rebuild_db_state_matches_legacy(
@@ -143,7 +148,12 @@ pub fn lexical_rebuild_db_state_matches_legacy(
         || saved.total_messages == current.total_messages;
     saved.total_conversations == current.total_conversations
         && messages_match
-        && lexical_rebuild_db_paths_match(&saved.db_path, &current.db_path)
+        && super::lexical_checkpoint_io::lexical_checkpoint_matches_db(
+            &saved.db_path,
+            saved.archive_id.as_deref(),
+            Path::new(&current.db_path),
+            current.archive_id.as_deref(),
+        )
 }
 
 /// Contention on the canonical maintenance lock is an admission outcome, not
@@ -419,6 +429,7 @@ impl Drop for IndexRunLockGuard {
             return;
         }
         let _metadata_io = index_run_metadata_io_lock();
+        let _write_guard = self.metadata_write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let _ = self.file.set_len(0);
         let _ = self.file.rewind();
         let _ = self.file.flush();
@@ -815,7 +826,8 @@ pub mod watch_startup_preflight {
                     // prevents a concurrent heartbeat tick from
                     // clobbering the `_TIMEOUT` breadcrumb after we
                     // truncate but before we finish writing.
-                    let _metadata_guard = metadata_write_lock.lock().ok();
+                    let _metadata_io = super::index_run_metadata_io_lock();
+                    let _metadata_guard = metadata_write_lock.lock().unwrap_or_else(|e| e.into_inner());
                     if let Err(err) =
                         rewrite_lock_phase_for_timeout(&lock_path, &timeout_phase, now_ms)
                     {

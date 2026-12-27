@@ -681,6 +681,7 @@ fn undo_one(
 
 fn blake3_of_file_if_exists(path: &Path) -> std::io::Result<Option<String>> {
     match fs::metadata(path) {
+        Ok(meta) if meta.is_dir() => Ok(None),
         Ok(_) => Ok(Some(blake3_of_file(path)?)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),

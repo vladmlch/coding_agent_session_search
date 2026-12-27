@@ -57,8 +57,15 @@ const DEFAULT_CAPACITY_PER_SHARD: usize = 256;
 /// This is particularly beneficial for:
 /// - TUI scrolling (repeated access to same results)
 /// - Detail view expansion (view -> expand -> view pattern)
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ConversationCacheKey {
+    cache_scope: String,
+    source_id: Option<String>,
+    source_path: String,
+}
+
 pub struct ConversationCache {
-    shards: [RwLock<LruCache<u64, Arc<ConversationView>>>; NUM_SHARDS],
+    shards: [RwLock<LruCache<ConversationCacheKey, Arc<ConversationView>>>; NUM_SHARDS],
     stats: CacheStats,
 }
 
@@ -75,19 +82,17 @@ impl ConversationCache {
         }
     }
 
-    /// Hash a cache scope + source identity to a u64 key using rustc-hash's FxHasher.
-    #[inline]
-    fn hash_key(cache_scope: Option<&str>, source_id: Option<&str>, source_path: &str) -> u64 {
+    fn make_key(cache_scope: Option<&str>, source_id: Option<&str>, source_path: &str) -> (u64, ConversationCacheKey) {
         use std::hash::{Hash, Hasher};
+        let norm_sid = source_id.map(|sid| super::identity::normalize_ui_source_id_value(Some(sid)));
+        let key = ConversationCacheKey {
+            cache_scope: cache_scope.unwrap_or("").to_owned(),
+            source_id: norm_sid,
+            source_path: source_path.to_owned(),
+        };
         let mut hasher = rustc_hash::FxHasher::default();
-        cache_scope.unwrap_or("").hash(&mut hasher);
-        if let Some(source_id) = source_id {
-            super::identity::normalize_ui_source_id_value(Some(source_id)).hash(&mut hasher);
-        } else {
-            "".hash(&mut hasher);
-        }
-        source_path.hash(&mut hasher);
-        hasher.finish()
+        key.hash(&mut hasher);
+        (hasher.finish(), key)
     }
 
     /// Get the shard index for a given hash.
@@ -108,11 +113,11 @@ impl ConversationCache {
         source_id: Option<&str>,
         source_path: &str,
     ) -> Option<Arc<ConversationView>> {
-        let hash = Self::hash_key(Some(cache_scope), source_id, source_path);
+        let (hash, key) = Self::make_key(Some(cache_scope), source_id, source_path);
         let shard_idx = Self::shard_index(hash);
         let mut shard = self.shards[shard_idx].write();
 
-        if let Some(cached) = shard.get(&hash) {
+        if let Some(cached) = shard.get(&key) {
             self.stats.hits.fetch_add(1, Ordering::Relaxed);
             Some(Arc::clone(cached))
         } else {
@@ -139,16 +144,16 @@ impl ConversationCache {
         source_path: &str,
         view: ConversationView,
     ) -> Arc<ConversationView> {
-        let hash = Self::hash_key(Some(cache_scope), source_id, source_path);
+        let (hash, key) = Self::make_key(Some(cache_scope), source_id, source_path);
         let shard_idx = Self::shard_index(hash);
         let arc = Arc::new(view);
 
         let mut shard = self.shards[shard_idx].write();
         // Only count eviction if shard is full AND key doesn't already exist
-        if shard.len() == shard.cap().get() && !shard.contains(&hash) {
+        if shard.len() == shard.cap().get() && !shard.contains(&key) {
             self.stats.evictions.fetch_add(1, Ordering::Relaxed);
         }
-        shard.put(hash, Arc::clone(&arc));
+        shard.put(key, Arc::clone(&arc));
 
         arc
     }
@@ -160,10 +165,10 @@ impl ConversationCache {
 
     /// Invalidate a specific cache entry scoped to a specific database identity.
     pub fn invalidate_scoped(&self, cache_scope: &str, source_id: Option<&str>, source_path: &str) {
-        let hash = Self::hash_key(Some(cache_scope), source_id, source_path);
+        let (hash, key) = Self::make_key(Some(cache_scope), source_id, source_path);
         let shard_idx = Self::shard_index(hash);
         let mut shard = self.shards[shard_idx].write();
-        shard.pop(&hash);
+        shard.pop(&key);
     }
 
     /// Invalidate all cache entries.

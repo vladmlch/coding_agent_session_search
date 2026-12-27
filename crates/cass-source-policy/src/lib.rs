@@ -150,7 +150,7 @@ pub fn resolve_existing_ancestor(path: &Path) -> io::Result<PathBuf> {
                 }
                 return Ok(resolved);
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {}
             Err(error) => return Err(error),
         }
     }

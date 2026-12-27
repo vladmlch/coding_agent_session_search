@@ -30,6 +30,7 @@ fn lexical_storage_fingerprint_matching_handles_jitter_and_size_drift() {
 fn hollow_probe_checkpoint(db_path: &Path, indexed_docs: usize) -> LexicalRebuildCheckpoint {
     LexicalRebuildCheckpoint {
         db_path: db_path.display().to_string(),
+        archive_id: None,
         total_conversations: 10,
         storage_fingerprint: "content-v1:10:10:100".to_string(),
         committed_offset: 10,
@@ -306,6 +307,7 @@ fn lexical_state_marks_fingerprint_mismatch_stale() {
 
     let checkpoint = LexicalRebuildCheckpoint {
         db_path: db_path.display().to_string(),
+        archive_id: None,
         total_conversations: 10,
         storage_fingerprint: "before".to_string(),
         committed_offset: 10,
@@ -367,6 +369,7 @@ fn lexical_state_treats_age_as_covered_by_a_matching_fingerprint() {
 
     let checkpoint = LexicalRebuildCheckpoint {
         db_path: db_path.display().to_string(),
+        archive_id: None,
         total_conversations: 10,
         storage_fingerprint: "content-v1:10:10:100".to_string(),
         committed_offset: 10,
@@ -432,6 +435,7 @@ fn lexical_state_keeps_unknown_age_stale_even_with_a_matching_fingerprint() {
 
     let checkpoint = LexicalRebuildCheckpoint {
         db_path: db_path.display().to_string(),
+        archive_id: None,
         total_conversations: 10,
         storage_fingerprint: "content-v1:10:10:100".to_string(),
         committed_offset: 10,
@@ -477,6 +481,7 @@ fn lexical_state_marks_checkpoint_db_mismatch_stale_without_fingerprint_probe() 
 
     let checkpoint = LexicalRebuildCheckpoint {
         db_path: other_db_path.display().to_string(),
+        archive_id: None,
         total_conversations: 10,
         storage_fingerprint: "old-db-fingerprint".to_string(),
         committed_offset: 10,
@@ -564,6 +569,7 @@ fn lexical_state_keeps_progress_visible_during_active_rebuild_despite_fingerprin
 
     let checkpoint = LexicalRebuildCheckpoint {
         db_path: db_path.display().to_string(),
+        archive_id: None,
         total_conversations: 10,
         storage_fingerprint: "before".to_string(),
         committed_offset: 4,
@@ -631,6 +637,7 @@ fn lexical_state_hides_progress_for_incompatible_page_size_checkpoint() {
 
     let checkpoint = LexicalRebuildCheckpoint {
         db_path: db_path.display().to_string(),
+        archive_id: None,
         total_conversations: 10,
         storage_fingerprint: "before".to_string(),
         committed_offset: 4,
@@ -682,6 +689,7 @@ fn lexical_state_prefers_newer_maintenance_heartbeat_over_stale_checkpoint_times
 
     let checkpoint = LexicalRebuildCheckpoint {
         db_path: db_path.display().to_string(),
+        archive_id: None,
         total_conversations: 10,
         storage_fingerprint: "before".to_string(),
         committed_offset: 4,
@@ -740,6 +748,7 @@ fn lexical_state_ignores_rebuild_lock_for_different_database() {
 
     let checkpoint = LexicalRebuildCheckpoint {
         db_path: db_path.display().to_string(),
+        archive_id: None,
         total_conversations: 10,
         storage_fingerprint: "before".to_string(),
         committed_offset: 4,

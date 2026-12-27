@@ -12,6 +12,8 @@ use crate::storage::sqlite::FrankenStorage;
 #[serde(deny_unknown_fields)]
 pub struct LexicalRebuildDbState {
     pub db_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_id: Option<String>,
     pub total_conversations: usize,
     #[serde(default)]
     pub total_messages: usize,
@@ -21,6 +23,7 @@ pub struct LexicalRebuildDbState {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LexicalRebuildCheckpoint {
     pub db_path: String,
+    pub archive_id: Option<String>,
     pub total_conversations: usize,
     pub storage_fingerprint: String,
     pub committed_offset: i64,
@@ -187,6 +190,7 @@ pub fn load_lexical_rebuild_checkpoint(
 
     Ok(Some(LexicalRebuildCheckpoint {
         db_path: state.db.db_path,
+        archive_id: state.db.archive_id,
         total_conversations: state.db.total_conversations,
         storage_fingerprint: state.db.storage_fingerprint,
         committed_offset: state.committed_offset,
@@ -424,4 +428,85 @@ mod tests {
         assert_eq!(fallback_checkpoint.indexed_region_docs, 2);
         Ok(())
     }
+}
+
+
+/// Read the combined `{archive_id}:{archive_generation}` token (or legacy `archive_id`)
+/// from a SQLite archive in strict read-only mode without modifying any files.
+pub fn read_archive_id_readonly(db_path: &Path) -> Option<String> {
+    let storage = FrankenStorage::open_strict_readonly(db_path).ok()?;
+    storage
+        .archive_identity_token()
+        .ok()
+        .flatten()
+        .filter(|id| !id.is_empty())
+}
+
+fn read_archive_identity_and_fingerprint_readonly(
+    db_path: &Path,
+    compute_fingerprint: bool,
+) -> (Option<String>, Option<String>) {
+    let Ok(storage) = FrankenStorage::open_strict_readonly(db_path) else {
+        return (None, None);
+    };
+    let archive_id = storage
+        .archive_identity_token()
+        .ok()
+        .flatten()
+        .filter(|id| !id.is_empty());
+    let fingerprint = if compute_fingerprint {
+        crate::storage::archive_fingerprint::lexical_storage_fingerprint_for_storage(&storage).ok()
+    } else {
+        None
+    };
+    (archive_id, fingerprint)
+}
+
+/// Match a lexical checkpoint against a target SQLite database.
+///
+/// When both sides carry an archive identity/generation token (`{archive_id}:{archive_generation}`
+/// or legacy `archive_id`), identity is determined by exact token equality — allowing copied or
+/// renamed data directories to work in strict read-only mode while rejecting mismatched,
+/// older/newer, or divergent same-`archive_id` clones (even with identical counts, max IDs,
+/// and tail records). Legacy checkpoints/DBs without `archive_id` fall back to normalized path identity.
+pub fn lexical_checkpoint_matches_db(
+    checkpoint_db_path: &str,
+    checkpoint_archive_id: Option<&str>,
+    current_db_path: &Path,
+    current_archive_id: Option<&str>,
+) -> bool {
+    match (checkpoint_archive_id, current_archive_id) {
+        (Some(saved), Some(current)) => saved == current,
+        _ => crate::model::paths::stored_path_identity_matches(checkpoint_db_path, current_db_path),
+    }
+}
+
+/// Strict match requiring both identity+generation (`{archive_id}:{archive_generation}` or legacy
+/// path) AND, whenever the checkpoint carries a `content-v1:` fingerprint and the DB is readable,
+/// exact storage-fingerprint equality.
+pub fn lexical_checkpoint_matches_db_strict(
+    checkpoint_db_path: &str,
+    checkpoint_archive_id: Option<&str>,
+    checkpoint_storage_fingerprint: &str,
+    current_db_path: &Path,
+) -> bool {
+    let want_fp = checkpoint_storage_fingerprint.starts_with("content-v1:");
+    let (current_archive_id, current_fp) =
+        read_archive_identity_and_fingerprint_readonly(current_db_path, want_fp);
+    if !lexical_checkpoint_matches_db(
+        checkpoint_db_path,
+        checkpoint_archive_id,
+        current_db_path,
+        current_archive_id.as_deref(),
+    ) {
+        return false;
+    }
+    if want_fp {
+        if let Some(ref cur) = current_fp {
+            if cur != checkpoint_storage_fingerprint {
+                return false;
+            }
+        }
+    }
+    true
 }

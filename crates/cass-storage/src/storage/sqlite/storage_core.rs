@@ -1,3 +1,4 @@
+use crate::franken_sync::compat::ConnectionExt;
 use super::backup_and_integrity::{
     MAX_BACKUPS, MigrationError, NewerArchiveSchema, cleanup_old_backups, create_backup,
     remove_database_files,
@@ -485,6 +486,8 @@ impl FrankenStorage {
                 retry_transient_storage_op("run_migrations", || storage.run_migrations())?;
                 storage.apply_config()?;
                 ensure_token_semantics_v2_for_writable_open(&storage)?;
+                let _ = storage.ensure_archive_id()?;
+                let _ = storage.ensure_archive_generation()?;
                 Ok(storage)
             }
             ArchiveDisposition::Current => {
@@ -509,9 +512,70 @@ impl FrankenStorage {
                 }
                 storage.apply_config()?;
                 ensure_token_semantics_v2_for_writable_open(&storage)?;
+                let _ = storage.ensure_archive_id()?;
+                let _ = storage.ensure_archive_generation()?;
                 Ok(storage)
             }
         }
+    }
+
+    /// Read the current write-generation token stamped in `meta.archive_generation`, if present.
+    pub fn archive_generation(&self) -> Result<Option<String>> {
+        let rows = self.conn.query("SELECT value FROM meta WHERE key = 'archive_generation' LIMIT 1;")?;
+        Ok(rows.first().and_then(|r| r.get_typed::<String>(0).ok()))
+    }
+
+    /// Ensure a `meta.archive_generation` exists on writable opens.
+    pub fn ensure_archive_generation(&self) -> Result<String> {
+        if let Some(existing) = self.archive_generation()? {
+            if !existing.is_empty() {
+                return Ok(existing);
+            }
+        }
+        self.rotate_archive_generation()
+    }
+
+    /// Rotate `meta.archive_generation` to a fresh 128-bit random token on archive content mutation.
+    pub fn rotate_archive_generation(&self) -> Result<String> {
+        let generated = format!("{:032x}", rand::random::<u128>());
+        self.conn.execute_with_params(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('archive_generation', ?1)",
+            &[crate::franken_sync::SqliteValue::Text(generated.clone().into())],
+        )?;
+        Ok(generated)
+    }
+
+    /// Return combined `{archive_id}:{archive_generation}` token (or legacy `archive_id`).
+    pub fn archive_identity_token(&self) -> Result<Option<String>> {
+        let Some(aid) = self.archive_id()?.filter(|v| !v.is_empty()) else {
+            return Ok(None);
+        };
+        match self.archive_generation()?.filter(|v| !v.is_empty()) {
+            Some(gen_tok) => Ok(Some(format!("{aid}:{gen_tok}"))),
+            None => Ok(Some(aid)),
+        }
+    }
+
+    /// Read the immutable archive identity stamped in `meta.archive_id`, if present.
+    pub fn archive_id(&self) -> Result<Option<String>> {
+        let rows = self.conn.query("SELECT value FROM meta WHERE key = 'archive_id' LIMIT 1;")?;
+        Ok(rows.first().and_then(|r| r.get_typed::<String>(0).ok()))
+    }
+
+    /// Ensure an immutable `meta.archive_id` exists on writable opens without
+    /// modifying an already-stamped archive.
+    pub fn ensure_archive_id(&self) -> Result<String> {
+        if let Some(existing) = self.archive_id()?
+            && !existing.is_empty()
+        {
+            return Ok(existing);
+        }
+        let generated = format!("{:032x}", rand::random::<u128>());
+        self.conn.execute_compat(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES ('archive_id', ?1)",
+            fparams![generated.clone()],
+        )?;
+        Ok(self.archive_id()?.unwrap_or(generated))
     }
 
     /// Open an existing archive for a narrowly scoped derived-FTS repair.

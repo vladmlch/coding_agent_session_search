@@ -66,9 +66,25 @@ pub fn federated_search_manifest_path(index_path: &Path) -> PathBuf {
 }
 
 pub fn write_root_schema_hash_file(index_path: &Path) -> Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
     let path = index_path.join(SCHEMA_HASH_FILE);
-    fs::write(&path, format!("{{\"schema_hash\":\"{CASS_SCHEMA_HASH}\"}}"))
-        .with_context(|| format!("writing cass schema hash metadata {}", path.display()))
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = index_path.join(format!(".{SCHEMA_HASH_FILE}.tmp.{}.{seq}", std::process::id()));
+    let payload = format!("{{\"schema_hash\":\"{CASS_SCHEMA_HASH}\"}}");
+    {
+        let mut f = fs::File::create(&tmp_path)
+            .with_context(|| format!("creating temp cass schema hash metadata {}", tmp_path.display()))?;
+        f.write_all(payload.as_bytes())
+            .with_context(|| format!("writing temp cass schema hash metadata {}", tmp_path.display()))?;
+        f.sync_all()
+            .with_context(|| format!("syncing temp cass schema hash metadata {}", tmp_path.display()))?;
+    }
+    fs::rename(&tmp_path, &path).with_context(|| {
+        let _ = fs::remove_file(&tmp_path);
+        format!("atomically publishing cass schema hash metadata {}", path.display())
+    })
 }
 
 pub fn current_schema_hash_file_matches(index_path: &Path) -> Result<()> {

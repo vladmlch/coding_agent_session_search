@@ -611,6 +611,7 @@ fn gh494_bound_staged_reconciliation_refuses_missing_content_without_mutation() 
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: tmp.path().join("db.sqlite").to_string_lossy().into_owned(),
+        archive_id: None,
             total_conversations: 2,
             total_messages: 4,
             storage_fingerprint: "content-v1:2:2:4".to_owned(),
@@ -1123,6 +1124,7 @@ fn gh494_pending_staged_commit_does_not_advance_when_only_live_differs() {
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/fixture/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 2,
             total_messages: 4,
             storage_fingerprint: "content-v1:2:2:4".to_string(),
@@ -1156,6 +1158,7 @@ fn gh494_pending_staged_commit_advances_from_the_candidate_manifest() {
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/fixture/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 2,
             total_messages: 4,
             storage_fingerprint: "content-v1:2:2:4".to_string(),
@@ -1199,6 +1202,7 @@ fn gh523_killed_staged_rebuild_resumes_from_its_last_commit_not_its_heartbeat() 
         let mut state = LexicalRebuildState::new(
             LexicalRebuildDbState {
                 db_path: "/fixture/agent_search.db".to_string(),
+        archive_id: None,
                 total_conversations: 3,
                 total_messages: 6,
                 storage_fingerprint: "content-v1:3:3:6".to_string(),

@@ -412,6 +412,7 @@ impl FrankenStorage {
         for key in mirror_keys {
             tx.execute_compat("DELETE FROM meta WHERE key = ?1", fparams![key.as_str()])?;
         }
+        tx.execute_with_params("INSERT OR REPLACE INTO meta (key, value) VALUES ('archive_generation', ?1)", &[crate::franken_sync::SqliteValue::Text(format!("{:032x}", rand::random::<u128>()).into())])?;
         tx.commit()?;
         result.exclusions_removed = listed.exclusions.len();
         result.legacy_sources_removed = listed.legacy_sources.len();
@@ -521,6 +522,7 @@ impl FrankenStorage {
                 fparams![path.as_str()],
             )?;
         }
+        tx.execute_with_params("INSERT OR REPLACE INTO meta (key, value) VALUES ('archive_generation', ?1)", &[crate::franken_sync::SqliteValue::Text(format!("{:032x}", rand::random::<u128>()).into())])?;
         tx.commit()?;
         Ok(())
     }
@@ -803,6 +805,7 @@ impl FrankenStorage {
         for candidate in &matched {
             delete_duplicate_conversation_rows(&tx, candidate.id)?;
         }
+        tx.execute_with_params("INSERT OR REPLACE INTO meta (key, value) VALUES ('archive_generation', ?1)", &[crate::franken_sync::SqliteValue::Text(format!("{:032x}", rand::random::<u128>()).into())])?;
         tx.commit()?;
         self.invalidate_fts_messages_present_cache();
         report.conversations_deleted = matched.len();
@@ -916,6 +919,7 @@ impl FrankenStorage {
         for candidate in &result.pairs {
             delete_duplicate_conversation_rows(&tx, candidate.drop_conversation_id)?;
         }
+        tx.execute_with_params("INSERT OR REPLACE INTO meta (key, value) VALUES ('archive_generation', ?1)", &[crate::franken_sync::SqliteValue::Text(format!("{:032x}", rand::random::<u128>()).into())])?;
         tx.commit()?;
 
         // The derived FTS shadow rows for the dropped messages are now stale.
@@ -1030,6 +1034,7 @@ impl FrankenStorage {
         for drop_id in &drop_ids {
             delete_duplicate_conversation_rows(&tx, *drop_id)?;
         }
+        tx.execute_with_params("INSERT OR REPLACE INTO meta (key, value) VALUES ('archive_generation', ?1)", &[crate::franken_sync::SqliteValue::Text(format!("{:032x}", rand::random::<u128>()).into())])?;
         tx.commit()?;
         self.invalidate_fts_messages_present_cache();
         Ok(result)
@@ -1129,6 +1134,7 @@ impl FrankenStorage {
             delete_duplicate_conversation_rows(&tx, row.conversation_id)?;
         }
         clear_semantic_embed_watermark_after_deletion(&tx)?;
+        tx.execute_with_params("INSERT OR REPLACE INTO meta (key, value) VALUES ('archive_generation', ?1)", &[crate::franken_sync::SqliteValue::Text(format!("{:032x}", rand::random::<u128>()).into())])?;
         tx.commit()?;
         self.invalidate_fts_messages_present_cache();
         Ok(retired)

@@ -949,15 +949,19 @@ pub(in crate::search::query) fn quick_prefix_snippet(
         while chars_taken < max_chars {
             if current_idx == match_start_char_idx {
                 snippet.push_str("**");
+                let mut exhausted = false;
                 for _ in 0..query_char_len {
                     if let Some(ch) = chars_iter.next() {
                         snippet.push(ch);
                         chars_taken += 1;
                         current_idx += 1;
+                    } else {
+                        exhausted = true;
+                        break;
                     }
                 }
                 snippet.push_str("**");
-                if chars_taken >= max_chars {
+                if exhausted || chars_taken >= max_chars {
                     break;
                 }
                 continue;
@@ -1011,15 +1015,19 @@ pub(in crate::search::query) fn cached_prefix_snippet(
         while chars_taken < max_chars {
             if current_idx == match_start_char_idx {
                 snippet.push_str("**");
+                let mut exhausted = false;
                 for _ in 0..query_char_len {
                     if let Some(ch) = chars_iter.next() {
                         snippet.push(ch);
                         chars_taken += 1;
                         current_idx += 1;
+                    } else {
+                        exhausted = true;
+                        break;
                     }
                 }
                 snippet.push_str("**");
-                if chars_taken >= max_chars {
+                if exhausted || chars_taken >= max_chars {
                     break;
                 }
                 continue;

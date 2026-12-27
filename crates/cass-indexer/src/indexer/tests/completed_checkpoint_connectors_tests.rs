@@ -392,6 +392,7 @@ fn matching_lexical_rebuild_state_status_if_present_skips_db_state_without_check
         load_current_db_state_called.set(true);
         Ok(LexicalRebuildDbState {
             db_path: "unused.db".to_string(),
+        archive_id: None,
             total_conversations: 1,
             total_messages: 0,
             storage_fingerprint: "content-v1:1:1:1".to_string(),
@@ -413,6 +414,7 @@ fn completed_checkpoint_can_match_without_content_fingerprint() {
 
     let checkpoint_db_state = LexicalRebuildDbState {
         db_path: db_path.to_string_lossy().into_owned(),
+        archive_id: None,
         total_conversations: 7,
         total_messages: 0,
         storage_fingerprint: "content-v1:7:42:42".to_string(),
@@ -477,6 +479,7 @@ fn incomplete_checkpoint_still_requires_content_fingerprint() {
 
     let checkpoint_db_state = LexicalRebuildDbState {
         db_path: db_path.to_string_lossy().into_owned(),
+        archive_id: None,
         total_conversations: 7,
         total_messages: 0,
         storage_fingerprint: "content-v1:7:42:42".to_string(),
@@ -506,6 +509,7 @@ fn nonresumable_staged_checkpoint_can_restart_without_current_fingerprint() {
 
     let checkpoint_db_state = LexicalRebuildDbState {
         db_path: db_path.to_string_lossy().into_owned(),
+        archive_id: None,
         total_conversations: 400,
         total_messages: 0,
         storage_fingerprint: "content-v1:400:1200:4800".to_string(),
@@ -542,6 +546,7 @@ fn nonresumable_staged_checkpoint_can_restart_without_current_fingerprint() {
     let mut legacy_state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: db_path.to_string_lossy().into_owned(),
+        archive_id: None,
             total_conversations: 400,
             total_messages: 0,
             storage_fingerprint: "content-v1:400:1200:4800".to_string(),
@@ -574,6 +579,7 @@ fn readonly_db_probe_classifies_nonresumable_staged_checkpoint() {
     fs::create_dir_all(&index_path).unwrap();
     let checkpoint_db_state = LexicalRebuildDbState {
         db_path: db_path.to_string_lossy().into_owned(),
+        archive_id: None,
         total_conversations: 0,
         total_messages: 0,
         storage_fingerprint: "content-v1:0:0:0".to_string(),
@@ -646,6 +652,7 @@ fn plain_index_restarts_legacy_checkpoint_with_stale_count_to_quill_completion()
     fs::create_dir_all(&index_path).unwrap();
     let checkpoint_db_state = LexicalRebuildDbState {
         db_path: db_path.to_string_lossy().into_owned(),
+        archive_id: None,
         total_conversations: 0,
         total_messages: 0,
         storage_fingerprint: lexical_rebuild_deferred_content_fingerprint(0),

@@ -12,6 +12,7 @@ fn reconcile_pending_lexical_commit_rolls_back_uncommitted_batch_when_meta_uncha
 
     let db_state = LexicalRebuildDbState {
         db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
         total_conversations: 400,
         total_messages: 800,
         storage_fingerprint: "seed:400".to_string(),
@@ -89,6 +90,7 @@ fn legacy_lexical_rebuild_page_size_still_counts_as_pending_rebuild() {
 
     let db_state = LexicalRebuildDbState {
         db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
         total_conversations: 400,
         total_messages: 800,
         storage_fingerprint: "seed:400".to_string(),
@@ -112,6 +114,7 @@ fn pending_lexical_rebuild_matches_equivalent_db_path_spellings() {
 
     let checkpoint_db_state = LexicalRebuildDbState {
         db_path: db_path_variant.to_string_lossy().into_owned(),
+        archive_id: None,
         total_conversations: 400,
         total_messages: 800,
         storage_fingerprint: "seed:400".to_string(),
@@ -135,12 +138,14 @@ fn pending_lexical_rebuild_matches_equivalent_db_path_spellings() {
 fn legacy_lexical_rebuild_matches_despite_storage_fingerprint_drift_when_counts_match() {
     let checkpoint_db_state = LexicalRebuildDbState {
         db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
         total_conversations: 400,
         total_messages: 0,
         storage_fingerprint: "22396870656:1776366130822:8536672:1776366130775".to_string(),
     };
     let current_db_state = LexicalRebuildDbState {
         db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
         total_conversations: 400,
         total_messages: 800,
         storage_fingerprint: "22396870656:1776384918595:8577872:1776384918548".to_string(),
@@ -154,12 +159,14 @@ fn legacy_lexical_rebuild_matches_despite_storage_fingerprint_drift_when_counts_
 fn lexical_rebuild_rejects_resume_when_content_fingerprint_changes() {
     let checkpoint_db_state = LexicalRebuildDbState {
         db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
         total_conversations: 400,
         total_messages: 0,
         storage_fingerprint: "content-v1:400:1200:4800".to_string(),
     };
     let current_db_state = LexicalRebuildDbState {
         db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
         total_conversations: 400,
         total_messages: 0,
         storage_fingerprint: "content-v1:400:1200:4801".to_string(),
@@ -177,6 +184,7 @@ fn normalize_legacy_lexical_rebuild_page_size_adopts_current_contract() {
 
     let db_state = LexicalRebuildDbState {
         db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
         total_conversations: 400,
         total_messages: 800,
         storage_fingerprint: "seed:400".to_string(),
@@ -248,6 +256,7 @@ fn incompatible_lexical_rebuild_page_size_does_not_count_as_pending_rebuild() {
 
     let db_state = LexicalRebuildDbState {
         db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
         total_conversations: 400,
         total_messages: 800,
         storage_fingerprint: "seed:400".to_string(),
@@ -268,6 +277,7 @@ fn clear_lexical_rebuild_state_removes_stale_snapshot() {
     let state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 12,
             total_messages: 24,
             storage_fingerprint: "seed:12".to_string(),
@@ -298,6 +308,7 @@ fn load_active_lexical_rebuild_pipeline_runtime_ignores_empty_snapshot() {
     let state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 12,
             total_messages: 24,
             storage_fingerprint: "seed:12".to_string(),
@@ -325,6 +336,7 @@ fn prepare_lexical_rebuild_state_for_active_run_clears_stale_runtime_and_persist
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 12,
             total_messages: 24,
             storage_fingerprint: "seed:12".to_string(),
@@ -392,6 +404,7 @@ fn prepare_lexical_rebuild_state_for_active_run_preserves_completed_runtime_snap
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 12,
             total_messages: 24,
             storage_fingerprint: "seed:12".to_string(),
@@ -419,6 +432,7 @@ fn persist_lexical_rebuild_state_for_active_run_start_overwrites_stale_checkpoin
     let mut stale_state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 999,
             total_messages: 1998,
             storage_fingerprint: "stale-seed".to_string(),
@@ -465,6 +479,7 @@ fn persist_lexical_rebuild_state_for_active_run_start_overwrites_stale_checkpoin
     let fresh_state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 12,
             total_messages: 24,
             storage_fingerprint: "fresh-seed".to_string(),
@@ -499,6 +514,7 @@ fn persist_pending_lexical_rebuild_progress_refreshes_runtime_when_progress_is_u
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 12,
             total_messages: 24,
             storage_fingerprint: "seed:12".to_string(),
@@ -642,6 +658,7 @@ fn persist_pending_lexical_rebuild_progress_treats_active_waiters_as_transient()
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 12,
             total_messages: 24,
             storage_fingerprint: "seed:12".to_string(),
@@ -702,6 +719,7 @@ fn stale_stage_heartbeat_does_not_rewind_rebuild_checkpoint() {
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 12,
             total_messages: 24,
             storage_fingerprint: "seed:12".to_string(),
@@ -812,6 +830,7 @@ fn persist_pending_lexical_rebuild_progress_can_reuse_cached_base_meta_fingerpri
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 12,
             total_messages: 24,
             storage_fingerprint: "seed:12".to_string(),
@@ -874,6 +893,7 @@ fn commit_lexical_rebuild_progress_without_finalized_checkpoint_persist_leaves_r
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 1,
             total_messages: 1,
             storage_fingerprint: "seed:1".to_string(),
@@ -966,6 +986,7 @@ fn maybe_persist_staged_lexical_rebuild_progress_skips_write_until_heartbeat_is_
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 12,
             total_messages: 24,
             storage_fingerprint: "seed:12".to_string(),
@@ -1043,6 +1064,7 @@ fn maybe_persist_staged_lexical_rebuild_progress_force_refreshes_runtime_without
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 12,
             total_messages: 24,
             storage_fingerprint: "seed:12".to_string(),
@@ -1162,6 +1184,7 @@ fn load_lexical_rebuild_checkpoint_reports_pending_progress() {
     let mut state = LexicalRebuildState::new(
         LexicalRebuildDbState {
             db_path: "/tmp/agent_search.db".to_string(),
+        archive_id: None,
             total_conversations: 12,
             total_messages: 24,
             storage_fingerprint: "seed:12".to_string(),

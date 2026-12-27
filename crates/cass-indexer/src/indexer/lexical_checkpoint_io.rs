@@ -51,8 +51,18 @@ pub(in crate::indexer) fn completed_lexical_checkpoint_conversations(
     db_path: &Path,
 ) -> Option<usize> {
     let state = load_lexical_rebuild_state(index_path).ok().flatten()?;
+    let current_archive_id = state
+        .db
+        .archive_id
+        .as_deref()
+        .and_then(|_| cass_storage::storage::lexical_checkpoint_io::read_archive_id_readonly(db_path));
     (state.completed
-        && cass_model::model::paths::stored_path_identity_matches(&state.db.db_path, db_path))
+        && cass_storage::storage::lexical_checkpoint_io::lexical_checkpoint_matches_db(
+            &state.db.db_path,
+            state.db.archive_id.as_deref(),
+            db_path,
+            current_archive_id.as_deref(),
+        ))
     .then_some(state.db.total_conversations)
 }
 

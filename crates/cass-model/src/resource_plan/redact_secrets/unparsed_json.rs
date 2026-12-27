@@ -526,7 +526,16 @@ fn string_end(text: &str, start: usize) -> (usize, bool) {
         if byte == bytes[start] {
             return (at + 1, true);
         }
-        at += if byte == b'\\' { 2 } else { 1 };
+        if byte == b'\\' {
+            let next = at + 1;
+            if next < bytes.len() {
+                at = next + text[next..].chars().next().map_or(1, char::len_utf8);
+            } else {
+                at = bytes.len();
+            }
+        } else {
+            at += 1;
+        }
     }
     (text.len(), false)
 }

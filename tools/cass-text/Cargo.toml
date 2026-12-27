@@ -17,8 +17,8 @@ cass-model = { path = "../../crates/cass-model" }
 cass-normalized-bridge = { path = "../../crates/cass-normalized-bridge" }
 cass-storage = { path = "../../crates/cass-storage" }
 clap = { version = "4.6.1", features = ["derive"] }
-franken-agent-scan-core = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "d5bef405c411ea90b69ee08e52085657a0150e8d" }
-frankensearch-quill = { version = "=0.4.1", git = "https://github.com/vladmlch/frankensearch", rev = "dd6edfb7fe764703ec2874cf8502d42b7d72fc49" }
+franken-agent-scan-core = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "da3573d597d05f89185875a195e62cc50478f8d1" }
+frankensearch-quill = { version = "=0.4.1", git = "https://github.com/vladmlch/frankensearch", rev = "7e868e2b652ac068422998178e97c69e636881ff" }
 serde_json = "1"
 
 [dev-dependencies]

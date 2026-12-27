@@ -474,6 +474,10 @@ pub fn is_sensitive_json_field(key: &str) -> bool {
             | "credential"
             | "credentials"
             | "authorization"
+            | "proxyauthorization"
+            | "signingkey"
+            | "encryptionkey"
+            | "masterkey"
             | "cookie"
             | "setcookie"
             | "privatekey"
@@ -527,15 +531,15 @@ pub const AWS_SECRET_KEY_PATTERN: &str =
 pub const AWS_SESSION_TOKEN_PATTERN: &str = r#"(?i)(?-u:\b)aws[_-]?(?:session|security)[_-]?token\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n]){8,}"|'(?:\\.|[^'\\\r\n]){8,}'|[^\s,;}\]]{8,})"#;
 // ubs:ignore[rust.security.hardcoded-secrets] — secret detection regex pattern, not a credential
 pub const GITHUB_TOKEN_PATTERN: &str =
-    r"(?-u:\b)(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,})(?-u:\b)";
+    r"(?-u:\b)(?:gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{20,})(?-u:\b)";
 // ubs:ignore[rust.security.hardcoded-secrets] — secret detection regex pattern, not a credential
 pub const OPENAI_API_KEY_PATTERN: &str =
-    r"(?-u:\b)(?:sk-(?:proj-|admin-)[A-Za-z0-9_-]{19,}[A-Za-z0-9_]|sk-[A-Za-z0-9]{20,})(?-u:\b)";
+    r"(?-u:\b)(?:sk-(?:proj-|admin-|svcacct-)[A-Za-z0-9_-]{19,}[A-Za-z0-9_]|sk-[A-Za-z0-9]{20,})(?-u:\b)";
 // ubs:ignore[rust.security.hardcoded-secrets] — secret detection regex pattern, not a credential
 pub const ANTHROPIC_API_KEY_PATTERN: &str =
     r"(?-u:\b)sk-ant-(?:api[0-9]{2}-)?[A-Za-z0-9_-]{19,}[A-Za-z0-9_](?-u:\b)";
 // ubs:ignore[rust.security.hardcoded-secrets] — secret detection regex pattern, not a credential
-pub const BEARER_TOKEN_PATTERN: &str = r"(?i)(?-u:\b)Bearer[ \t]+[A-Za-z0-9._~+/=-]{8,}";
+pub const BEARER_TOKEN_PATTERN: &str = r"(?i)(?-u:\b)(?:Bearer[ \t]+[A-Za-z0-9._~+/=-]{8,}|(?:proxy-)?authorization[ \t]*:[ \t]*(?:Basic|Token|Digest|AWS4-HMAC-SHA256)[ \t]+[^\r\n\s,;]{6,})";
 pub const JWT_PATTERN: &str =
     r"(?-u:\b)eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+(?-u:\b)";
 pub const PRIVATE_KEY_BLOCK_PATTERN: &str = concat!(
@@ -550,11 +554,11 @@ pub const PRIVATE_KEY_BLOCK_PATTERN: &str = concat!(
     r")",
 );
 pub const DATABASE_URL_PATTERN: &str =
-    r#"(?i)(?-u:\b)(postgres|postgresql|mysql|mongodb(?:\+srv)?|redis|amqp)://[^\s'"]{8,}"#;
-pub const GENERIC_SECRET_ASSIGNMENT_PATTERN: &str = r#"(?i)(?-u:\b)(?:api[ _-]?(?:key|secret|token)|auth[ _-]?token|access[ _-]?(?:token|key)|secret[ _-]?key|session[ _-]?token|password|passwd|passphrase|token|secret|authorization)\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n]){4,}"|'(?:\\.|[^'\\\r\n]){4,}'|[^\s,;}\]]{8,})"#;
+    r#"(?i)(?-u:\b)(postgres|postgresql|mysql|mongodb(?:\+srv)?|rediss?|amqps?)://[^\s'"]{8,}"#;
+pub const GENERIC_SECRET_ASSIGNMENT_PATTERN: &str = r#"(?i)(?-u:\b)(?:[A-Za-z0-9_]*_)?(?:api[ _-]?(?:key|secret|token)|auth[ _-]?token|access[ _-]?(?:token|key)|secret[ _-]?key|session[ _-]?token|password|passwd|passphrase|token|secret|(?:proxy-)?authorization|set-cookie|cookie)\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n]){4,}"|'(?:\\.|[^'\\\r\n]){4,}'|[^\s,;}\]]{8,})"#;
 // ubs:ignore[rust.security.hardcoded-secrets] — secret detection regex pattern, not a credential
-pub const SLACK_TOKEN_PATTERN: &str = r"(?-u:\b)xox[bpsaor]-[A-Za-z0-9\-]{10,}";
-pub const STRIPE_KEY_PATTERN: &str = r"(?-u:\b)[spr]k_live_[A-Za-z0-9]{20,}";
+pub const SLACK_TOKEN_PATTERN: &str = r"(?-u:\b)x(?:ox[bpsaor]|app)-[A-Za-z0-9\-]{10,}";
+pub const STRIPE_KEY_PATTERN: &str = r"(?-u:\b)(?:(?:[spr]k_live_|whsec_)[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_\-]{35}|(?:glpat|gldt|glrt)-[A-Za-z0-9_\-]{20,})";
 
 /// All built-in patterns, compiled once on first use.
 static SECRET_PATTERNS: Lazy<Vec<SecretPattern>> = Lazy::new(|| {
@@ -706,7 +710,7 @@ pub fn insert_redacted_json_entry(
 pub fn redact_json(value: &serde_json::Value) -> serde_json::Value {
     match value {
         serde_json::Value::String(s) => {
-            let redacted = if s.contains('"') && s.contains(':') && (s.contains('{') || s.contains('[')) {
+            let redacted = if s.contains('"') && s.contains(':') {
                 redact_content(s)
             } else {
                 redact_text(s).into_owned()
@@ -1105,7 +1109,14 @@ impl MemoizingRedactor {
     /// per-string regex cost.
     pub fn redact_json(&mut self, value: &serde_json::Value) -> serde_json::Value {
         match value {
-            serde_json::Value::String(s) => serde_json::Value::String(self.redact_text(s)),
+            serde_json::Value::String(s) => {
+                let redacted = if s.contains('"') && s.contains(':') {
+                    redact_content(s)
+                } else {
+                    self.redact_text(s)
+                };
+                serde_json::Value::String(redacted)
+            },
             serde_json::Value::Array(arr) => {
                 serde_json::Value::Array(arr.iter().map(|v| self.redact_json(v)).collect())
             }

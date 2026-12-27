@@ -1080,7 +1080,7 @@ pub fn apply_dedicated_storage_probe(
     mut report: StorageIntegrityReport,
     dedicated: DedicatedStorageProbe,
 ) -> StorageIntegrityReport {
-    let state = if dedicated.busy_or_locked {
+    let state = if dedicated.busy_or_locked && report.storage_state != StorageState::IntegrityFailed {
         Some(StorageState::BusyOrLocked)
     } else if report.storage_state == StorageState::OpenreadFailed
         && dedicated.wal_sidecar_suspect
