@@ -527,7 +527,7 @@ pub const AWS_SECRET_KEY_PATTERN: &str =
 pub const AWS_SESSION_TOKEN_PATTERN: &str = r#"(?i)(?-u:\b)aws[_-]?(?:session|security)[_-]?token\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n]){8,}"|'(?:\\.|[^'\\\r\n]){8,}'|[^\s,;}\]]{8,})"#;
 // ubs:ignore[rust.security.hardcoded-secrets] — secret detection regex pattern, not a credential
 pub const GITHUB_TOKEN_PATTERN: &str =
-    r"(?-u:\b)(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,})(?-u:\b)";
+    r"(?-u:\b)(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,})(?-u:\b)";
 // ubs:ignore[rust.security.hardcoded-secrets] — secret detection regex pattern, not a credential
 pub const OPENAI_API_KEY_PATTERN: &str =
     r"(?-u:\b)(?:sk-(?:proj-|admin-)[A-Za-z0-9_-]{19,}[A-Za-z0-9_]|sk-[A-Za-z0-9]{20,})(?-u:\b)";
@@ -706,7 +706,7 @@ pub fn insert_redacted_json_entry(
 pub fn redact_json(value: &serde_json::Value) -> serde_json::Value {
     match value {
         serde_json::Value::String(s) => {
-            let redacted = if s.contains('"') && s.contains(':') && (s.contains('{') || s.contains('[')) {
+            let redacted = if s.contains(':') || s.contains('=') {
                 redact_content(s)
             } else {
                 redact_text(s).into_owned()
@@ -1105,7 +1105,26 @@ impl MemoizingRedactor {
     /// per-string regex cost.
     pub fn redact_json(&mut self, value: &serde_json::Value) -> serde_json::Value {
         match value {
-            serde_json::Value::String(s) => serde_json::Value::String(self.redact_text(s)),
+            serde_json::Value::String(s) => {
+                if s.contains(':') || s.contains('=') {
+                    let key = self.key_for(s);
+                    let (lookup, lookup_audit) = self.text_cache.get_with_audit(&key);
+                    Self::trace_audit(&lookup_audit);
+                    let redacted = match lookup {
+                        super::memoization::MemoLookup::Hit { value: cached } => cached,
+                        super::memoization::MemoLookup::Quarantined { .. } => redact_content(s),
+                        super::memoization::MemoLookup::Miss => {
+                            let redacted = redact_content(s);
+                            let insert_audit = self.text_cache.insert_with_audit(key, redacted.clone());
+                            Self::trace_audit(&insert_audit);
+                            redacted
+                        }
+                    };
+                    serde_json::Value::String(redacted)
+                } else {
+                    serde_json::Value::String(self.redact_text(s))
+                }
+            }
             serde_json::Value::Array(arr) => {
                 serde_json::Value::Array(arr.iter().map(|v| self.redact_json(v)).collect())
             }
@@ -1255,6 +1274,7 @@ mod tests {
             REDACTED
         );
         assert_eq!(redact_text("github_pat_short"), "github_pat_short");
+        assert_eq!(redact_text("token ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD"), "token [REDACTED]");
     }
 
     #[test]

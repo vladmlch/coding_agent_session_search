@@ -176,7 +176,12 @@ pub(in crate::indexer) fn persist_completed_lexical_rebuild_checkpoint_from_obse
         Some(state)
             if state.version == LEXICAL_REBUILD_STATE_VERSION
                 && state.schema_hash == cass_search::search::tantivy::SCHEMA_HASH
-                && lexical_rebuild_db_paths_match(&state.db.db_path, &db_path_string) =>
+                && cass_storage::storage::lexical_checkpoint_io::lexical_checkpoint_matches_db(
+                    &state.db.db_path,
+                    state.db.archive_id.as_deref(),
+                    Path::new(&db_path_string),
+                    db_state.archive_id.as_deref(),
+                ) =>
         {
             state
         }

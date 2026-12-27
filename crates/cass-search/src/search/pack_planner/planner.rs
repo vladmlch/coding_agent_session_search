@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::resource_plan::redact_secrets::redact_text;
+use crate::resource_plan::redact_secrets::redact_content;
 
 use super::redaction::redact_pack_output_text;
 use super::scoring::{
@@ -415,7 +415,7 @@ pub fn verify_pack_source_citations(plan: &mut PlannedAnswerPack, deadline: std:
                     true
                 } else {
                     let redacted =
-                        redacted_content.get_or_insert_with(|| redact_text(&message.content));
+                        redacted_content.get_or_insert_with(|| std::borrow::Cow::<str>::Owned(redact_content(&message.content)));
                     redacted.as_ref() == excerpt
                 };
                 if same_content {

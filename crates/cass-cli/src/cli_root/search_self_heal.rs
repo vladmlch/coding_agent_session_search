@@ -229,7 +229,7 @@ pub(crate) fn search_lexical_checkpoint_diagnosis(
         )));
     };
 
-    if !stored_path_identity_matches(&checkpoint.db_path, db_path) {
+    if !crate::storage::lexical_checkpoint_io::lexical_checkpoint_matches_db_strict(&checkpoint.db_path, checkpoint.archive_id.as_deref(), &checkpoint.storage_fingerprint, db_path) {
         return Ok(Some(SearchLexicalSelfHealDiagnosis::rebuild(format!(
             "lexical checkpoint references {}, but active database is {}",
             checkpoint.db_path,
@@ -588,7 +588,7 @@ pub(crate) fn search_lexical_read_only_diagnosis(
         )));
     };
 
-    if !stored_path_identity_matches(&checkpoint.db_path, db_path) {
+    if !crate::storage::lexical_checkpoint_io::lexical_checkpoint_matches_db_strict(&checkpoint.db_path, checkpoint.archive_id.as_deref(), &checkpoint.storage_fingerprint, db_path) {
         return Ok(Some(SearchLexicalSelfHealDiagnosis::rebuild(format!(
             "lexical checkpoint references {}, but active database is {}",
             checkpoint.db_path,

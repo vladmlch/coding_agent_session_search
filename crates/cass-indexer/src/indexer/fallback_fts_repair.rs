@@ -627,12 +627,14 @@ pub(in crate::indexer) fn lexical_rebuild_db_state_with_total_conversations(
             fingerprint_started.elapsed().as_millis()
         );
     }
-    Ok(lexical_rebuild_db_state_from_storage_fingerprint(
+    let mut state = lexical_rebuild_db_state_from_storage_fingerprint(
         &normalized_db_path,
         total_conversations,
         0,
         storage_fingerprint,
-    ))
+    );
+    state.archive_id = storage.archive_identity_token().ok().flatten();
+    Ok(state)
 }
 
 pub(in crate::indexer) fn lexical_rebuild_db_state_from_storage_fingerprint(
@@ -643,6 +645,7 @@ pub(in crate::indexer) fn lexical_rebuild_db_state_from_storage_fingerprint(
 ) -> LexicalRebuildDbState {
     LexicalRebuildDbState {
         db_path: normalized_db_path.to_string(),
+        archive_id: cass_storage::storage::lexical_checkpoint_io::read_archive_id_readonly(Path::new(normalized_db_path)),
         total_conversations,
         total_messages,
         storage_fingerprint,
@@ -658,12 +661,14 @@ pub(in crate::indexer) fn lexical_rebuild_db_state_with_exact_totals(
     let normalized_db_path = cass_model::model::paths::normalize_path_identity(db_path)
         .to_string_lossy()
         .into_owned();
-    Ok(lexical_rebuild_db_state_from_storage_fingerprint(
+    let mut state = lexical_rebuild_db_state_from_storage_fingerprint(
         &normalized_db_path,
         total_conversations,
         total_messages,
         lexical_rebuild_content_fingerprint(storage, total_conversations)?,
-    ))
+    );
+    state.archive_id = storage.archive_identity_token().ok().flatten();
+    Ok(state)
 }
 
 pub(in crate::indexer) fn deferred_lexical_rebuild_db_state(
@@ -674,6 +679,7 @@ pub(in crate::indexer) fn deferred_lexical_rebuild_db_state(
         db_path: cass_model::model::paths::normalize_path_identity(db_path)
             .to_string_lossy()
             .into_owned(),
+        archive_id: cass_storage::storage::lexical_checkpoint_io::read_archive_id_readonly(db_path),
         total_conversations,
         total_messages: 0,
         storage_fingerprint: lexical_rebuild_deferred_content_fingerprint(total_conversations),

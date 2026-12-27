@@ -120,6 +120,7 @@ impl FrankenStorage {
                 conv,
             )?;
             franken_reassociate_provider_analytics_workspace(&tx, existing.id, conv)?;
+            tx.execute_with_params("INSERT OR REPLACE INTO meta (key, value) VALUES ('archive_generation', ?1)", &[crate::franken_sync::SqliteValue::Text(format!("{:032x}", rand::random::<u128>()).into())])?;
             tx.commit()?;
             return Ok(outcome);
         }
@@ -247,6 +248,7 @@ impl FrankenStorage {
                     conv,
                 )?;
                 franken_reassociate_provider_analytics_workspace(&tx, existing_id, conv)?;
+                tx.execute_with_params("INSERT OR REPLACE INTO meta (key, value) VALUES ('archive_generation', ?1)", &[crate::franken_sync::SqliteValue::Text(format!("{:032x}", rand::random::<u128>()).into())])?;
                 tx.commit()?;
                 return Ok(InsertOutcome {
                     conversation_id: existing_id,
@@ -349,6 +351,7 @@ impl FrankenStorage {
             )?;
         }
 
+        tx.execute_with_params("INSERT OR REPLACE INTO meta (key, value) VALUES ('archive_generation', ?1)", &[crate::franken_sync::SqliteValue::Text(format!("{:032x}", rand::random::<u128>()).into())])?;
         tx.commit()?;
         Ok(InsertOutcome {
             conversation_id: conv_id,
@@ -533,6 +536,7 @@ impl FrankenStorage {
         }
 
         let commit_start = Instant::now();
+        tx.execute_with_params("INSERT OR REPLACE INTO meta (key, value) VALUES ('archive_generation', ?1)", &[crate::franken_sync::SqliteValue::Text(format!("{:032x}", rand::random::<u128>()).into())])?;
         tx.commit()?;
         profile.commit_duration += commit_start.elapsed();
         profile.invocations += 1;
@@ -770,6 +774,7 @@ impl FrankenStorage {
         }
 
         let commit_start = Instant::now();
+        tx.execute_with_params("INSERT OR REPLACE INTO meta (key, value) VALUES ('archive_generation', ?1)", &[crate::franken_sync::SqliteValue::Text(format!("{:032x}", rand::random::<u128>()).into())])?;
         tx.commit()?;
         profile.commit_duration += commit_start.elapsed();
         profile.invocations += 1;

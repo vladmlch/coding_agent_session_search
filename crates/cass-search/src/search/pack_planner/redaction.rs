@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use once_cell::sync::Lazy;
 use regex::{Captures, Regex};
 
-use crate::resource_plan::redact_secrets::redact_text;
+use crate::resource_plan::redact_secrets::redact_content;
 
 use super::types::RenderedRedaction;
 
@@ -61,7 +61,8 @@ pub(super) fn redact_pack_output_text(
         output = redacted;
     }
 
-    if let Cow::Owned(redacted) = redact_text(&output) {
+    let redacted = redact_content(&output);
+    if redacted != output {
         push_full_redaction(redactions, "secret", &output, REDACTED_VALUE_MARKER);
         output = redacted;
     }
