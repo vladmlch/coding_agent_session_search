@@ -219,7 +219,7 @@ fn simd_dot_edge_infinity() {
 }
 
 #[test]
-#[should_panic]
+#[should_panic(expected = "dot product inputs must match length")]
 fn simd_dot_edge_mismatched_length_panics() {
     // The benchmark wrappers expect equal lengths and call .expect() on the
     // frankensearch result. Mismatched lengths therefore panic, not return Err.

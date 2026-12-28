@@ -1085,7 +1085,14 @@ pub(super) fn check_schema_compatibility(
         // updating (or retaining) the legacy meta table. Never route that
         // case through backup-and-remove.
         let (version, latest) = archive_schema_markers(&conn)?;
-        if let Some(newer) = version.max(latest)
+        let header_stamp = crate::franken_sync::probe_sqlite_header_stamp_safely(path).ok();
+        let is_v1_or_newer_stamped = matches!(
+            header_stamp,
+            Some(crate::franken_sync::SqliteHeaderStamp::Stamp { application_id, user_version })
+                if application_id == super::schema_v1::CASS_APPLICATION_ID && user_version >= super::schema_v1::SCHEMA_V1_USER_VERSION
+        );
+        if is_v1_or_newer_stamped
+            && let Some(newer) = version.max(latest)
             && newer > CURRENT_SCHEMA_VERSION
         {
             return Ok(SchemaCheck::NewerSchema(newer));

@@ -175,7 +175,7 @@ pub(super) fn delete_duplicate_conversation_rows(
         fparams![conversation_id],
     )?;
     for optional_sql in [
-        "DELETE FROM message_metrics WHERE conversation_id = ?1",
+        "DELETE FROM message_metrics WHERE message_id IN (SELECT id FROM messages WHERE conversation_id = ?1)",
         "DELETE FROM token_usage WHERE conversation_id = ?1",
     ] {
         if let Err(err) = tx.execute_compat(optional_sql, fparams![conversation_id]) {

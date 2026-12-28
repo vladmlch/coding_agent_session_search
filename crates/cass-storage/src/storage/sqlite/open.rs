@@ -99,6 +99,34 @@ fn rebuild_error(path: &Path, reason: String) -> SchemaRebuildRequired {
 
 /// Refuse `Uninitialized` when a missing or zero-byte `.db` is paired with a
 /// non-empty (or symlinked/non-regular) `-wal` or `-journal` sidecar.
+
+/// Returns true iff `sidecar` is a zero-page SQLite rollback journal header
+/// left behind by a SIGKILL during brand-new 0-byte database bootstrap
+/// (no committed pages exist in the journal or database).
+fn is_empty_sqlite_bootstrap_journal(sidecar: &Path, len: u64) -> bool {
+    const SQLITE_JOURNAL_MAGIC: [u8; 8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
+    if len < 28 || len > 4096 || (len % 512) != 0 {
+        return false;
+    }
+    let Ok(bytes) = fs::read(sidecar) else {
+        return false;
+    };
+    if bytes.len() != len as usize {
+        return false;
+    }
+    // Either an all-zero uninitialized sector or a valid SQLite rollback journal header
+    // with page_count == 0 (bytes 8..12) and initial_db_pages == 0 (bytes 16..20).
+    if bytes.iter().all(|&b| b == 0) {
+        return true;
+    }
+    if bytes[0..8] != SQLITE_JOURNAL_MAGIC {
+        return false;
+    }
+    let page_count = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+    let initial_db_pages = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    page_count == 0 && initial_db_pages == 0 && bytes[28..].iter().all(|&b| b == 0)
+}
+
 fn check_uninitialized_sidecars(path: &Path) -> std::result::Result<(), SchemaRebuildRequired> {
     for suffix in ["-wal", "-journal"] {
         let sidecar = sidecar_path(path, suffix);
@@ -125,7 +153,7 @@ fn check_uninitialized_sidecars(path: &Path) -> std::result::Result<(), SchemaRe
                 ),
             ));
         }
-        if !lmeta.is_file() || lmeta.len() > 0 {
+        if !lmeta.is_file() || (lmeta.len() > 0 && !(suffix == "-journal" && is_empty_sqlite_bootstrap_journal(&sidecar, lmeta.len()))) {
             return Err(rebuild_error(
                 path,
                 format!(
@@ -542,6 +570,27 @@ mod tests {
     /// `-journal` must refuse with `SchemaRebuildRequired` (never
     /// `Uninitialized`) without modifying the files.
     #[test]
+        /// Wave N.9.1 G03: A zero-byte `.db` paired with a 512-byte zero-page SQLite
+    /// bootstrap rollback journal (left by SIGKILL during initial DB creation) must
+    /// classify as `Uninitialized` so recovery succeeds cleanly.
+    #[test]
+    fn zero_byte_db_with_empty_bootstrap_rollback_journal_is_uninitialized() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent_search.db");
+        fs::File::create(&path).unwrap();
+        let journal = sidecar_path(&path, "-journal");
+        let mut hdr = vec![0u8; 512];
+        hdr[0..8].copy_from_slice(&[0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]);
+        // page_count = 0, initial_db_pages = 0, sector_size = 512, page_size = 4096
+        hdr[20..24].copy_from_slice(&512u32.to_be_bytes());
+        hdr[24..28].copy_from_slice(&4096u32.to_be_bytes());
+        fs::write(&journal, &hdr).unwrap();
+        assert_eq!(
+            archive_disposition(&path).expect("0-page bootstrap journal must be Uninitialized"),
+            ArchiveDisposition::Uninitialized
+        );
+    }
+
     fn zero_byte_db_with_nonempty_legacy_sidecars_refuses_schema_rebuild_required() {
         for suffix in ["-wal", "-journal"] {
             let dir = tempfile::tempdir().unwrap();

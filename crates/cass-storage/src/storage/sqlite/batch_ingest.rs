@@ -877,13 +877,22 @@ impl FrankenStorage {
             }
         }
 
+        let mutated = completion.is_some()
+            || outcomes.iter().any(|o| {
+                o.conversation_inserted
+                    || !o.inserted_indices.is_empty()
+                    || !o.updated_indices.is_empty()
+                    || o.workspace_changed
+            });
         if let Some(completion) = completion {
             tx.execute_compat(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, ?2)",
                 fparams![completion.key.as_str(), completion.observation.as_str()],
             )?;
         }
-        let _ = Self::rotate_archive_generation_tx(&tx)?;
+        if mutated {
+            let _ = Self::rotate_archive_generation_tx(&tx)?;
+        }
         tx.commit()?;
 
         pricing_diag.log_summary();

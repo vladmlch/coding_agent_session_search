@@ -1690,7 +1690,7 @@ mod cand_cass_02_tests {
     #[test]
     fn historical_bundle_uri_encodes_uri_special_chars() -> Result<()> {
         let uri = historical_bundle_uri(Path::new("/tmp/legacy #50%25?a=1.db"))?;
-        assert_eq!(uri, "file:///tmp/legacy%20%2350%2525%3Fa=1.db?immutable=1");
+        assert_eq!(uri, "file:///tmp/legacy%20%2350%2525%3Fa%3D1.db?immutable=1");
         Ok(())
     }
 
