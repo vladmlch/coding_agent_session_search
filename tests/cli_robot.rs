@@ -7618,7 +7618,11 @@ fn exit_code_0_success_search() {
         "--data-dir",
         shared_search_demo_data(),
     ]);
-    cmd.assert().code(0);
+    let output = cmd.assert().code(0).get_output().stdout.clone();
+    let payload: serde_json::Value =
+        serde_json::from_slice(&output).expect("search --json must emit valid JSON");
+    assert_eq!(payload["query"], "hello");
+    assert!(payload["hits"].is_array(), "search payload must include hits array");
 }
 
 /// Exit code 0: Success for valid stats
@@ -7628,7 +7632,14 @@ fn exit_code_0_success_stats() -> Result<(), Box<dyn Error>> {
     let data_dir = fixture.path().to_str().unwrap();
     let mut cmd = base_cmd();
     cmd.args(["stats", "--json", "--data-dir", data_dir]);
-    cmd.assert().code(0);
+    let output = cmd.assert().code(0).get_output().stdout.clone();
+    let payload: serde_json::Value =
+        serde_json::from_slice(&output).expect("stats --json must emit valid JSON");
+    assert!(payload.is_object(), "stats payload must be a JSON object");
+    assert!(
+        payload.get("conversations").is_some() || payload.get("total_conversations").is_some(),
+        "stats payload must include conversation count: {payload}"
+    );
     Ok(())
 }
 
@@ -7637,7 +7648,13 @@ fn exit_code_0_success_stats() -> Result<(), Box<dyn Error>> {
 fn exit_code_0_success_robot_docs() {
     let mut cmd = base_cmd();
     cmd.args(["robot-docs", "commands"]);
-    cmd.assert().code(0);
+    let output = String::from_utf8(cmd.assert().code(0).get_output().stdout.clone())
+        .expect("robot-docs output must be valid UTF-8");
+    assert!(!output.trim().is_empty(), "robot-docs commands must not be empty");
+    assert!(
+        output.contains("search") && output.contains("stats"),
+        "robot-docs commands must document core subcommands"
+    );
 }
 
 /// Exit code 0: Success for capabilities
@@ -7645,7 +7662,14 @@ fn exit_code_0_success_robot_docs() {
 fn exit_code_0_success_capabilities() {
     let mut cmd = base_cmd();
     cmd.args(["capabilities", "--json"]);
-    cmd.assert().code(0);
+    let output = cmd.assert().code(0).get_output().stdout.clone();
+    let payload: serde_json::Value =
+        serde_json::from_slice(&output).expect("capabilities --json must emit valid JSON");
+    assert!(payload.is_object(), "capabilities payload must be a JSON object");
+    assert!(
+        !payload.as_object().unwrap().is_empty(),
+        "capabilities payload must not be empty"
+    );
 }
 
 /// Exit code 2: Usage/parsing error for invalid subcommand

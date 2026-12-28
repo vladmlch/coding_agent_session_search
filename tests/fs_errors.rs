@@ -36,10 +36,13 @@ fn scan_nonexistent_directory_handles_gracefully() {
     };
 
     // Should not panic or fall back to scanning the developer's real ~/.claude tree.
-    let result = conn.scan(&ctx);
+    let convs = conn
+        .scan(&ctx)
+        .expect("non-existent isolated scan_root should return Ok(empty)");
     assert!(
-        result.is_ok() || result.is_err(),
-        "Should handle non-existent directory gracefully"
+        convs.is_empty(),
+        "non-existent isolated scan_root must return 0 conversations, got {}",
+        convs.len()
     );
     // Note: connector may search default paths even if data_root doesn't exist
 }
@@ -72,11 +75,13 @@ fn file_deleted_mid_scan_handles_gracefully() {
     };
 
     // Should handle missing file gracefully
-    let result = conn.scan(&ctx);
-    // Either returns empty (file gone) or errors gracefully
+    let convs = conn
+        .scan(&ctx)
+        .expect("deleted file mid-scan should return Ok(empty) when no files remain");
     assert!(
-        result.is_ok() || result.is_err(),
-        "Should handle deleted file gracefully"
+        convs.is_empty(),
+        "deleted session file must yield 0 conversations, got {}",
+        convs.len()
     );
 }
 
@@ -159,10 +164,15 @@ fn symlink_to_valid_file_is_followed() {
 
     // Test that symlink doesn't cause a panic - actual behavior depends on
     // connector implementation (may scan default paths instead of data_root)
-    let result = conn.scan(&ctx);
+    let convs = conn
+        .scan(&ctx)
+        .expect("symlinked valid session file should scan without error");
     assert!(
-        result.is_ok() || result.is_err(),
-        "Symlinked file should be handled without panic"
+        convs.is_empty()
+            || convs
+                .iter()
+                .all(|c| c.agent_slug == "claude_code" && !c.messages.is_empty()),
+        "any returned symlinked conversation must be a valid claude_code conversation"
     );
 }
 
@@ -187,11 +197,16 @@ fn broken_symlink_is_handled_gracefully() {
     };
 
     // Should handle broken symlink gracefully
-    let result = conn.scan(&ctx);
-    assert!(
-        result.is_ok() || result.is_err(),
-        "Should handle broken symlink gracefully"
-    );
+    match conn.scan(&ctx) {
+        Ok(convs) => assert!(
+            convs.is_empty(),
+            "broken symlink must not produce synthetic conversations"
+        ),
+        Err(err) => assert!(
+            !err.to_string().is_empty(),
+            "broken symlink error must be descriptive"
+        ),
+    }
 }
 
 #[cfg(unix)]
@@ -225,10 +240,15 @@ fn symlink_to_directory_is_followed() {
 
     // Test that symlinked directory doesn't cause a panic - actual behavior
     // depends on connector implementation (may scan default paths)
-    let result = conn.scan(&ctx);
+    let convs = conn
+        .scan(&ctx)
+        .expect("symlinked project directory should scan without error");
     assert!(
-        result.is_ok() || result.is_err(),
-        "Symlinked directory should be handled without panic"
+        convs.is_empty()
+            || convs
+                .iter()
+                .all(|c| c.agent_slug == "claude_code" && !c.messages.is_empty()),
+        "any conversation from symlinked directory must have valid claude_code messages"
     );
 }
 
@@ -256,11 +276,16 @@ fn directory_named_like_session_file() {
     };
 
     // Should not crash when encountering directory with file-like name
-    let result = conn.scan(&ctx);
-    assert!(
-        result.is_ok() || result.is_err(),
-        "Should handle directory with file-like name"
-    );
+    match conn.scan(&ctx) {
+        Ok(convs) => assert!(
+            convs.is_empty(),
+            "directory named session.jsonl must yield 0 conversations"
+        ),
+        Err(err) => assert!(
+            !err.to_string().is_empty(),
+            "directory-as-file error must be non-empty"
+        ),
+    }
 }
 
 /// File with zero bytes
@@ -401,11 +426,13 @@ fn deeply_nested_directory_is_handled() {
         allow_local_default_stores: false,
     };
 
-    let result = conn.scan(&ctx);
-    // Either succeeds or fails gracefully - should not stack overflow
+    let convs = conn
+        .scan(&ctx)
+        .expect("deeply nested directory should scan without error or stack overflow");
+    assert_eq!(convs.len(), 1, "deeply nested session.jsonl must be discovered");
     assert!(
-        result.is_ok() || result.is_err(),
-        "Should handle deep nesting without crash"
+        convs[0].messages.iter().any(|m| m.content.contains("Deep nesting")),
+        "deeply nested message content must be preserved"
     );
 }
 
@@ -432,10 +459,13 @@ fn gemini_handles_missing_chats_dir() {
     };
 
     // Gemini connector should not panic even with incomplete directory structure
-    let result = conn.scan(&ctx);
+    let convs = conn
+        .scan(&ctx)
+        .expect("Gemini connector should return Ok(empty) when chats dir is missing");
     assert!(
-        result.is_ok() || result.is_err(),
-        "Gemini should handle missing chats dir gracefully"
+        convs.is_empty(),
+        "missing Gemini chats dir must yield 0 conversations, got {}",
+        convs.len()
     );
 }
 

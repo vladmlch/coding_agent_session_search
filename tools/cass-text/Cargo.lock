@@ -1026,7 +1026,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "franken-agent-detection"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=0d8b73d6913f459eac5a50369a6002e35ebed1fb#0d8b73d6913f459eac5a50369a6002e35ebed1fb"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=582bd115a22c60eb4d3e2be27cbdb8e1a2959b80#582bd115a22c60eb4d3e2be27cbdb8e1a2959b80"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1054,7 +1054,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-discovery"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=0d8b73d6913f459eac5a50369a6002e35ebed1fb#0d8b73d6913f459eac5a50369a6002e35ebed1fb"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=582bd115a22c60eb4d3e2be27cbdb8e1a2959b80#582bd115a22c60eb4d3e2be27cbdb8e1a2959b80"
 dependencies = [
  "chrono",
  "dirs",
@@ -1067,7 +1067,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-scan-core"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=0d8b73d6913f459eac5a50369a6002e35ebed1fb#0d8b73d6913f459eac5a50369a6002e35ebed1fb"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=582bd115a22c60eb4d3e2be27cbdb8e1a2959b80#582bd115a22c60eb4d3e2be27cbdb8e1a2959b80"
 dependencies = [
  "anyhow",
  "franken-agent-types",
@@ -1078,7 +1078,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-sqlite"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=0d8b73d6913f459eac5a50369a6002e35ebed1fb#0d8b73d6913f459eac5a50369a6002e35ebed1fb"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=582bd115a22c60eb4d3e2be27cbdb8e1a2959b80#582bd115a22c60eb4d3e2be27cbdb8e1a2959b80"
 dependencies = [
  "fs4",
  "rusqlite",
@@ -1090,7 +1090,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-token-usage"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=0d8b73d6913f459eac5a50369a6002e35ebed1fb#0d8b73d6913f459eac5a50369a6002e35ebed1fb"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=582bd115a22c60eb4d3e2be27cbdb8e1a2959b80#582bd115a22c60eb4d3e2be27cbdb8e1a2959b80"
 dependencies = [
  "franken-agent-types",
  "serde_json",
@@ -1099,7 +1099,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-types"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=0d8b73d6913f459eac5a50369a6002e35ebed1fb#0d8b73d6913f459eac5a50369a6002e35ebed1fb"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=582bd115a22c60eb4d3e2be27cbdb8e1a2959b80#582bd115a22c60eb4d3e2be27cbdb8e1a2959b80"
 dependencies = [
  "serde",
  "serde_json",
@@ -1138,7 +1138,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-core"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=4f741d9077f6915a2abef133b684f0721434cb51#4f741d9077f6915a2abef133b684f0721434cb51"
+source = "git+https://github.com/vladmlch/frankensearch?rev=7dd84fe1d7a8e466def7d827c78baedfcbd673b0#7dd84fe1d7a8e466def7d827c78baedfcbd673b0"
 dependencies = [
  "asupersync",
  "compact_str",
@@ -1154,7 +1154,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-mmap"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=4f741d9077f6915a2abef133b684f0721434cb51#4f741d9077f6915a2abef133b684f0721434cb51"
+source = "git+https://github.com/vladmlch/frankensearch?rev=7dd84fe1d7a8e466def7d827c78baedfcbd673b0#7dd84fe1d7a8e466def7d827c78baedfcbd673b0"
 dependencies = [
  "libc",
  "memmap2",
@@ -1163,7 +1163,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-quill"
 version = "0.4.1"
-source = "git+https://github.com/vladmlch/frankensearch?rev=4f741d9077f6915a2abef133b684f0721434cb51#4f741d9077f6915a2abef133b684f0721434cb51"
+source = "git+https://github.com/vladmlch/frankensearch?rev=7dd84fe1d7a8e466def7d827c78baedfcbd673b0#7dd84fe1d7a8e466def7d827c78baedfcbd673b0"
 dependencies = [
  "ahash",
  "arc-swap",

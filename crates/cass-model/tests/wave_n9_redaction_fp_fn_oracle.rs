@@ -125,6 +125,10 @@ fn redaction_false_positives_zero_on_benign_developer_text() {
         if out.as_ref() != *sample {
             fp_cases.push((*label, out.into_owned()));
         }
+        let out_content = redact_content(sample);
+        if out_content != *sample {
+            fp_cases.push((*label, format!("redact_content:{out_content}")));
+        }
     }
     assert!(
         fp_cases.is_empty(),
