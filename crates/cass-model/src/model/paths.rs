@@ -85,6 +85,30 @@ pub fn default_data_dir_with_source() -> (PathBuf, &'static str) {
     (dir, "default")
 }
 
+fn fold_lexical_components<'a>(
+    mut normalized: PathBuf,
+    components: impl IntoIterator<Item = std::path::Component<'a>>,
+) -> PathBuf {
+    for component in components {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                let tail = normalized.components().next_back();
+                if tail.is_some_and(|t| matches!(t, std::path::Component::Normal(_))) {
+                    normalized.pop();
+                } else if !tail.is_some_and(|t| matches!(t, std::path::Component::RootDir)) {
+                    normalized.push(component.as_os_str());
+                }
+            }
+            std::path::Component::Prefix(_) | std::path::Component::RootDir => {
+                normalized.push(component.as_os_str());
+            }
+            std::path::Component::Normal(_) => normalized.push(component.as_os_str()),
+        }
+    }
+    normalized
+}
+
 pub fn normalize_path_identity(path: &Path) -> PathBuf {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -93,59 +117,32 @@ pub fn normalize_path_identity(path: &Path) -> PathBuf {
             .map(|cwd| cwd.join(path))
             .unwrap_or_else(|_| path.to_path_buf())
     };
-    let lexical = {
-        let mut normalized = PathBuf::new();
-        for component in absolute.components() {
-            match component {
-                std::path::Component::CurDir => {}
-                std::path::Component::ParentDir => {
-                    let can_pop = normalized
-                        .components()
-                        .next_back()
-                        .is_some_and(|tail| matches!(tail, std::path::Component::Normal(_)));
-                    if can_pop {
-                        normalized.pop();
-                    } else {
-                        normalized.push(component.as_os_str());
-                    }
-                }
-                std::path::Component::Prefix(_) | std::path::Component::RootDir => {
-                    normalized.push(component.as_os_str());
-                }
-                std::path::Component::Normal(_) => normalized.push(component.as_os_str()),
-            }
-        }
-        normalized
-    };
     // dunce: on Windows this identity also reaches error text, lock files and
     // checkpoints, so keep it out of the \\?\ verbatim form (txc9h). Readers
     // that compare a saved value re-normalize it (path_identities_match, watch
     // replay debt), so values saved by an older build still match.
-    dunce::canonicalize(&lexical).unwrap_or_else(|_| {
-        let mut suffix = Vec::new();
-        let mut cursor = lexical.as_path();
-        loop {
-            match dunce::canonicalize(cursor) {
-                Ok(prefix) => {
-                    let mut resolved = prefix;
-                    for component in suffix.iter().rev() {
-                        resolved.push(component);
-                    }
-                    return resolved;
-                }
-                Err(_) => {
-                    let Some(name) = cursor.file_name() else {
-                        return lexical.clone();
-                    };
-                    suffix.push(name.to_os_string());
-                    let Some(parent) = cursor.parent() else {
-                        return lexical.clone();
-                    };
-                    cursor = parent;
-                }
-            }
+    //
+    // Resolve existing paths (including POSIX `symlink/..`) via the OS before
+    // falling back to lexical `..` folding on non-existent suffixes.
+    if let Ok(canonical) = dunce::canonicalize(&absolute) {
+        return canonical;
+    }
+
+    let components: Vec<std::path::Component<'_>> = absolute.components().collect();
+    for split_idx in (1..components.len()).rev() {
+        let mut prefix = PathBuf::new();
+        for c in &components[..split_idx] {
+            prefix.push(c.as_os_str());
         }
-    })
+        if let Ok(canonical_prefix) = dunce::canonicalize(&prefix) {
+            return fold_lexical_components(
+                canonical_prefix,
+                components[split_idx..].iter().copied(),
+            );
+        }
+    }
+
+    fold_lexical_components(PathBuf::new(), components)
 }
 
 pub fn path_identities_match(lhs: &Path, rhs: &Path) -> bool {
@@ -154,4 +151,143 @@ pub fn path_identities_match(lhs: &Path, rhs: &Path) -> bool {
 
 pub fn stored_path_identity_matches(saved: &str, current: &Path) -> bool {
     path_identities_match(Path::new(saved), current)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn normalize_path_identity_existing_and_nonexisting_lexical_cases() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(tmp.path()).unwrap();
+        let sub = base.join("a").join("b");
+        fs::create_dir_all(&sub).unwrap();
+        let existing = sub.join("file.jsonl");
+        fs::write(&existing, "ok").unwrap();
+
+        let with_dots = base.join("a").join(".").join("b").join("..").join("b").join("file.jsonl");
+        assert_eq!(normalize_path_identity(&with_dots), existing);
+        assert_eq!(
+            normalize_path_identity(&normalize_path_identity(&with_dots)),
+            existing
+        );
+
+        let nonexisting = base.join("a").join("b").join("..").join("future_dir").join("new.jsonl");
+        let expected_nonexisting = base.join("a").join("future_dir").join("new.jsonl");
+        assert_eq!(normalize_path_identity(&nonexisting), expected_nonexisting);
+        assert_eq!(
+            normalize_path_identity(&normalize_path_identity(&nonexisting)),
+            expected_nonexisting
+        );
+    }
+
+    #[test]
+    fn normalize_path_identity_relative_path_resolves_against_cwd() {
+        let rel = Path::new("./relative_cass_def01_nonexistent/../relative_cass_def01_leaf.jsonl");
+        let norm = normalize_path_identity(rel);
+        assert!(norm.is_absolute(), "normalized path must be absolute: {norm:?}");
+        assert!(norm.ends_with("relative_cass_def01_leaf.jsonl"));
+        assert_eq!(normalize_path_identity(&norm), norm);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cass_def_01_symlink_parent_dir_existing_and_nonexisting_posix_semantics() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(tmp.path()).unwrap();
+        let real_parent = base.join("real_parent");
+        let real_child = real_parent.join("real_child");
+        fs::create_dir_all(&real_child).unwrap();
+
+        let sibling = real_parent.join("sibling.jsonl");
+        fs::write(&sibling, "real sibling").unwrap();
+
+        // Create a decoy at base/sibling.jsonl to prove lexical folding chooses the wrong file
+        let decoy = base.join("sibling.jsonl");
+        fs::write(&decoy, "decoy sibling").unwrap();
+
+        let link_dir = base.join("link_dir");
+        symlink(&real_child, &link_dir).unwrap();
+
+        // 1. Existing file accessed via symlink/..
+        let via_symlink_existing = link_dir.join("..").join("sibling.jsonl");
+        assert_eq!(
+            normalize_path_identity(&via_symlink_existing),
+            sibling,
+            "POSIX symlink/.. must resolve symlink before folding .."
+        );
+        assert!(path_identities_match(&via_symlink_existing, &sibling));
+        assert!(!path_identities_match(&via_symlink_existing, &decoy));
+        assert!(stored_path_identity_matches(
+            via_symlink_existing.to_str().unwrap(),
+            &sibling
+        ));
+
+        // 2. Non-existing file accessed via symlink/..
+        let via_symlink_nonexisting = link_dir.join("..").join("future_session.jsonl");
+        let expected_future = real_parent.join("future_session.jsonl");
+        assert_eq!(
+            normalize_path_identity(&via_symlink_nonexisting),
+            expected_future,
+            "POSIX symlink/.. on non-existing leaf must resolve existing symlink/.. prefix first"
+        );
+        // Idempotency
+        assert_eq!(
+            normalize_path_identity(&normalize_path_identity(&via_symlink_nonexisting)),
+            expected_future
+        );
+
+        // 3. Non-existing nested directory with .. after symlink/..
+        let via_symlink_nested = link_dir
+            .join("..")
+            .join("nonexistent_mid")
+            .join("..")
+            .join("future2.jsonl");
+        let expected_future2 = real_parent.join("future2.jsonl");
+        assert_eq!(normalize_path_identity(&via_symlink_nested), expected_future2);
+        assert_eq!(
+            normalize_path_identity(&normalize_path_identity(&via_symlink_nested)),
+            expected_future2
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cass_def_01_critic_edge_cases_double_parent_dangling_and_root_clamp() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(tmp.path()).unwrap();
+        let grandparent = base.join("gp");
+        let parent = grandparent.join("p");
+        let child = parent.join("c");
+        fs::create_dir_all(&child).unwrap();
+
+        let link_dir = base.join("link_c");
+        symlink(&child, &link_dir).unwrap();
+
+        // 1. Multi-level parent traversal after symlink into nonexistent sibling
+        let two_up = link_dir.join("..").join("..").join("future_uncle.jsonl");
+        let expected_two_up = grandparent.join("future_uncle.jsonl");
+        assert_eq!(normalize_path_identity(&two_up), expected_two_up);
+        assert_eq!(
+            normalize_path_identity(&normalize_path_identity(&two_up)),
+            expected_two_up
+        );
+
+        // 2. Dangling symlink does not panic and normalizes deterministically
+        let dangling = base.join("dangling_link");
+        symlink(base.join("does_not_exist_target"), &dangling).unwrap();
+        let dangling_norm = normalize_path_identity(&dangling);
+        assert!(dangling_norm.is_absolute());
+        assert_eq!(normalize_path_identity(&dangling_norm), dangling_norm);
+
+        // 3. Root clamping: /../../foo -> /foo
+        let root_clamped = normalize_path_identity(Path::new("/../../cass_root_clamp_probe"));
+        assert_eq!(root_clamped, PathBuf::from("/cass_root_clamp_probe"));
+    }
 }
