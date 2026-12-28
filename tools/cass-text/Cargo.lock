@@ -207,7 +207,7 @@ checksum = "7b00d5ceff520908bcb2fa6efacf2ab6a0ae45639e87eb1de70b78df13acf636"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.11",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -639,7 +639,7 @@ dependencies = [
  "heck",
  "proc-macro2",
  "quote",
- "syn 3.0.11",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -1026,7 +1026,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "franken-agent-detection"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=9c1ff32858f3cb46263870c81e6049ffc018b5cd#9c1ff32858f3cb46263870c81e6049ffc018b5cd"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=99077913de35e0580fa25ffa9b6b84296b3eb404#99077913de35e0580fa25ffa9b6b84296b3eb404"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1054,7 +1054,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-discovery"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=9c1ff32858f3cb46263870c81e6049ffc018b5cd#9c1ff32858f3cb46263870c81e6049ffc018b5cd"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=99077913de35e0580fa25ffa9b6b84296b3eb404#99077913de35e0580fa25ffa9b6b84296b3eb404"
 dependencies = [
  "chrono",
  "dirs",
@@ -1067,7 +1067,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-scan-core"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=9c1ff32858f3cb46263870c81e6049ffc018b5cd#9c1ff32858f3cb46263870c81e6049ffc018b5cd"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=99077913de35e0580fa25ffa9b6b84296b3eb404#99077913de35e0580fa25ffa9b6b84296b3eb404"
 dependencies = [
  "anyhow",
  "franken-agent-types",
@@ -1078,7 +1078,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-sqlite"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=9c1ff32858f3cb46263870c81e6049ffc018b5cd#9c1ff32858f3cb46263870c81e6049ffc018b5cd"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=99077913de35e0580fa25ffa9b6b84296b3eb404#99077913de35e0580fa25ffa9b6b84296b3eb404"
 dependencies = [
  "fs4",
  "rusqlite",
@@ -1090,7 +1090,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-token-usage"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=9c1ff32858f3cb46263870c81e6049ffc018b5cd#9c1ff32858f3cb46263870c81e6049ffc018b5cd"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=99077913de35e0580fa25ffa9b6b84296b3eb404#99077913de35e0580fa25ffa9b6b84296b3eb404"
 dependencies = [
  "franken-agent-types",
  "serde_json",
@@ -1099,7 +1099,7 @@ dependencies = [
 [[package]]
 name = "franken-agent-types"
 version = "0.3.11"
-source = "git+https://github.com/vladmlch/franken_agent_detection?rev=9c1ff32858f3cb46263870c81e6049ffc018b5cd#9c1ff32858f3cb46263870c81e6049ffc018b5cd"
+source = "git+https://github.com/vladmlch/franken_agent_detection?rev=99077913de35e0580fa25ffa9b6b84296b3eb404#99077913de35e0580fa25ffa9b6b84296b3eb404"
 dependencies = [
  "serde",
  "serde_json",
@@ -1138,7 +1138,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-core"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=0422fd93543ab7080bc9e43c5c35e51fef529a48#0422fd93543ab7080bc9e43c5c35e51fef529a48"
+source = "git+https://github.com/vladmlch/frankensearch?rev=05d4eda531b274843069f3efd246c0fdc57bc46a#05d4eda531b274843069f3efd246c0fdc57bc46a"
 dependencies = [
  "asupersync",
  "compact_str",
@@ -1154,7 +1154,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-mmap"
 version = "0.4.0"
-source = "git+https://github.com/vladmlch/frankensearch?rev=0422fd93543ab7080bc9e43c5c35e51fef529a48#0422fd93543ab7080bc9e43c5c35e51fef529a48"
+source = "git+https://github.com/vladmlch/frankensearch?rev=05d4eda531b274843069f3efd246c0fdc57bc46a#05d4eda531b274843069f3efd246c0fdc57bc46a"
 dependencies = [
  "libc",
  "memmap2",
@@ -1163,7 +1163,7 @@ dependencies = [
 [[package]]
 name = "frankensearch-quill"
 version = "0.4.1"
-source = "git+https://github.com/vladmlch/frankensearch?rev=0422fd93543ab7080bc9e43c5c35e51fef529a48#0422fd93543ab7080bc9e43c5c35e51fef529a48"
+source = "git+https://github.com/vladmlch/frankensearch?rev=05d4eda531b274843069f3efd246c0fdc57bc46a#05d4eda531b274843069f3efd246c0fdc57bc46a"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -1712,7 +1712,7 @@ checksum = "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.11",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -1783,9 +1783,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.112"
+version = "1.0.113"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98498feb02bb59e43915480cf71e8e2f2fa2e787c29705f563aab7b4a7916263"
+checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
 ]
@@ -2089,7 +2089,7 @@ checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.11",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -2157,9 +2157,9 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "signal-hook"
-version = "0.4.6"
+version = "0.4.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49f7447afd772ca79ad17ae0a3972a6b0df0cb4b80990fd82707593e9e012a74"
+checksum = "e172ce136889b21a5488cfe8601c0a2c97cff11816705e9ab91943b4778efb07"
 dependencies = [
  "libc",
  "signal-hook-registry",
@@ -2278,9 +2278,9 @@ dependencies = [
 
 [[package]]
 name = "syn"
-version = "3.0.11"
+version = "3.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a94fe7f87ab77057b1672484e386eb8645b0b9b59db4ee8caca9ee41997aef2"
+checksum = "b72eeaa69e2cd64084ba427a92c2838858189ee7942021345e2e5cedf20f3ae5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2327,22 +2327,23 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.24"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
+checksum = "ea02127266918ef4da7ab8c4599b7fbd21e7bc6627fc2454b9834b3a17cfb7c6"
 dependencies = [
  "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.24"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
+checksum = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.11",
+ "syn 3.0.12",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -2353,9 +2354,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.55.0"
+version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
+checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
  "pin-project-lite",
 ]
@@ -2418,7 +2419,7 @@ checksum = "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.11",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -2572,7 +2573,7 @@ dependencies = [
  "bumpalo",
  "proc-macro2",
  "quote",
- "syn 3.0.11",
+ "syn 3.0.12",
  "wasm-bindgen-shared",
 ]
 
