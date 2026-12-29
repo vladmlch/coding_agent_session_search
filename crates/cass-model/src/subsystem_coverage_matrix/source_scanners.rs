@@ -59,7 +59,7 @@ fn lib_split_strip_cfg_test_items(source: &str) -> String {
         if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'/' {
             let start = i;
             i += 2;
-            while i <= len && bytes[i] != b'\n' {
+            while i < len && bytes[i] != b'\n' {
                 i += 1;
             }
             push_slice(&mut out, start, i, is_skipping);
@@ -284,4 +284,16 @@ pub fn lib_split_production_concat_source() -> String {
         .map(|(_, content)| content)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[cfg(test)]
+mod n93_a01_005_oob_regression_tests {
+    use super::*;
+
+    #[test]
+    fn n93_a01_005_trailing_line_comment_without_newline_does_not_panic() {
+        let src = "fn ok() {}\n// trailing comment without newline";
+        let stripped = lib_split_strip_cfg_test_items(src);
+        assert!(stripped.contains("fn ok()"));
+    }
 }
