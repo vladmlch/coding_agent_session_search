@@ -976,3 +976,88 @@ fn default_max_inflight_bytes_for_available(available_bytes: Option<u64>) -> usi
     let budget = usize::try_from(budget).unwrap_or(ceiling);
     budget.clamp(DEFAULT_MAX_INFLIGHT_BYTES, ceiling)
 }
+
+#[cfg(test)]
+mod n93_a05_006_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    #[allow(unsafe_code, unused_unsafe)]
+    struct EnvRestore(Vec<(&'static str, Option<String>)>);
+
+    impl EnvRestore {
+        #[allow(unsafe_code, unused_unsafe)]
+        fn set(vars: &[(&'static str, &str)]) -> Self {
+            let mut prev = Vec::with_capacity(vars.len());
+            for &(k, v) in vars {
+                prev.push((k, std::env::var(k).ok()));
+                unsafe {
+                    std::env::set_var(k, v);
+                }
+            }
+            Self(prev)
+        }
+    }
+
+    impl Drop for EnvRestore {
+        #[allow(unsafe_code, unused_unsafe)]
+        fn drop(&mut self) {
+            for (k, v) in self.0.drain(..) {
+                unsafe {
+                    match v {
+                        Some(val) => std::env::set_var(k, val),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn from_env_rejects_exclusive_upper_and_lower_bounds() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _restore = EnvRestore::set(&[
+            ("CASS_RESPONSIVENESS_CONFORMAL_ALPHA_PRESSURED", "0.5"),
+            ("CASS_RESPONSIVENESS_CONFORMAL_ALPHA_SEVERE", "0.0"),
+            ("CASS_RESPONSIVENESS_DRIFT_DELTA", "10.0"),
+        ]);
+
+        let cfg = GovernorConfig::from_env();
+
+        // Line 247 (REL_LT_LE): *v < 0.5 must reject 0.5
+        assert_eq!(
+            cfg.conformal_alpha_pressured,
+            DEFAULT_CONFORMAL_ALPHA_PRESSURED,
+            "conformal_alpha_pressured=0.5 must fall back to default"
+        );
+        // Line 250 (REL_GT_GE): *v > 0.0 must reject 0.0
+        let expected_severe =
+            DEFAULT_CONFORMAL_ALPHA_SEVERE.min(DEFAULT_CONFORMAL_ALPHA_PRESSURED * 0.5);
+        assert_eq!(
+            cfg.conformal_alpha_severe, expected_severe,
+            "conformal_alpha_severe=0.0 must fall back to default"
+        );
+        assert!(cfg.conformal_alpha_severe > 0.0);
+        // Line 253 (REL_LT_LE): *v < 10.0 must reject 10.0
+        assert_eq!(
+            cfg.drift_delta, DEFAULT_DRIFT_DELTA,
+            "drift_delta=10.0 must fall back to default"
+        );
+    }
+
+    #[test]
+    fn current_capacity_pct_uses_min_with_resident_capacity() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _restore = EnvRestore::set(&[("CASS_RESPONSIVENESS_DISABLE", "0")]);
+        let prev = GOVERNOR.current_capacity.swap(40, Ordering::Relaxed);
+        let observed = current_capacity_pct();
+        GOVERNOR.current_capacity.store(prev, Ordering::Relaxed);
+        // Line 871 (MIN_TO_MAX): min(40, resident) <= 40; max(40, 100) == 100.
+        assert!(
+            observed <= 40,
+            "expected current_capacity_pct() to take min with resident capacity, got {observed}"
+        );
+    }
+}
