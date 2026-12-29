@@ -1806,3 +1806,40 @@ mod tests {
         assert_eq!(precision, "unavailable");
     }
 }
+
+#[cfg(test)]
+mod n93_perf_evidence_tests {
+    use super::*;
+
+    #[test]
+    fn n93_basis_points_delta_rounds_half_up_for_positive_delta() {
+        // baseline=6, current=7 => delta=+1 => scaled=10000; +3 => 10003/6 = 1667 (vs -3 => 9997/6 = 1666)
+        assert_eq!(basis_points_delta(6, 7), Some(1667));
+        // baseline=6, current=5 => delta=-1 => scaled=-10000; -3 => -10003/6 = -1667
+        assert_eq!(basis_points_delta(6, 5), Some(-1667));
+    }
+
+    #[test]
+    fn n93_record_delta_finding_exact_failure_threshold_is_failure() {
+        let mut report = PerfReplayReport {
+            baseline_run_id: Some("b".into()),
+            current_run_id: "c".into(),
+            verdict: PerfReplayVerdict::Clean,
+            findings: Vec::new(),
+            logs: Vec::new(),
+        };
+        PerfReplayGate::new(PerfReplayThresholds::default()).add_threshold_finding(
+            &mut report,
+            PerfReplayMetric::TotalElapsed,
+            "elapsed",
+            Some(100),
+            Some(120),
+            2000,
+            1000,
+            2000,
+        );
+        assert_eq!(report.findings.len(), 1);
+        assert_eq!(report.findings[0].verdict, PerfReplayVerdict::Failure);
+        assert_eq!(report.findings[0].threshold_basis_points, Some(2000));
+    }
+}

@@ -347,6 +347,7 @@ pub fn decode_hit(
 
 #[cfg(test)]
 mod tests {
+    use cass_lexical::quill_bridge::open_cass_reader;
     use super::*;
     use crate::viewer_bridge::protocol::Refusal;
     use cass_lexical::quill_bridge::{

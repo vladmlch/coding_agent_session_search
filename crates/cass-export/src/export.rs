@@ -903,3 +903,65 @@ mod tests {
         assert!(output.contains("````\nContains ``` backticks"));
     }
 }
+
+#[cfg(test)]
+mod n93_export_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn n93_ensure_export_output_allows_nonexistent_output_and_rejects_symlink_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent_search.db");
+        let src_path = dir.path().join("session.jsonl");
+        std::fs::write(&db_path, b"db").unwrap();
+        std::fs::write(&src_path, b"{}").unwrap();
+
+        // Non-existent output path must be allowed (kills NotFound == -> != on lines 68 & 119)
+        let fresh_out = dir.path().join("out.md");
+        ensure_export_output_does_not_alias_inputs(&fresh_out, &db_path, &src_path)
+            .expect("non-existent output path must be accepted");
+
+        // Symlink to db_path: resolved_output != db_canonical, output_canonical == db_canonical
+        let sym_out = dir.path().join("sym_to_db.md");
+        symlink(&db_path, &sym_out).unwrap();
+        assert!(
+            ensure_export_output_does_not_alias_inputs(&sym_out, &db_path, &src_path).is_err(),
+            "symlink aliasing db_path must be rejected"
+        );
+    }
+
+    #[test]
+    fn n93_export_markdown_exact_60_char_path_not_truncated_and_json_omits_content_when_disabled() {
+        let path_60 = "a".repeat(60);
+        let hit = SearchHit {
+            title: "t".into(),
+            snippet: "snip".into(),
+            content: "full body content".into(),
+            content_hash: 0,
+            conversation_id: None,
+            score: 1.0,
+            source_path: path_60.clone(),
+            agent: "codex".into(),
+            workspace: "/tmp".into(),
+            workspace_original: None,
+            created_at: None,
+            line_number: None,
+            match_type: cass_model::MatchType::Exact,
+            source_id: "local".into(),
+            origin_kind: "local".into(),
+            origin_host: None,
+        };
+
+        let mut opts = ExportOptions::default();
+        opts.include_path = true;
+        opts.include_content = false;
+
+        let md = export_results(&[hit.clone()], ExportFormat::Markdown, &opts);
+        assert!(md.contains(&path_60), "exact 60-char path must not be truncated");
+        assert!(!md.contains("...aaa"), "exact 60-char path must not have ellipsis");
+
+        let json_str = export_results(&[hit], ExportFormat::Json, &opts);
+        assert!(!json_str.contains("full body content"), "content must be omitted when include_content=false");
+    }
+}
