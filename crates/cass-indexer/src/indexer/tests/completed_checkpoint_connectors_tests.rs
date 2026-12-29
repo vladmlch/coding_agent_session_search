@@ -610,6 +610,7 @@ fn readonly_nonresumable_probe_rejects_mismatched_path_before_db_open() {
     let index_path = tmp.path().join("index");
     fs::create_dir_all(&index_path).unwrap();
     let checkpoint_db_state = LexicalRebuildDbState {
+        archive_id: None,
         db_path: tmp
             .path()
             .join("different-agent-search.db")

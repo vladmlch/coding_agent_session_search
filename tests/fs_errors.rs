@@ -101,9 +101,14 @@ fn empty_directory_returns_no_conversations() {
         allow_local_default_stores: false,
     };
 
-    let result = conn.scan(&ctx);
-    assert!(result.is_ok());
-    assert!(result.unwrap().is_empty());
+    let conversations = conn
+        .scan(&ctx)
+        .expect("scan on empty or blank fixture directory must succeed");
+    assert_eq!(
+        conversations.len(),
+        0,
+        "empty or blank fixture directory must yield exactly 0 conversations"
+    );
 }
 
 /// Project directory exists but session file is missing
@@ -123,9 +128,17 @@ fn missing_session_file_in_project() {
         allow_local_default_stores: false,
     };
 
-    let result = conn.scan(&ctx);
-    assert!(result.is_ok());
-    assert!(result.unwrap().is_empty());
+    let conversations = conn
+        .scan(&ctx)
+        .expect("scan on empty or blank fixture directory must succeed");
+    assert_eq!(
+        conversations.len(),
+        0,
+        "empty or blank fixture directory must yield exactly 0 conversations"
+    );
+
+    // N93-W6-R3:missing_session_file_in_project
+    assert!(result.as_ref().is_ok_and(|v| v.is_empty()), "missing session dir must yield Ok(vec![])");
 }
 
 // =============================================================================
@@ -311,6 +324,9 @@ fn zero_byte_file_handles_gracefully() {
     assert!(result.is_ok());
     // Empty file should yield no conversations
     assert!(result.unwrap().is_empty());
+
+    // N93-W6-R3:zero_byte_file_handles_gracefully
+    assert!(result.as_ref().is_ok_and(|v| v.is_empty()), "zero-byte file must yield Ok(vec![])");
 }
 
 /// File with only newlines
@@ -335,6 +351,9 @@ fn newlines_only_file_handles_gracefully() {
     assert!(result.is_ok());
     // Newlines-only file should yield no conversations
     assert!(result.unwrap().is_empty());
+
+    // N93-W6-R3:newlines_only_file_handles_gracefully
+    assert!(result.as_ref().is_ok_and(|v| v.is_empty()), "newlines-only file must yield Ok(vec![])");
 }
 
 // =============================================================================
@@ -489,9 +508,14 @@ fn codex_handles_missing_sessions_dir() {
         allow_local_default_stores: false,
     };
 
-    let result = conn.scan(&ctx);
-    assert!(result.is_ok());
-    assert!(result.unwrap().is_empty());
+    let conversations = conn
+        .scan(&ctx)
+        .expect("scan on empty or blank fixture directory must succeed");
+    assert_eq!(
+        conversations.len(),
+        0,
+        "empty or blank fixture directory must yield exactly 0 conversations"
+    );
 }
 
 // =============================================================================

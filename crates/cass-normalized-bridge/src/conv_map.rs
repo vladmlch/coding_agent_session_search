@@ -338,3 +338,64 @@ pub fn map_to_internal_with_message_parallelism_and_callback(
         origin_host,
     }
 }
+
+#[cfg(test)]
+mod n93_conv_map_tests {
+    use super::*;
+    use franken_agent_types::{NormalizedConversation, NormalizedMessage, NormalizedSnippet};
+
+    fn base_conv(messages: Vec<NormalizedMessage>) -> NormalizedConversation {
+        NormalizedConversation {
+            agent_slug: "codex".into(),
+            external_id: Some("ext-1".into()),
+            title: None,
+            workspace: None,
+            source_path: std::path::PathBuf::from("/tmp/session.jsonl"),
+            started_at: None,
+            ended_at: None,
+            metadata: serde_json::Value::Null,
+            messages,
+        }
+    }
+
+    fn mk_msg(idx: i64, content: String, snippet: Option<String>) -> NormalizedMessage {
+        NormalizedMessage {
+            idx,
+            role: "user".into(),
+            author: None,
+            created_at: None,
+            content,
+            extra: serde_json::Value::Null,
+            invocations: Vec::new(),
+            snippets: snippet
+                .map(|s| vec![NormalizedSnippet {
+                    file_path: None,
+                    start_line: None,
+                    end_line: None,
+                    language: None,
+                    snippet_text: Some(s),
+                }])
+                .unwrap_or_default(),
+        }
+    }
+
+    #[test]
+    fn n93_use_inner_message_redaction_accumulates_message_content_bytes() {
+        let chunk = "a".repeat(2048);
+        let msgs: Vec<_> = (0..INNER_REDACTION_MIN_MESSAGES)
+            .map(|i| mk_msg(i as i64, chunk.clone(), None))
+            .collect();
+        let conv = base_conv(msgs);
+        assert!(use_inner_message_redaction(&[conv]));
+    }
+
+    #[test]
+    fn n93_use_inner_message_redaction_accumulates_snippet_text_bytes() {
+        let chunk = "b".repeat(2048);
+        let msgs: Vec<_> = (0..INNER_REDACTION_MIN_MESSAGES)
+            .map(|i| mk_msg(i as i64, String::new(), Some(chunk.clone())))
+            .collect();
+        let conv = base_conv(msgs);
+        assert!(use_inner_message_redaction(&[conv]));
+    }
+}

@@ -123,6 +123,7 @@ fn pending_lexical_rebuild_matches_equivalent_db_path_spellings() {
         db_path: cass_model::model::paths::normalize_path_identity(&db_path)
             .to_string_lossy()
             .into_owned(),
+        archive_id: None,
         total_conversations: 400,
         total_messages: 800,
         storage_fingerprint: "seed:400".to_string(),

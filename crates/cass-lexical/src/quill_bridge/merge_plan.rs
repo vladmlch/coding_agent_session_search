@@ -354,3 +354,51 @@ pub(super) fn fresh_segment_id(profile: &[(u64, u64)]) -> u64 {
 pub(super) fn comparable_merge_pair(left: u64, right: u64) -> bool {
     left.min(right) > 0 && u128::from(left.max(right)) <= 2 * u128::from(left.min(right))
 }
+
+#[cfg(test)]
+mod n93_merge_plan_tests {
+    use super::*;
+
+    #[test]
+    fn n93_comparable_merge_pair_rejects_zero_on_either_side() {
+        assert!(!comparable_merge_pair(0, 0));
+        assert!(!comparable_merge_pair(0, 1));
+        assert!(!comparable_merge_pair(1, 0));
+        assert!(!comparable_merge_pair(0, u64::MAX));
+        assert!(!comparable_merge_pair(u64::MAX, 0));
+    }
+
+    #[test]
+    fn n93_comparable_merge_pair_exact_2x_boundary_and_symmetry() {
+        assert!(comparable_merge_pair(1, 1));
+        assert!(comparable_merge_pair(1, 2));
+        assert!(comparable_merge_pair(2, 1));
+        assert!(!comparable_merge_pair(1, 3));
+        assert!(!comparable_merge_pair(3, 1));
+        assert!(comparable_merge_pair(100, 200));
+        assert!(comparable_merge_pair(200, 100));
+        assert!(!comparable_merge_pair(100, 201));
+        assert!(!comparable_merge_pair(201, 100));
+    }
+
+    #[test]
+    fn n93_comparable_merge_pair_handles_u64_max_without_overflow() {
+        assert!(comparable_merge_pair(u64::MAX, u64::MAX));
+        let below = u64::MAX / 2;
+        let above = below + 1;
+        assert!(!comparable_merge_pair(below, u64::MAX));
+        assert!(!comparable_merge_pair(u64::MAX, below));
+        assert!(comparable_merge_pair(above, u64::MAX));
+        assert!(comparable_merge_pair(u64::MAX, above));
+    }
+
+    #[test]
+    fn n93_fresh_segment_id_is_nonzero_and_absent_from_profile() {
+        let empty_id = fresh_segment_id(&[]);
+        assert_ne!(empty_id, 0);
+        let profile: Vec<(u64, u64)> = vec![(0, 10), (1, 20), (2, 30), (u64::MAX, 40)];
+        let id = fresh_segment_id(&profile);
+        assert_ne!(id, 0);
+        assert!(profile.iter().all(|(existing, _)| *existing != id));
+    }
+}

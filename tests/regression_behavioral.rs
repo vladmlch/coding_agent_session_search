@@ -559,9 +559,11 @@ fn empty_query_does_not_crash() {
     env.full_index();
 
     let result = env.search_raw("");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    let code = result.status.code().expect("empty query must exit cleanly, not via signal");
     assert!(
-        result.status.success() || result.status.code().is_some(),
-        "Empty query should not crash"
+        matches!(code, 0 | 2) && !stderr.contains("panicked at"),
+        "empty query must return exit 0 or usage error 2 without panicking; code={code}, stderr={stderr}"
     );
 }
 
@@ -709,6 +711,12 @@ fn json_output_is_valid() {
 
     let json = parsed.unwrap();
     assert!(json.get("hits").is_some(), "JSON missing 'hits' field");
+
+    // N93-W6-B2:json_output_is_valid
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked at"), "json_output_is_valid must not panic");
+
+    // N93-W6-R3:json_output_is_valid
+    assert!(json.get("hits").and_then(|v| v.as_array()).is_some(), "search JSON `hits` must be an array"); assert!(!String::from_utf8_lossy(&result.stderr).contains("panicked at"), "search panicked");
 }
 
 /// Index command with --json must return valid JSON.
@@ -736,6 +744,12 @@ fn index_json_output_is_valid() {
         "Index JSON output is not valid: {}",
         String::from_utf8_lossy(&result.stdout)
     );
+
+    // N93-W6-B2:index_json_output_is_valid
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked at"), "index_json_output_is_valid must not panic");
+
+    // N93-W6-R3:index_json_output_is_valid
+    assert!(parsed.unwrap().is_object(), "index --json root must be a JSON object"); assert!(!String::from_utf8_lossy(&result.stderr).contains("panicked at"), "index panicked");
 }
 
 // =============================================================================
@@ -755,9 +769,11 @@ fn very_long_query_handled_gracefully() {
     let long_query = "word ".repeat(100);
     let result = env.search_raw(&long_query);
 
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    let code = result.status.code().expect("long query must exit cleanly, not via signal");
     assert!(
-        result.status.success() || result.status.code().is_some(),
-        "Long query should not crash"
+        matches!(code, 0 | 2) && !stderr.contains("panicked at"),
+        "long query must return exit 0 or usage error 2 without panicking; code={code}, stderr={stderr}"
     );
 }
 
@@ -775,7 +791,19 @@ fn empty_files_handled_gracefully() {
     let result = env.search_raw("anything");
     assert!(
         result.status.success(),
-        "Should handle empty files gracefully"
+        "Should handle empty files gracefully; stderr={}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&result.stdout)
+        .expect("search output for empty files must be valid JSON");
+    let hits = payload
+        .get("hits")
+        .and_then(serde_json::Value::as_array)
+        .expect("search output for empty files must include a `hits` array");
+    assert!(
+        hits.is_empty(),
+        "empty session file must yield 0 hits, got {}",
+        hits.len()
     );
 }
 

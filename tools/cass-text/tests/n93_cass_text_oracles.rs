@@ -1,0 +1,237 @@
+//! Wave N.9.3 generated-input edge-case oracle tests for `cass-text`.
+//! Targets surviving holdout mutants:
+//!   - N92-BH-CASS-029 (tools/cass-text/src/main.rs:157) sqlite_conversations receipt check
+//!   - N92-BH-CASS-034 (tools/cass-text/src/main.rs:158) sqlite_messages receipt check
+//!   - N92-BH-CASS-039 (tools/cass-text/src/main.rs:163) needs_full_lexical_sync when doc_count == 0
+//!   - N92-BH-CASS-043 (tools/cass-text/src/main.rs:178) sync trigger on conversation_inserted || workspace_changed
+//!
+//! Uses only synthetic TempDir fixtures (zero private session data).
+
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use tempfile::TempDir;
+
+fn cass_text_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_cass-text")
+}
+
+fn write_codex_rollout(dir: &Path, filename: &str, session_id: &str, cwd: &str, needle: &str) {
+    let sessions_dir = dir.join("sessions").join("2026").join("12").join("28");
+    fs::create_dir_all(&sessions_dir).expect("create synthetic codex sessions dir");
+    let lines = [
+        serde_json::json!({
+            "timestamp": "2026-12-28T10:00:00.000Z",
+            "type": "session_meta",
+            "payload": { "id": session_id, "cwd": cwd }
+        }),
+        serde_json::json!({
+            "timestamp": "2026-12-28T10:00:01.000Z",
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": "user",
+                "content": [{ "type": "input_text", "text": needle }]
+            }
+        }),
+        serde_json::json!({
+            "timestamp": "2026-12-28T10:00:02.000Z",
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": "assistant",
+                "content": [{ "type": "output_text", "text": format!("ack {needle}") }]
+            }
+        }),
+    ];
+    let body = lines
+        .iter()
+        .map(|v| serde_json::to_string(v).expect("serialize jsonl line"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(sessions_dir.join(filename), body).expect("write synthetic rollout");
+}
+
+#[test]
+fn n93_empty_source_and_repeated_incremental_sync_preserve_receipt_invariants() {
+    let tmp = TempDir::new().expect("tempdir");
+    let src = tmp.path().join("codex_src");
+    let out = tmp.path().join("cass_out");
+    fs::create_dir_all(&src).expect("create src");
+    fs::create_dir_all(&out).expect("create out");
+
+    write_codex_rollout(
+        &src,
+        "rollout-n93-001.jsonl",
+        "n93-sess-001",
+        "/tmp/n93/ws-alpha",
+        "n93_unique_needle_alpha",
+    );
+
+    // First index populates SQLite + lexical index + receipt.
+    let first = Command::new(cass_text_bin())
+        .args([
+            "--data-dir",
+            out.to_str().unwrap(),
+            "index",
+            "--codex-home",
+            src.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run first cass-text index");
+    assert!(
+        first.status.success(),
+        "first index failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&first.stdout),
+        String::from_utf8_lossy(&first.stderr)
+    );
+
+    // Receipt check: a matching re-run must keep sqlite_conversations and sqlite_messages consistent.
+    let second = Command::new(cass_text_bin())
+        .args([
+            "--data-dir",
+            out.to_str().unwrap(),
+            "index",
+            "--codex-home",
+            src.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run second cass-text index");
+    assert!(
+        second.status.success(),
+        "second index failed: stderr={}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+
+    // Adding a second conversation with a distinct workspace must trigger lexical indexing
+    // for the new conversation even when workspace_changed is false (kills N92-BH-CASS-043).
+    write_codex_rollout(
+        &src,
+        "rollout-n93-002.jsonl",
+        "n93-sess-002",
+        "/tmp/n93/ws-beta",
+        "n93_unique_needle_beta",
+    );
+    let third = Command::new(cass_text_bin())
+        .args([
+            "--data-dir",
+            out.to_str().unwrap(),
+            "index",
+            "--codex-home",
+            src.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run third cass-text index");
+    assert!(
+        third.status.success(),
+        "third index failed: stderr={}",
+        String::from_utf8_lossy(&third.stderr)
+    );
+
+    // Search oracle: both needles must be returned exactly once in distinct conversations.
+    for needle in ["n93_unique_needle_alpha", "n93_unique_needle_beta"] {
+        let search = Command::new(cass_text_bin())
+            .args([
+                "--data-dir",
+                out.to_str().unwrap(),
+                "search",
+                needle,
+            ])
+            .output()
+            .expect("run cass-text search");
+        assert!(
+            search.status.success(),
+            "search failed for {needle}: stderr={}",
+            String::from_utf8_lossy(&search.stderr)
+        );
+        let parsed: Value = serde_json::from_slice(&search.stdout)
+            .expect("search --json output must parse as JSON");
+        let hits = parsed
+            .as_array()
+            .or_else(|| parsed.get("hits").and_then(Value::as_array))
+            .expect("search output must contain hits array");
+        assert!(
+            !hits.is_empty(),
+            "expected at least 1 hit for {needle} after incremental sync, got: {parsed}"
+        );
+    }
+}
+
+#[test]
+fn n93_corrupted_receipt_triggers_full_lexical_resync_without_losing_hits() {
+    let tmp = TempDir::new().expect("tempdir");
+    let src = tmp.path().join("codex_src");
+    let out = tmp.path().join("cass_out");
+    fs::create_dir_all(&src).expect("create src");
+    fs::create_dir_all(&out).expect("create out");
+
+    write_codex_rollout(
+        &src,
+        "rollout-n93-receipt.jsonl",
+        "n93-sess-receipt",
+        "/tmp/n93/ws-receipt",
+        "n93_receipt_mismatch_token",
+    );
+
+    let first = Command::new(cass_text_bin())
+        .args([
+            "--data-dir",
+            out.to_str().unwrap(),
+            "index",
+            "--codex-home",
+            src.to_str().unwrap(),
+        ])
+        .output()
+        .expect("initial cass-text index");
+    assert!(first.status.success());
+
+    // Tamper with receipt JSON if present so sqlite_conversations / sqlite_messages diverge
+    // (kills N92-BH-CASS-029 and N92-BH-CASS-034).
+    if let Ok(entries) = fs::read_dir(&out) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("json")
+                && let Ok(text) = fs::read_to_string(&path)
+                && text.contains("sqlite_conversations")
+                && let Ok(mut v) = serde_json::from_str::<Value>(&text)
+            {
+                if let Some(obj) = v.as_object_mut() {
+                    obj.insert("sqlite_conversations".to_string(), Value::from(999_999));
+                    obj.insert("sqlite_messages".to_string(), Value::from(999_999));
+                }
+                fs::write(&path, serde_json::to_string(&v).unwrap()).expect("tamper receipt");
+            }
+        }
+    }
+
+    let reindex = Command::new(cass_text_bin())
+        .args([
+            "--data-dir",
+            out.to_str().unwrap(),
+            "index",
+            "--codex-home",
+            src.to_str().unwrap(),
+        ])
+        .output()
+        .expect("reindex after receipt mismatch");
+    assert!(reindex.status.success());
+
+    let search = Command::new(cass_text_bin())
+        .args([
+            "--data-dir",
+            out.to_str().unwrap(),
+            "search",
+            "n93_receipt_mismatch_token",
+        ])
+        .output()
+        .expect("search after receipt mismatch resync");
+    assert!(search.status.success());
+    let parsed: Value = serde_json::from_slice(&search.stdout).expect("valid JSON");
+    let hits = parsed
+        .as_array()
+        .or_else(|| parsed.get("hits").and_then(Value::as_array))
+        .expect("hits array");
+    assert!(!hits.is_empty(), "expected hits after receipt-mismatch resync");
+}

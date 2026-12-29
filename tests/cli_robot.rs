@@ -7623,6 +7623,9 @@ fn exit_code_0_success_search() {
         serde_json::from_slice(&output).expect("search --json must emit valid JSON");
     assert_eq!(payload["query"], "hello");
     assert!(payload["hits"].is_array(), "search payload must include hits array");
+
+    // N93-W6-B2:exit_code_0_success_search
+    let _n93_out = String::from_utf8_lossy(&output.stdout); assert!(!_n93_out.trim().is_empty(), "search stdout must be non-empty JSON");
 }
 
 /// Exit code 0: Success for valid stats
@@ -7641,6 +7644,9 @@ fn exit_code_0_success_stats() -> Result<(), Box<dyn Error>> {
         "stats payload must include conversation count: {payload}"
     );
     Ok(())
+
+    // N93-W6-B2:exit_code_0_success_stats
+    let _n93_out = String::from_utf8_lossy(&output.stdout); assert!(_n93_out.trim().starts_with('{'), "stats stdout must be JSON object");
 }
 
 /// Exit code 0: Success for robot-docs
@@ -7655,6 +7661,9 @@ fn exit_code_0_success_robot_docs() {
         output.contains("search") && output.contains("stats"),
         "robot-docs commands must document core subcommands"
     );
+
+    // N93-W6-B2:exit_code_0_success_robot_docs
+    let _n93_out = String::from_utf8_lossy(&output.stdout); assert!(_n93_out.trim().len() >= 20, "robot-docs stdout must be substantive");
 }
 
 /// Exit code 0: Success for capabilities

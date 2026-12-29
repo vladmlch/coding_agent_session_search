@@ -1207,3 +1207,59 @@ pub(in crate::search::semantic_manifest) fn log_generation_validation_failure(
         "semantic generation validation failed closed"
     );
 }
+
+#[cfg(test)]
+mod n93_gen_validation_tests {
+    use super::*;
+
+    #[test]
+    fn n93_ensure_dir_chain_creates_missing_nested_dirs() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = tmp.path();
+        let target = base.join("gen_a").join("nested").join("leaf");
+        ensure_directory_chain_without_links(base, &target).expect("should create chain");
+        let meta = std::fs::symlink_metadata(&target).expect("stat target");
+        assert!(meta.is_dir());
+        assert!(!meta.file_type().is_symlink());
+    }
+
+    #[test]
+    fn n93_ensure_dir_chain_rejects_regular_file_component() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = tmp.path();
+        let file_component = base.join("blocker");
+        std::fs::write(&file_component, b"x").expect("write file");
+        let target = file_component.join("child");
+        let err = ensure_directory_chain_without_links(base, &target)
+            .expect_err("file component must fail");
+        assert_eq!(err.kind(), std::io::ErrorKind::NotADirectory);
+        assert!(err.to_string().contains("non-directory component"), "unexpected error: {err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn n93_ensure_dir_chain_rejects_symlink_component() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = tmp.path();
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&outside).expect("create outside");
+        let link = base.join("linked");
+        std::os::unix::fs::symlink(&outside, &link).expect("create symlink");
+        let target = link.join("child");
+        let err = ensure_directory_chain_without_links(base, &target)
+            .expect_err("symlink component must fail");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(err.to_string().contains("symlink or reparse point"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn n93_ensure_dir_chain_rejects_parent_dir_traversal() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = tmp.path().join("base");
+        std::fs::create_dir_all(&base).expect("create base");
+        let target = base.join("a").join("..").join("b");
+        let err = ensure_directory_chain_without_links(&base, &target)
+            .expect_err("non-normal '..' component must fail");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    }
+}
