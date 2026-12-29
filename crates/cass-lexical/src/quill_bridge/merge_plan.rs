@@ -360,6 +360,50 @@ mod n93_merge_plan_tests {
     use super::*;
 
     #[test]
+    fn n93_plan_capped_merge_runs_hull_next_lo_blocks_merge() {
+        assert!(FOLD_HULL_BYTES_PER_DOCID > 0);
+        let seg1 = SegmentFoldProfile {
+            segment_id: 1,
+            file_len: 10,
+            doc_count: 1,
+            docid_lo: 100,
+            docid_hi: 120,
+        };
+        let seg2 = SegmentFoldProfile {
+            segment_id: 2,
+            file_len: 10,
+            doc_count: 1,
+            docid_lo: 10,
+            docid_hi: 120,
+        };
+        let max_output_bytes = 19_u64.saturating_add(110_u64.saturating_mul(FOLD_HULL_BYTES_PER_DOCID));
+        let runs = plan_capped_merge_runs(&[seg1, seg2], max_output_bytes);
+        assert!(runs.is_empty(), "expected true docid_lo hull span to block merge, got runs={runs:?}");
+    }
+
+    #[test]
+    fn n93_plan_capped_merge_runs_hull_next_hi_blocks_merge() {
+        assert!(FOLD_HULL_BYTES_PER_DOCID > 0);
+        let seg1 = SegmentFoldProfile {
+            segment_id: 1,
+            file_len: 10,
+            doc_count: 1,
+            docid_lo: 10,
+            docid_hi: 30,
+        };
+        let seg2 = SegmentFoldProfile {
+            segment_id: 2,
+            file_len: 10,
+            doc_count: 1,
+            docid_lo: 10,
+            docid_hi: 120,
+        };
+        let max_output_bytes = 19_u64.saturating_add(110_u64.saturating_mul(FOLD_HULL_BYTES_PER_DOCID));
+        let runs = plan_capped_merge_runs(&[seg1, seg2], max_output_bytes);
+        assert!(runs.is_empty(), "expected true docid_hi hull span to block merge, got runs={runs:?}");
+    }
+
+    #[test]
     fn n93_comparable_merge_pair_rejects_zero_on_either_side() {
         assert!(!comparable_merge_pair(0, 0));
         assert!(!comparable_merge_pair(0, 1));
