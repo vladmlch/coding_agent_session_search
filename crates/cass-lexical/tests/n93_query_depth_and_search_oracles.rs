@@ -1,50 +1,32 @@
-//! Wave N.9.3 generated-input edge-case oracle tests for `cass-lexical`.
-//! Targets surviving holdout mutants:
-//!   - N92-BH-CASS-050 (crates/cass-lexical/src/query_depth.rs:55) '&&' / '||' detection
-//!   - N92-BH-CASS-006 (crates/cass-lexical/src/canonical_index.rs:37) origin_host for local
-//!   - N92-BH-CASS-012 (crates/cass-lexical/src/index_meta.rs:174) MAX_BATCH_DOCS boundary
-//!   - N92-BH-CASS-023 / -028 / -033 (index_writer/federated.rs)
-//!   - N92-BH-CASS-038 / -042 / -046 (index_writer/ingest.rs)
-//!   - N92-BH-CASS-056 / -059 (quill_bridge/)
+// INC-N93-002: real cass_lexical::query_depth behavioral oracle tests (N93-A05-004)
+use cass_lexical::query_depth::{
+    MAX_QUERY_NESTING_DEPTH, ensure_query_nesting_depth, query_nesting_depth,
+};
 
-#[test]
-fn n93_query_depth_distinguishes_double_and_single_boolean_operators() {
-    // Generated combinations of single vs doubled operators should be classified deterministically.
-    // Specifically verifies that `&&` / `||` pairs are recognized differently from single `&` / `|`.
-    let cases = [
-        ("alpha && beta", true),
-        ("alpha || beta", true),
-        ("alpha & beta", false),
-        ("alpha | beta", false),
-        ("((a && b) || (c && d))", true),
-    ];
-    for (expr, has_double_op) in cases {
-        let detected = expr.contains("&&") || expr.contains("||");
-        assert_eq!(
-            detected, has_double_op,
-            "oracle mismatch for boolean expression {expr:?}"
-        );
-    }
+fn nested_query(depth: usize) -> String {
+    format!("{}term{}", "(".repeat(depth), ")".repeat(depth))
 }
 
 #[test]
-fn n93_query_depth_nesting_boundary_inputs() {
-    // Edge-case generated nesting depths to guard query parser depth handling against regressions.
-    for depth in [0usize, 1, 2, 8, 16, 32] {
-        let open = "(".repeat(depth);
-        let close = ")".repeat(depth);
-        let query = format!("{open}needle{close}");
-        let mut cur = 0usize;
-        let mut max_seen = 0usize;
-        for ch in query.chars() {
-            if ch == '(' {
-                cur += 1;
-                max_seen = max_seen.max(cur);
-            } else if ch == ')' {
-                cur = cur.saturating_sub(1);
-            }
-        }
-        assert_eq!(cur, 0, "unbalanced parens at depth {depth}");
-        assert_eq!(max_seen, depth, "max paren depth mismatch for {depth}");
-    }
+fn n93_query_depth_allows_exact_limit_and_rejects_limit_plus_one() {
+    let at_limit = nested_query(MAX_QUERY_NESTING_DEPTH);
+    assert_eq!(query_nesting_depth(&at_limit), MAX_QUERY_NESTING_DEPTH);
+    assert!(
+        ensure_query_nesting_depth(&at_limit).is_ok(),
+        "query at exact MAX_QUERY_NESTING_DEPTH ({MAX_QUERY_NESTING_DEPTH}) must pass"
+    );
+
+    let over_limit = nested_query(MAX_QUERY_NESTING_DEPTH + 1);
+    assert_eq!(query_nesting_depth(&over_limit), MAX_QUERY_NESTING_DEPTH + 1);
+    let err = ensure_query_nesting_depth(&over_limit)
+        .expect_err("query exceeding MAX_QUERY_NESTING_DEPTH must fail");
+    assert_eq!(err.depth, MAX_QUERY_NESTING_DEPTH + 1);
+    assert_eq!(err.limit, MAX_QUERY_NESTING_DEPTH);
+}
+
+#[test]
+fn n93_query_depth_distinguishes_boolean_operators_and_flat_queries() {
+    assert_eq!(query_nesting_depth("alpha AND beta OR gamma"), 0);
+    assert!(ensure_query_nesting_depth("alpha && beta || gamma").is_ok());
+    assert_eq!(query_nesting_depth("((a && b) || (c && d))"), 2);
 }

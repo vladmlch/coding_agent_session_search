@@ -712,8 +712,6 @@ fn json_output_is_valid() {
     let json = parsed.unwrap();
     assert!(json.get("hits").is_some(), "JSON missing 'hits' field");
 
-    // N93-W6-B2:json_output_is_valid
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked at"), "json_output_is_valid must not panic");
 
     // N93-W6-R3:json_output_is_valid
     assert!(json.get("hits").and_then(|v| v.as_array()).is_some(), "search JSON `hits` must be an array"); assert!(!String::from_utf8_lossy(&result.stderr).contains("panicked at"), "search panicked");
@@ -745,8 +743,6 @@ fn index_json_output_is_valid() {
         String::from_utf8_lossy(&result.stdout)
     );
 
-    // N93-W6-B2:index_json_output_is_valid
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked at"), "index_json_output_is_valid must not panic");
 
     // N93-W6-R3:index_json_output_is_valid
     assert!(parsed.unwrap().is_object(), "index --json root must be a JSON object"); assert!(!String::from_utf8_lossy(&result.stderr).contains("panicked at"), "index panicked");
