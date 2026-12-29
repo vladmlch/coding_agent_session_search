@@ -890,4 +890,65 @@ mod tests {
             "serializer did not stop at the frame budget",
         )
     }
+
+    // N93-A05-014-PROTOCOL-TESTS
+    #[test]
+    fn n93_a05_014_decode_message_rejects_empty_and_oversized_frames() {
+        let empty_err = decode_message::<Request>(&[]).expect_err("empty frame must fail");
+        match empty_err {
+            DecodeError::Message(msg) => assert!(
+                msg.contains("empty or oversized"),
+                "unexpected empty-frame error: {msg}"
+            ),
+            other => panic!("expected DecodeError::Message, got {other:?}"),
+        }
+
+        let oversized = vec![0u8; super::MAX_FRAME_BYTES + 1];
+        let oversized_err =
+            decode_message::<Request>(&oversized).expect_err("oversized frame must fail");
+        match oversized_err {
+            DecodeError::Message(msg) => assert!(
+                msg.contains("empty or oversized"),
+                "unexpected oversized-frame error: {msg}"
+            ),
+            other => panic!("expected DecodeError::Message, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn n93_a05_014_decode_message_accepts_exact_frame_and_rejects_trailing_byte() {
+        let msg = FramedMessage::new("req-1", Request::Health);
+        let framed = encode_message(&msg).expect("valid Request frame should encode");
+        assert!(framed.len() > 4, "encoded frame must include 4-byte length prefix");
+        let body = &framed[4..];
+
+        let decoded = decode_message::<Request>(body);
+        assert!(decoded.is_ok(), "exact frame body must decode: {decoded:?}");
+
+        let mut trailing = body.to_vec();
+        trailing.push(0x00);
+        let err = decode_message::<Request>(&trailing)
+            .expect_err("frame with trailing byte must be rejected");
+        match err {
+            DecodeError::Message(m) => assert!(
+                m.contains("trailing data"),
+                "expected trailing data error, got: {m}"
+            ),
+            other => panic!("expected DecodeError::Message, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn n93_a05_014_decode_message_malformed_msgpack_does_not_leak_secrets() {
+        let secret_payload = b"\x81\xa9secret_k1\xa9secret_v1";
+        let err = decode_message::<Request>(secret_payload)
+            .expect_err("malformed msgpack must fail");
+        match err {
+            DecodeError::Message(m) => {
+                assert!(!m.contains("secret_k1"), "error leaked secret key: {m}");
+                assert!(!m.contains("secret_v1"), "error leaked secret value: {m}");
+            }
+            other => panic!("expected DecodeError::Message, got {other:?}"),
+        }
+    }
 }

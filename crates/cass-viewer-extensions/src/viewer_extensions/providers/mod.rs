@@ -866,3 +866,68 @@ pub(crate) fn extract(packet: &ConversationPacket, provider: &str) -> ProviderEx
         other => ProviderExtraction::unavailable(other),
     }
 }
+
+// N93-A05-014-PROVIDERS-TESTS
+#[cfg(test)]
+mod n93_a05_014_tests {
+    use super::*;
+
+    fn find_state(entries: &[CoverageEntry], field: &str) -> String {
+        let entry = entries
+            .iter()
+            .find(|e| e.field == field)
+            .unwrap_or_else(|| panic!("missing coverage entry for field '{field}'"));
+        entry.state.to_string()
+    }
+
+    #[test]
+    fn n93_a05_014_coverage_relation_state_matrix() {
+        let tools: Vec<ToolCallFact> = Vec::new();
+        let cases = [
+            ((Some(false), None), "complete", "complete"),
+            ((Some(true), None), "partial", "complete"),
+            ((Some(true), Some("parent-1")), "complete", "complete"),
+            ((None, None), "unavailable", "unavailable"),
+        ];
+
+        for (relation, expected_parent, expected_is_subagent) in cases {
+            let coverage = (CoverageBuilder::new()).finish(&tools, 0, relation);
+            assert_eq!(
+                find_state(&coverage, "parent_relation"),
+                expected_parent,
+                "parent_relation state mismatch for relation={relation:?}"
+            );
+            assert_eq!(
+                find_state(&coverage, "is_subagent"),
+                expected_is_subagent,
+                "is_subagent state mismatch for relation={relation:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn n93_a05_014_coverage_overlay_fields_unavailable_and_metrics_partial() {
+        let coverage = (CoverageBuilder::new()).finish(&[], 0, (Some(false), None));
+
+        for field in ["title", "artifacts", "subagents"] {
+            let entry = coverage
+                .iter()
+                .find(|e| e.field == field)
+                .unwrap_or_else(|| panic!("missing overlay field '{field}'"));
+            assert_eq!(
+                entry.state, "unavailable",
+                "overlay field '{field}' must be unavailable"
+            );
+            assert!(
+                entry.reasons.iter().any(|r| r == "overlay_not_supplied"),
+                "overlay field '{field}' must record overlay_not_supplied reason"
+            );
+        }
+
+        let metrics = coverage
+            .iter()
+            .find(|e| e.field == "metrics")
+            .expect("missing metrics coverage entry");
+        assert_eq!(metrics.state, "partial", "metrics field must report partial state");
+    }
+}

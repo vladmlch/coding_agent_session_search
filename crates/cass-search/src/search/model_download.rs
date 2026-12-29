@@ -1385,3 +1385,42 @@ fn sync_parent_directory(_path: &Path) -> Result<(), InstallError> {
 
 #[cfg(test)]
 mod tests;
+
+// N93-A05-014-MODEL-DOWNLOAD-TESTS
+#[cfg(test)]
+mod n93_a05_014_model_download_tests {
+    use super::*;
+
+    #[test]
+    fn n93_a05_014_is_safe_model_relative_path_valid_and_rejected() {
+        assert!(is_safe_model_relative_path("onnx/model.onnx"));
+        assert!(is_safe_model_relative_path("tokenizer.json"));
+
+        for bad in ["", "/etc/passwd", "../escape.onnx", "a/../b.onnx", "./model.onnx"] {
+            assert!(
+                !is_safe_model_relative_path(bad),
+                "expected unsafe relative path to be rejected: {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn n93_a05_014_is_safe_model_local_name_valid_and_rejected() {
+        assert!(is_safe_model_local_name("model.onnx"));
+
+        for bad in ["", "onnx/model.onnx", "../model.onnx", "/model.onnx"] {
+            assert!(
+                !is_safe_model_local_name(bad),
+                "expected unsafe local model name to be rejected: {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn n93_a05_014_model_staging_and_install_temp_dir_suffix() {
+        let target = Path::new("/tmp/models/e5");
+        let expected = PathBuf::from("/tmp/models/e5.installing");
+        assert_eq!(model_staging_dir(target, "installing"), expected);
+        assert_eq!(model_install_temp_dir(target), expected);
+    }
+}
