@@ -1843,3 +1843,89 @@ mod n93_perf_evidence_tests {
         assert_eq!(report.findings[0].threshold_basis_points, Some(2000));
     }
 }
+
+
+#[cfg(test)]
+mod n93_a05_009_tests {
+    use super::*;
+
+    fn empty_report() -> PerfReplayReport {
+        PerfReplayReport {
+            baseline_run_id: Some("baseline".into()),
+            current_run_id: "current".into(),
+            verdict: PerfReplayVerdict::Clean,
+            findings: Vec::new(),
+            logs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn basis_points_delta_positive_half_up_kills_checked_add_sub() {
+        // baseline=6, current=7: (10000 + 3) / 6 = 1667; mutant (10000 - 3) / 6 = 1666
+        assert_eq!(basis_points_delta(6, 7), Some(1667));
+        // baseline=2, current=3: (10000 + 1) / 2 = 5000; mutant (10000 - 1) / 2 = 4999
+        assert_eq!(basis_points_delta(2, 3), Some(5000));
+        // baseline=6, current=8: (20000 + 3) / 6 = 3333; mutant (20000 - 3) / 6 = 3332
+        assert_eq!(basis_points_delta(6, 8), Some(3333));
+    }
+
+    #[test]
+    fn basis_points_delta_negative_and_zero_delta() {
+        // baseline=6, current=5: (-10000 - 3) / 6 = -1667
+        assert_eq!(basis_points_delta(6, 5), Some(-1667));
+        // baseline=100, current=100: (0 + 50) / 100 = 0
+        assert_eq!(basis_points_delta(100, 100), Some(0));
+    }
+
+    #[test]
+    fn threshold_finding_exact_failure_boundary_kills_rel_ge_gt() {
+        let mut report = empty_report();
+        PerfReplayGate::new(PerfReplayThresholds::default()).add_threshold_finding(
+            &mut report,
+            PerfReplayMetric::TotalElapsed,
+            "elapsed",
+            Some(100),
+            Some(120),
+            2000,
+            1000,
+            2000,
+        );
+        assert_eq!(report.findings.len(), 1);
+        assert_eq!(report.findings[0].verdict, PerfReplayVerdict::Failure);
+        assert_eq!(report.findings[0].threshold_basis_points, Some(2000));
+    }
+
+    #[test]
+    fn threshold_finding_one_below_failure_is_warning() {
+        let mut report = empty_report();
+        PerfReplayGate::new(PerfReplayThresholds::default()).add_threshold_finding(
+            &mut report,
+            PerfReplayMetric::TotalElapsed,
+            "elapsed",
+            Some(100),
+            Some(119),
+            1999,
+            1000,
+            2000,
+        );
+        assert_eq!(report.findings.len(), 1);
+        assert_eq!(report.findings[0].verdict, PerfReplayVerdict::Warning);
+        assert_eq!(report.findings[0].threshold_basis_points, Some(1000));
+    }
+
+    #[test]
+    fn threshold_finding_below_warning_emits_no_finding() {
+        let mut report = empty_report();
+        PerfReplayGate::new(PerfReplayThresholds::default()).add_threshold_finding(
+            &mut report,
+            PerfReplayMetric::TotalElapsed,
+            "elapsed",
+            Some(100),
+            Some(109),
+            999,
+            1000,
+            2000,
+        );
+        assert!(report.findings.is_empty());
+    }
+}
