@@ -1157,3 +1157,79 @@ mod tests {
         assert_inline_js_contains!(bundle, "header.dataset.toolToggleBound");
     }
 }
+
+#[cfg(test)]
+mod n93_a05_010_tests {
+    use super::*;
+
+    /// Kills line 186 BOOL_OR_AND: `||` mutated to `&&` in search shortcut JS.
+    #[test]
+    fn search_js_uses_ctrl_or_meta_for_find_shortcut() {
+        let js = generate_search_js();
+        assert!(
+            js.contains("if ((e.ctrlKey || e.metaKey) && e.key === 'f') {"),
+            "expected exact Ctrl/Cmd+F condition in generated search JS"
+        );
+    }
+
+    /// Kills line 538 REL_LT_LE: `<` mutated to `<=` in mobile popover guard JS.
+    #[test]
+    fn tool_toggle_js_skips_positioning_strictly_below_768px() {
+        let js = generate_tool_toggle_js();
+        assert!(
+            js.contains("if (window.innerWidth < 768) {"),
+            "expected strict `< 768` viewport guard in generated tool toggle JS"
+        );
+    }
+
+    /// Kills line 635 REL_GT_GE: `>` mutated to `>=` in scroll progress divisor guard JS.
+    #[test]
+    fn world_class_js_guards_scroll_progress_division_with_strict_gt_zero() {
+        let js = generate_world_class_js();
+        assert!(
+            js.contains("const progress = scrollHeight > 0 ? (scrollY / scrollHeight) * 100 : 0;"),
+            "expected strict `scrollHeight > 0` guard in generated world-class JS"
+        );
+    }
+
+    /// Kills line 905 BOOL_AND_OR: `&&` mutated to `||` in print shortcut JS.
+    #[test]
+    fn init_js_requires_modifier_and_p_key_for_print_shortcut() {
+        let js = generate_init_js(&ExportOptions::default());
+        assert!(
+            js.contains("if ((e.ctrlKey || e.metaKey) && e.key === 'p') {"),
+            "expected exact Ctrl/Cmd+P condition in generated init JS"
+        );
+    }
+
+    /// Confirms all 4 guarded snippets are present in the full script bundle
+    /// when search is enabled.
+    #[test]
+    fn generate_scripts_bundle_preserves_all_four_guarded_js_conditions() {
+        let bundle = generate_scripts(&ExportOptions::default());
+        assert!(
+            bundle
+                .inline_js
+                .contains("if ((e.ctrlKey || e.metaKey) && e.key === 'f') {"),
+            "bundle missing Ctrl/Cmd+F guard"
+        );
+        assert!(
+            bundle
+                .inline_js
+                .contains("if (window.innerWidth < 768) {"),
+            "bundle missing strict `< 768` guard"
+        );
+        assert!(
+            bundle
+                .inline_js
+                .contains("const progress = scrollHeight > 0 ? (scrollY / scrollHeight) * 100 : 0;"),
+            "bundle missing strict `scrollHeight > 0` guard"
+        );
+        assert!(
+            bundle
+                .inline_js
+                .contains("if ((e.ctrlKey || e.metaKey) && e.key === 'p') {"),
+            "bundle missing Ctrl/Cmd+P guard"
+        );
+    }
+}
