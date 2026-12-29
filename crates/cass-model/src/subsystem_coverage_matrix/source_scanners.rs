@@ -59,7 +59,7 @@ fn lib_split_strip_cfg_test_items(source: &str) -> String {
         if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'/' {
             let start = i;
             i += 2;
-            while i < len && bytes[i] != b'\n' {
+            while i <= len && bytes[i] != b'\n' {
                 i += 1;
             }
             push_slice(&mut out, start, i, is_skipping);
