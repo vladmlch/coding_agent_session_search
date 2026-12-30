@@ -100,31 +100,67 @@ fn rebuild_error(path: &Path, reason: String) -> SchemaRebuildRequired {
 /// Refuse `Uninitialized` when a missing or zero-byte `.db` is paired with a
 /// non-empty (or symlinked/non-regular) `-wal` or `-journal` sidecar.
 
-/// Returns true iff `sidecar` is a zero-page SQLite rollback journal header
-/// left behind by a SIGKILL during brand-new 0-byte database bootstrap
-/// (no committed pages exist in the journal or database).
+/// Returns true iff `sidecar` is a valid zero-committed-page SQLite rollback
+/// journal header left behind by a SIGKILL during brand-new missing/0-byte
+/// database bootstrap (no committed pages exist in the main database).
+///
+/// Real C SQLite writes a 512-byte rollback-journal header whose 8-byte magic
+/// remains zeroed until `syncJournal` completes, with a non-zero random 4-byte
+/// checksum nonce at bytes `12..16`, `page_count` (`nRec`) equal to `0`,
+/// `0xffff_ffff` (`-1`), or `>= 1` once pages are appended, `initial_db_pages`
+/// (`nPage`) equal to `0` at bytes `16..20`, `sector_size` at bytes `20..24`,
+/// and `page_size` at bytes `24..28`. Trailing header padding within the first
+/// sector (`28..sector_hdr_end`) must be all zero.
+///
+/// Reads at most 64 KiB (the maximum valid SQLite sector size) so a huge
+/// corrupt `-journal` file is never loaded into memory.
 fn is_empty_sqlite_bootstrap_journal(sidecar: &Path, len: u64) -> bool {
+    use std::io::Read;
+
     const SQLITE_JOURNAL_MAGIC: [u8; 8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
-    if len < 28 || len > 4096 || (len % 512) != 0 {
+    const MAX_HEADER_SECTOR_BYTES: u64 = 65_536;
+    const DEFAULT_SECTOR_SIZE: usize = 512;
+
+    if len < 28 {
         return false;
     }
-    let Ok(bytes) = fs::read(sidecar) else {
+
+    let to_read = len.min(MAX_HEADER_SECTOR_BYTES) as usize;
+    let Ok(file) = fs::File::open(sidecar) else {
         return false;
     };
-    if bytes.len() != len as usize {
+    let mut bytes = Vec::with_capacity(to_read);
+    if file.take(to_read as u64).read_to_end(&mut bytes).is_err() || bytes.len() != to_read {
         return false;
     }
-    // Either an all-zero uninitialized sector or a valid SQLite rollback journal header
-    // with page_count == 0 (bytes 8..12) and initial_db_pages == 0 (bytes 16..20).
-    if bytes.iter().all(|&b| b == 0) {
-        return true;
-    }
-    if bytes[0..8] != SQLITE_JOURNAL_MAGIC {
+
+    let magic_is_zero = bytes[0..8] == [0u8; 8];
+    let magic_is_sqlite = bytes[0..8] == SQLITE_JOURNAL_MAGIC;
+    if !magic_is_zero && !magic_is_sqlite {
         return false;
     }
-    let page_count = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+
     let initial_db_pages = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
-    page_count == 0 && initial_db_pages == 0 && bytes[28..].iter().all(|&b| b == 0)
+    if initial_db_pages != 0 {
+        return false;
+    }
+
+    let is_valid_sector_or_page_size = |value: u32| -> bool {
+        value == 0 || (value.is_power_of_two() && (512..=65_536).contains(&value))
+    };
+    let sector_size = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    let page_size = u32::from_be_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
+    if !is_valid_sector_or_page_size(sector_size) || !is_valid_sector_or_page_size(page_size) {
+        return false;
+    }
+
+    let effective_sector = if sector_size == 0 {
+        DEFAULT_SECTOR_SIZE
+    } else {
+        sector_size as usize
+    };
+    let sector_hdr_end = bytes.len().min(effective_sector);
+    bytes[28..sector_hdr_end].iter().all(|&b| b == 0)
 }
 
 fn check_uninitialized_sidecars(path: &Path) -> std::result::Result<(), SchemaRebuildRequired> {
@@ -569,8 +605,7 @@ mod tests {
     /// P0-7: A zero-byte `.db` paired with a non-empty legacy `-wal` or
     /// `-journal` must refuse with `SchemaRebuildRequired` (never
     /// `Uninitialized`) without modifying the files.
-    #[test]
-        /// Wave N.9.1 G03: A zero-byte `.db` paired with a 512-byte zero-page SQLite
+    /// Wave N.9.1 G03: A zero-byte `.db` paired with a 512-byte zero-page SQLite
     /// bootstrap rollback journal (left by SIGKILL during initial DB creation) must
     /// classify as `Uninitialized` so recovery succeeds cleanly.
     #[test]
@@ -591,6 +626,178 @@ mod tests {
         );
     }
 
+    /// Issue #1: Real C SQLite writes a 512-byte zero-magic header with a non-zero
+    /// random nonce, `nRec = 0xffff_ffff` (-1), `initial_db_pages = 0`,
+    /// `sector_size = 512`, `page_size = 4096` before `syncJournal` finishes.
+    #[test]
+    fn zero_byte_or_missing_db_with_zero_magic_sqlite_bootstrap_journal_recovers() {
+        for create_empty_db in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("agent_search.db");
+            if create_empty_db {
+                fs::File::create(&path).unwrap();
+            }
+            let journal = sidecar_path(&path, "-journal");
+            let mut hdr = vec![0u8; 512];
+            // bytes 0..8 remain zeroed (pre-syncJournal).
+            hdr[8..12].copy_from_slice(&0xffff_ffffu32.to_be_bytes());
+            hdr[12..16].copy_from_slice(&0x1234_5678u32.to_be_bytes()); // random nonce
+            hdr[16..20].copy_from_slice(&0u32.to_be_bytes()); // initial_db_pages = 0
+            hdr[20..24].copy_from_slice(&512u32.to_be_bytes()); // sector_size = 512
+            hdr[24..28].copy_from_slice(&4096u32.to_be_bytes()); // page_size = 4096
+            fs::write(&journal, &hdr).unwrap();
+
+            assert_eq!(
+                archive_disposition(&path)
+                    .expect("zero-magic bootstrap journal must classify as Uninitialized"),
+                ArchiveDisposition::Uninitialized
+            );
+            let storage = FrankenStorage::open(&path)
+                .expect("FrankenStorage::open must bootstrap over zero-magic journal");
+            assert_eq!(pragma_i64(&storage, "application_id"), CASS_APPLICATION_ID);
+            assert_eq!(pragma_i64(&storage, "user_version"), SCHEMA_V1_USER_VERSION);
+        }
+    }
+
+    /// Issue #1: Journaled page data appended past byte 512 (e.g. `len = 4616`,
+    /// not divisible by 512, `len > 4096`) while `initial_db_pages == 0` and `.db`
+    /// is still 0 bytes must still classify as `Uninitialized`.
+    #[test]
+    fn zero_byte_db_with_appended_bootstrap_journal_pages_is_uninitialized() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent_search.db");
+        fs::File::create(&path).unwrap();
+        let journal = sidecar_path(&path, "-journal");
+        let mut payload = vec![0u8; 512 + 4 + 4096 + 4]; // 4616 bytes
+        payload[8..12].copy_from_slice(&1u32.to_be_bytes()); // page_count = 1
+        payload[12..16].copy_from_slice(&0xdead_beefu32.to_be_bytes()); // nonce
+        payload[16..20].copy_from_slice(&0u32.to_be_bytes()); // initial_db_pages = 0
+        payload[20..24].copy_from_slice(&512u32.to_be_bytes()); // sector_size = 512
+        payload[24..28].copy_from_slice(&4096u32.to_be_bytes()); // page_size = 4096
+        // Trailing header padding (28..512) stays zero; journaled page body is non-zero.
+        payload[512..].fill(0x5a);
+        fs::write(&journal, &payload).unwrap();
+
+        assert_eq!(
+            archive_disposition(&path)
+                .expect("0-page-initial journal with appended page must be Uninitialized"),
+            ArchiveDisposition::Uninitialized
+        );
+    }
+
+    /// Issue #1: Deterministic real bundled C SQLite fixture — begin an uncommitted
+    /// `BEGIN EXCLUSIVE` + `CREATE TABLE` transaction on a fresh database in
+    /// `DELETE` journal mode, snapshot the 0-byte `.db` and live `-journal` before
+    /// rollback, then verify `archive_disposition` and `FrankenStorage::open`
+    /// recover cleanly without manual removal.
+    #[test]
+    fn zero_byte_db_with_real_rusqlite_uncommitted_journal_recovers() {
+        let live_dir = tempfile::tempdir().unwrap();
+        let live_path = live_dir.path().join("agent_search.db");
+        let live_journal = sidecar_path(&live_path, "-journal");
+
+        let copy_dir = tempfile::tempdir().unwrap();
+        let copy_path = copy_dir.path().join("agent_search.db");
+        let copy_journal = sidecar_path(&copy_path, "-journal");
+
+        {
+            let conn = rusqlite::Connection::open(&live_path).unwrap();
+            conn.execute_batch(
+                "PRAGMA journal_mode = DELETE;
+                 PRAGMA page_size = 4096;
+                 BEGIN EXCLUSIVE;
+                 CREATE TABLE t (id INTEGER PRIMARY KEY, body TEXT);",
+            )
+            .unwrap();
+            assert_eq!(
+                fs::metadata(&live_path).unwrap().len(),
+                0,
+                "uncommitted fresh DB must still be 0 bytes"
+            );
+            let live_j_meta = fs::metadata(&live_journal).expect("C SQLite must create -journal");
+            assert!(
+                live_j_meta.len() >= 28,
+                "C SQLite -journal must hold a header"
+            );
+            fs::copy(&live_path, &copy_path).unwrap();
+            fs::copy(&live_journal, &copy_journal).unwrap();
+        }
+
+        assert_eq!(
+            archive_disposition(&copy_path)
+                .expect("real C SQLite 0-page bootstrap journal must be Uninitialized"),
+            ArchiveDisposition::Uninitialized
+        );
+        let storage = FrankenStorage::open(&copy_path)
+            .expect("FrankenStorage::open must recover from real C SQLite bootstrap journal");
+        assert_eq!(pragma_i64(&storage, "application_id"), CASS_APPLICATION_ID);
+        assert_eq!(pragma_i64(&storage, "user_version"), SCHEMA_V1_USER_VERSION);
+    }
+
+    /// Issue #1: Fail-closed checks for journals with committed initial pages,
+    /// invalid sector/page sizes, non-zero trailing header padding, short headers,
+    /// and WAL magic payloads.
+    #[test]
+    fn bootstrap_journal_rejects_committed_pages_wal_and_corrupt_headers() {
+        let make_valid_header = || {
+            let mut hdr = vec![0u8; 512];
+            hdr[0..8].copy_from_slice(&[0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]);
+            hdr[12..16].copy_from_slice(&0x1122_3344u32.to_be_bytes());
+            hdr[20..24].copy_from_slice(&512u32.to_be_bytes());
+            hdr[24..28].copy_from_slice(&4096u32.to_be_bytes());
+            hdr
+        };
+
+        let mut committed = make_valid_header();
+        committed[16..20].copy_from_slice(&1u32.to_be_bytes()); // initial_db_pages = 1
+
+        let mut bad_sector = make_valid_header();
+        bad_sector[20..24].copy_from_slice(&300u32.to_be_bytes());
+
+        let mut bad_page = make_valid_header();
+        bad_page[24..28].copy_from_slice(&131_072u32.to_be_bytes());
+
+        let mut dirty_padding = make_valid_header();
+        dirty_padding[40] = 0x01;
+
+        let mut wal_magic = make_valid_header();
+        wal_magic[0..4].copy_from_slice(&0x377f_0682u32.to_be_bytes());
+
+        let cases = [
+            ("initial_db_pages_nonzero", committed),
+            ("invalid_sector_size", bad_sector),
+            ("invalid_page_size", bad_page),
+            ("nonzero_header_padding", dirty_padding),
+            ("short_header", vec![0u8; 27]),
+            ("wal_magic_in_journal", wal_magic.clone()),
+        ];
+
+        for (label, bytes) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("agent_search.db");
+            fs::File::create(&path).unwrap();
+            fs::write(sidecar_path(&path, "-journal"), &bytes).unwrap();
+            let before = snapshot_bundle(&path);
+            let err = archive_disposition(&path)
+                .expect_err(&format!("{label} must fail closed with SchemaRebuildRequired"));
+            assert!(
+                err.reason.contains("-journal"),
+                "{label} refusal should mention -journal: {}",
+                err.reason
+            );
+            assert_eq!(before, snapshot_bundle(&path), "{label} must not mutate files");
+        }
+
+        // WAL sidecar must always fail closed even with a valid header shape.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent_search.db");
+        fs::File::create(&path).unwrap();
+        fs::write(sidecar_path(&path, "-wal"), &wal_magic).unwrap();
+        let err = archive_disposition(&path).expect_err("-wal sidecar must fail closed");
+        assert!(err.reason.contains("-wal"));
+    }
+
+    #[test]
     fn zero_byte_db_with_nonempty_legacy_sidecars_refuses_schema_rebuild_required() {
         for suffix in ["-wal", "-journal"] {
             let dir = tempfile::tempdir().unwrap();
