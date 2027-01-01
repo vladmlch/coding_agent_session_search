@@ -296,4 +296,31 @@ mod n93_a01_005_oob_regression_tests {
         let stripped = lib_split_strip_cfg_test_items(src);
         assert!(stripped.contains("fn ok()"));
     }
+
+    #[test]
+    fn n94_bh_cass_057_line_comment_with_brace_inside_cfg_test_kills_newline_mutant() {
+        let src = concat!(
+            "pub fn prod_before() {}
+",
+            "#[cfg(test)]
+",
+            "mod tests {
+",
+            "    // } fake closing brace inside line comment
+",
+            "    fn secret_test_helper() { let x = 1; }
+",
+            "}
+",
+            "pub fn prod_after() {}
+",
+        );
+        let stripped = lib_split_strip_cfg_test_items(src);
+        assert!(stripped.contains("prod_before"));
+        assert!(stripped.contains("prod_after"));
+        assert!(
+            !stripped.contains("secret_test_helper"),
+            "line comment containing '}}' must not prematurely terminate #[cfg(test)] skip"
+        );
+    }
 }
