@@ -1,6 +1,6 @@
 use super::aggregators_and_pricing::{
     AnalyticsRollupAggregator, MessageMetricsEntry, PricingTable, TokenStatsAggregator,
-    has_plan_for_role,
+    clamp_token_sum, has_plan_for_role,
 };
 use super::backup_and_integrity::franken_read_message_extra_compat;
 use super::storage_core::FrankenStorage;
@@ -423,14 +423,85 @@ fn migrate_token_usage_rows_in_tx(
     Ok(())
 }
 
+fn store_conversation_token_totals(
+    tx: &FrankenTransaction<'_>,
+    conversation_id: i64,
+    totals: [Option<i128>; 5],
+) -> Result<()> {
+    let [input, output, cache_read, cache_creation, total] =
+        totals.map(|value| value.map(clamp_token_sum));
+    tx.execute_compat(
+        "UPDATE conversations SET total_input_tokens = ?2, total_output_tokens = ?3,
+            total_cache_read_tokens = ?4, total_cache_creation_tokens = ?5,
+            grand_total_tokens = ?6 WHERE id = ?1",
+        fparams![
+            conversation_id,
+            input,
+            output,
+            cache_read,
+            cache_creation,
+            total
+        ],
+    )?;
+    Ok(())
+}
+
+fn refresh_conversation_token_totals_in_tx(tx: &FrankenTransaction<'_>) -> Result<()> {
+    // One bounded index-ordered pass, with a nullable widened accumulator for
+    // each token column. SQLite's integer SUM rejects overflow before it can
+    // be clamped. These ordinary INTEGER columns were normalized by the
+    // preceding migration pass; do not read a computed REAL token total.
+    let mut cursor = (i64::MIN, i64::MIN);
+    let mut active = None;
+    let mut totals: [Option<i128>; 5] = [None; 5];
+    loop {
+        let batch = tx.query_map_collect(
+            "SELECT conversation_id, id, input_tokens, output_tokens, cache_read_tokens,
+                    cache_creation_tokens, total_tokens
+             FROM token_usage
+             WHERE (conversation_id, id) > (?1, ?2)
+             ORDER BY conversation_id, id LIMIT ?3",
+            fparams![cursor.0, cursor.1, TOKEN_ROW_BATCH_SIZE],
+            |row| {
+                let amounts: [Option<i64>; 5] = [
+                    row.get_typed(2)?,
+                    row.get_typed(3)?,
+                    row.get_typed(4)?,
+                    row.get_typed(5)?,
+                    row.get_typed(6)?,
+                ];
+                Ok((row.get_typed::<i64>(0)?, row.get_typed::<i64>(1)?, amounts))
+            },
+        )?;
+        if batch.is_empty() {
+            break;
+        }
+        for (conversation_id, id, amounts) in batch {
+            if active != Some(conversation_id) {
+                if let Some(previous) = active {
+                    store_conversation_token_totals(tx, previous, totals)?;
+                }
+                active = Some(conversation_id);
+                totals = [None; 5];
+            }
+            for (sum, amount) in totals.iter_mut().zip(amounts) {
+                if let Some(amount) = amount {
+                    *sum = Some(sum.unwrap_or(0).saturating_add(i128::from(amount)));
+                }
+            }
+            cursor = (conversation_id, id);
+        }
+    }
+    if let Some(previous) = active {
+        store_conversation_token_totals(tx, previous, totals)?;
+    }
+    Ok(())
+}
+
 fn refresh_conversation_token_summaries_in_tx(tx: &FrankenTransaction<'_>) -> Result<()> {
+    refresh_conversation_token_totals_in_tx(tx)?;
     tx.execute_compat(
         "UPDATE conversations SET
-            total_input_tokens = (SELECT SUM(input_tokens) FROM token_usage WHERE conversation_id = conversations.id),
-            total_output_tokens = (SELECT SUM(output_tokens) FROM token_usage WHERE conversation_id = conversations.id),
-            total_cache_read_tokens = (SELECT SUM(cache_read_tokens) FROM token_usage WHERE conversation_id = conversations.id),
-            total_cache_creation_tokens = (SELECT SUM(cache_creation_tokens) FROM token_usage WHERE conversation_id = conversations.id),
-            grand_total_tokens = (SELECT SUM(total_tokens) FROM token_usage WHERE conversation_id = conversations.id),
             estimated_cost_usd = (SELECT SUM(estimated_cost_usd) FROM token_usage WHERE conversation_id = conversations.id),
             primary_model = (SELECT model_name FROM token_usage WHERE conversation_id = conversations.id
                              AND model_name IS NOT NULL
@@ -449,7 +520,7 @@ fn refresh_conversation_token_summaries_in_tx(tx: &FrankenTransaction<'_>) -> Re
 }
 
 fn rebuild_usage_rollups_in_tx(tx: &FrankenTransaction<'_>) -> Result<()> {
-    let mut agg = AnalyticsRollupAggregator::new();
+    let mut agg = AnalyticsRollupAggregator::for_migration();
     let mut last_message_id = 0_i64;
     loop {
         let entries = tx.query_map_collect(
@@ -512,7 +583,7 @@ fn rebuild_usage_rollups_in_tx(tx: &FrankenTransaction<'_>) -> Result<()> {
 }
 
 fn rebuild_token_daily_stats_in_tx(tx: &FrankenTransaction<'_>) -> Result<()> {
-    let mut agg = TokenStatsAggregator::new();
+    let mut agg = TokenStatsAggregator::for_migration();
     let mut last_conversation_id = 0_i64;
     loop {
         let conversations = tx.query_map_collect(
@@ -729,6 +800,151 @@ mod tests {
         row.input_tokens = None;
         row.output_tokens = None;
         assert_eq!(canonical_counts_for_row(&row).0.total_tokens, None);
+    }
+
+    #[test]
+    fn writable_open_migrates_overflowing_ordinary_and_missing_conversation_totals() {
+        use rusqlite::{Connection, params};
+
+        const HIGH_TS: i64 = 1_700_000_000_000;
+        const NORMAL_TS: i64 = HIGH_TS + 2 * 86_400_000;
+        const MISSING_TS: i64 = HIGH_TS + 3 * 86_400_000;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent_search.db");
+        FrankenStorage::open(&path).unwrap().close().unwrap();
+
+        let mut db = Connection::open(&path).unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO agents (id, slug, name, kind, created_at, updated_at)
+             VALUES (1, 'gemini', 'Gemini', 'cli', 0, 0)",
+            [],
+        )
+        .unwrap();
+        for (conversation_id, ts) in [(1, HIGH_TS), (2, HIGH_TS), (3, NORMAL_TS), (4, MISSING_TS)] {
+            tx.execute(
+                "INSERT INTO conversations (id, agent_id, source_path, started_at)
+                 VALUES (?1, 1, ?2, ?3)",
+                params![conversation_id, format!("fixture-{conversation_id}"), ts],
+            )
+            .unwrap();
+        }
+        let cases = [
+            (
+                1,
+                1,
+                0,
+                HIGH_TS,
+                "gemini",
+                json!({"tokens": {"input": i64::MAX, "output": 1}}),
+            ),
+            (
+                2,
+                1,
+                1,
+                HIGH_TS,
+                "gemini",
+                json!({"tokens": {"input": 1, "output": 2}}),
+            ),
+            (
+                3,
+                2,
+                0,
+                HIGH_TS,
+                "second-model",
+                json!({"tokens": {"input": 7, "output": 3}}),
+            ),
+            (
+                4,
+                3,
+                0,
+                NORMAL_TS,
+                "gemini",
+                json!({"tokens": {"input": 11, "output": 6}}),
+            ),
+            (5, 4, 0, MISSING_TS, "gemini", json!({})),
+        ];
+        for (id, conversation, index, ts, family, extra) in cases {
+            tx.execute(
+                "INSERT INTO messages
+                    (id, conversation_id, idx, role, created_at, content, extra_json)
+                 VALUES (?1, ?2, ?3, 'assistant', ?4, '', ?5)",
+                params![id, conversation, index, ts, extra.to_string()],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO token_usage
+                    (message_id, conversation_id, agent_id, timestamp_ms, day_id,
+                     model_family, role, content_chars, data_source)
+                 VALUES (?1, ?2, 1, ?3, ?4, ?5, 'assistant', 0, 'estimated')",
+                params![
+                    id,
+                    conversation,
+                    ts,
+                    FrankenStorage::day_id_from_millis(ts),
+                    family
+                ],
+            )
+            .unwrap();
+        }
+        tx.execute(
+            "DELETE FROM meta WHERE key = ?1",
+            [TOKEN_SEMANTICS_VERSION_META_KEY],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        drop(db);
+
+        let migrated = FrankenStorage::open(&path).expect("writable migration must succeed");
+        assert_eq!(migrated.token_semantics_version().unwrap(), Some(2));
+        migrated.close().unwrap();
+        let db = Connection::open(&path).unwrap();
+
+        let summary = |id| {
+            db.query_row(
+                "SELECT total_input_tokens, total_output_tokens, total_cache_read_tokens,
+                        total_cache_creation_tokens, grand_total_tokens
+                 FROM conversations WHERE id = ?1",
+                [id],
+                |row| {
+                    let totals: [Option<i64>; 5] = [
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ];
+                    Ok(totals)
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            summary(1),
+            [Some(i64::MAX), Some(3), None, None, Some(i64::MAX)]
+        );
+        assert_eq!(summary(2), [Some(7), Some(3), None, None, Some(10)]);
+        assert_eq!(summary(3), [Some(11), Some(6), None, None, Some(17)]);
+        assert_eq!(summary(4), [None; 5]);
+
+        let daily = |sql: &str, ts| {
+            db.query_row(sql, [FrankenStorage::day_id_from_millis(ts)], |row| {
+                let totals: [i64; 4] = [row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?];
+                Ok(totals)
+            })
+            .unwrap()
+        };
+        for sql in [
+            "SELECT api_input_tokens_total, api_output_tokens_total,
+                    api_tokens_total, api_coverage_message_count
+             FROM usage_daily WHERE day_id = ?1 AND agent_slug = 'gemini'",
+            "SELECT total_input_tokens, total_output_tokens, grand_total_tokens, api_call_count
+             FROM token_daily_stats WHERE day_id = ?1 AND agent_slug = 'all'
+                                 AND source_id = 'all' AND model_family = 'all'",
+        ] {
+            assert_eq!(daily(sql, HIGH_TS), [i64::MAX, 6, i64::MAX, 3]);
+            assert_eq!(daily(sql, NORMAL_TS), [11, 6, 17, 1]);
+        }
     }
 
     #[test]

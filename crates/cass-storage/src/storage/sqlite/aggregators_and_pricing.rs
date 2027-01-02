@@ -317,6 +317,18 @@ pub struct TokenStatsDelta {
     pub session_count: i64,
 }
 
+pub(super) fn clamp_token_sum(sum: i128) -> i64 {
+    i64::try_from(sum).unwrap_or(if sum < 0 { i64::MIN } else { i64::MAX })
+}
+
+fn add_token_count(total: &mut i64, count: i64, saturating: bool) {
+    *total = if saturating {
+        total.saturating_add(count)
+    } else {
+        *total + count
+    };
+}
+
 /// In-memory aggregator for batched token daily stats updates.
 ///
 /// During batch ingestion, accumulate token deltas per (day_id, agent, source, model_family) key.
@@ -326,12 +338,18 @@ pub struct TokenStatsDelta {
 pub struct TokenStatsAggregator {
     /// Raw deltas keyed by (day_id, agent_slug, source_id, model_family).
     pub(super) deltas: HashMap<(i64, String, String, String), TokenStatsDelta>,
+    saturating_usage: bool,
 }
 
 impl TokenStatsAggregator {
     pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn for_migration() -> Self {
         Self {
-            deltas: HashMap::new(),
+            saturating_usage: true,
+            ..Self::default()
         }
     }
 
@@ -356,7 +374,7 @@ impl TokenStatsAggregator {
         );
         let delta = self.deltas.entry(key).or_default();
 
-        delta.api_call_count += 1;
+        add_token_count(&mut delta.api_call_count, 1, self.saturating_usage);
         match role {
             "user" => delta.user_message_count += 1,
             "assistant" | "agent" => delta.assistant_message_count += 1,
@@ -364,12 +382,36 @@ impl TokenStatsAggregator {
             _ => {}
         }
 
-        delta.total_input_tokens += usage.input_tokens.unwrap_or(0);
-        delta.total_output_tokens += usage.output_tokens.unwrap_or(0);
-        delta.total_cache_read_tokens += usage.cache_read_tokens.unwrap_or(0);
-        delta.total_cache_creation_tokens += usage.cache_creation_tokens.unwrap_or(0);
-        delta.total_thinking_tokens += usage.thinking_tokens.unwrap_or(0);
-        delta.grand_total_tokens += usage.total_tokens().unwrap_or(0);
+        add_token_count(
+            &mut delta.total_input_tokens,
+            usage.input_tokens.unwrap_or(0),
+            self.saturating_usage,
+        );
+        add_token_count(
+            &mut delta.total_output_tokens,
+            usage.output_tokens.unwrap_or(0),
+            self.saturating_usage,
+        );
+        add_token_count(
+            &mut delta.total_cache_read_tokens,
+            usage.cache_read_tokens.unwrap_or(0),
+            self.saturating_usage,
+        );
+        add_token_count(
+            &mut delta.total_cache_creation_tokens,
+            usage.cache_creation_tokens.unwrap_or(0),
+            self.saturating_usage,
+        );
+        add_token_count(
+            &mut delta.total_thinking_tokens,
+            usage.thinking_tokens.unwrap_or(0),
+            self.saturating_usage,
+        );
+        add_token_count(
+            &mut delta.grand_total_tokens,
+            usage.total_tokens().unwrap_or(0),
+            self.saturating_usage,
+        );
         delta.total_content_chars += content_chars;
         delta.total_tool_calls += usage.tool_call_count as i64;
         delta.estimated_cost_usd += estimated_cost_usd;
@@ -418,16 +460,44 @@ impl TokenStatsAggregator {
                 }
                 let key = (*day_id, a.to_owned(), s.to_owned(), m.to_owned());
                 let entry = expanded.entry(key).or_default();
-                entry.api_call_count += delta.api_call_count;
+                add_token_count(
+                    &mut entry.api_call_count,
+                    delta.api_call_count,
+                    self.saturating_usage,
+                );
                 entry.user_message_count += delta.user_message_count;
                 entry.assistant_message_count += delta.assistant_message_count;
                 entry.tool_message_count += delta.tool_message_count;
-                entry.total_input_tokens += delta.total_input_tokens;
-                entry.total_output_tokens += delta.total_output_tokens;
-                entry.total_cache_read_tokens += delta.total_cache_read_tokens;
-                entry.total_cache_creation_tokens += delta.total_cache_creation_tokens;
-                entry.total_thinking_tokens += delta.total_thinking_tokens;
-                entry.grand_total_tokens += delta.grand_total_tokens;
+                add_token_count(
+                    &mut entry.total_input_tokens,
+                    delta.total_input_tokens,
+                    self.saturating_usage,
+                );
+                add_token_count(
+                    &mut entry.total_output_tokens,
+                    delta.total_output_tokens,
+                    self.saturating_usage,
+                );
+                add_token_count(
+                    &mut entry.total_cache_read_tokens,
+                    delta.total_cache_read_tokens,
+                    self.saturating_usage,
+                );
+                add_token_count(
+                    &mut entry.total_cache_creation_tokens,
+                    delta.total_cache_creation_tokens,
+                    self.saturating_usage,
+                );
+                add_token_count(
+                    &mut entry.total_thinking_tokens,
+                    delta.total_thinking_tokens,
+                    self.saturating_usage,
+                );
+                add_token_count(
+                    &mut entry.grand_total_tokens,
+                    delta.grand_total_tokens,
+                    self.saturating_usage,
+                );
                 entry.total_content_chars += delta.total_content_chars;
                 entry.total_tool_calls += delta.total_tool_calls;
                 entry.estimated_cost_usd += delta.estimated_cost_usd;
@@ -523,6 +593,7 @@ pub struct AnalyticsRollupAggregator {
     pub(super) hourly: HashMap<(i64, String, i64, String), UsageRollupDelta>,
     pub(super) daily: HashMap<(i64, String, i64, String), UsageRollupDelta>,
     pub(super) models_daily: HashMap<(i64, String, i64, String, String, String), UsageRollupDelta>,
+    saturating_usage: bool,
 }
 
 impl AnalyticsRollupAggregator {
@@ -530,13 +601,28 @@ impl AnalyticsRollupAggregator {
         Self::default()
     }
 
+    pub(super) fn for_migration() -> Self {
+        Self {
+            saturating_usage: true,
+            ..Self::default()
+        }
+    }
+
     /// Record a single message's contribution to both hourly and daily rollups.
     pub fn record(&mut self, entry: &MessageMetricsEntry) {
         let content_est = entry.content_tokens_est;
-        let api_total = entry.api_input_tokens.unwrap_or(0)
-            + entry.api_output_tokens.unwrap_or(0)
-            + entry.api_cache_read_tokens.unwrap_or(0)
-            + entry.api_cache_creation_tokens.unwrap_or(0);
+        let components = [
+            entry.api_input_tokens.unwrap_or(0),
+            entry.api_output_tokens.unwrap_or(0),
+            entry.api_cache_read_tokens.unwrap_or(0),
+            entry.api_cache_creation_tokens.unwrap_or(0),
+        ];
+        let saturating = self.saturating_usage;
+        let api_total = if saturating {
+            clamp_token_sum(components.into_iter().map(i128::from).sum())
+        } else {
+            components.into_iter().sum()
+        };
         let is_api = entry.api_data_source == "api";
         let is_user = entry.role == "user";
         let is_assistant = entry.role == "assistant" || entry.role == "agent";
@@ -567,17 +653,37 @@ impl AnalyticsRollupAggregator {
                 d.plan_message_count += 1;
                 d.plan_content_tokens_est_total += content_est;
                 if is_api {
-                    d.plan_api_tokens_total += api_total;
+                    add_token_count(&mut d.plan_api_tokens_total, api_total, saturating);
                 }
             }
             if is_api {
-                d.api_coverage_message_count += 1;
-                d.api_tokens_total += api_total;
-                d.api_input_tokens_total += entry.api_input_tokens.unwrap_or(0);
-                d.api_output_tokens_total += entry.api_output_tokens.unwrap_or(0);
-                d.api_cache_read_tokens_total += entry.api_cache_read_tokens.unwrap_or(0);
-                d.api_cache_creation_tokens_total += entry.api_cache_creation_tokens.unwrap_or(0);
-                d.api_thinking_tokens_total += entry.api_thinking_tokens.unwrap_or(0);
+                add_token_count(&mut d.api_coverage_message_count, 1, saturating);
+                add_token_count(&mut d.api_tokens_total, api_total, saturating);
+                add_token_count(
+                    &mut d.api_input_tokens_total,
+                    entry.api_input_tokens.unwrap_or(0),
+                    saturating,
+                );
+                add_token_count(
+                    &mut d.api_output_tokens_total,
+                    entry.api_output_tokens.unwrap_or(0),
+                    saturating,
+                );
+                add_token_count(
+                    &mut d.api_cache_read_tokens_total,
+                    entry.api_cache_read_tokens.unwrap_or(0),
+                    saturating,
+                );
+                add_token_count(
+                    &mut d.api_cache_creation_tokens_total,
+                    entry.api_cache_creation_tokens.unwrap_or(0),
+                    saturating,
+                );
+                add_token_count(
+                    &mut d.api_thinking_tokens_total,
+                    entry.api_thinking_tokens.unwrap_or(0),
+                    saturating,
+                );
             }
             d.content_tokens_est_total += content_est;
         }
@@ -605,17 +711,37 @@ impl AnalyticsRollupAggregator {
             d.plan_message_count += 1;
             d.plan_content_tokens_est_total += content_est;
             if is_api {
-                d.plan_api_tokens_total += api_total;
+                add_token_count(&mut d.plan_api_tokens_total, api_total, saturating);
             }
         }
         if is_api {
-            d.api_coverage_message_count += 1;
-            d.api_tokens_total += api_total;
-            d.api_input_tokens_total += entry.api_input_tokens.unwrap_or(0);
-            d.api_output_tokens_total += entry.api_output_tokens.unwrap_or(0);
-            d.api_cache_read_tokens_total += entry.api_cache_read_tokens.unwrap_or(0);
-            d.api_cache_creation_tokens_total += entry.api_cache_creation_tokens.unwrap_or(0);
-            d.api_thinking_tokens_total += entry.api_thinking_tokens.unwrap_or(0);
+            add_token_count(&mut d.api_coverage_message_count, 1, saturating);
+            add_token_count(&mut d.api_tokens_total, api_total, saturating);
+            add_token_count(
+                &mut d.api_input_tokens_total,
+                entry.api_input_tokens.unwrap_or(0),
+                saturating,
+            );
+            add_token_count(
+                &mut d.api_output_tokens_total,
+                entry.api_output_tokens.unwrap_or(0),
+                saturating,
+            );
+            add_token_count(
+                &mut d.api_cache_read_tokens_total,
+                entry.api_cache_read_tokens.unwrap_or(0),
+                saturating,
+            );
+            add_token_count(
+                &mut d.api_cache_creation_tokens_total,
+                entry.api_cache_creation_tokens.unwrap_or(0),
+                saturating,
+            );
+            add_token_count(
+                &mut d.api_thinking_tokens_total,
+                entry.api_thinking_tokens.unwrap_or(0),
+                saturating,
+            );
         }
         d.content_tokens_est_total += content_est;
     }
