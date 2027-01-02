@@ -682,6 +682,27 @@ mod tests {
     }
 
     #[test]
+    fn migration_keeps_explicit_oversized_wire_output_distinct_from_missing_usage() {
+        let oversized = i64::MAX as u64 + 1;
+        for (agent, thinking_key) in [("gemini", "thoughts"), ("opencode", "reasoning")] {
+            for with_thinking in [false, true] {
+                let mut extra = json!({ "tokens": { "output": oversized } });
+                if with_thinking {
+                    extra["tokens"][thinking_key] = json!(1);
+                }
+
+                let row = migration_row(agent, extra);
+                let (counts, provenance) = canonical_counts_for_row(&row);
+                assert_eq!(provenance, "api", "{agent}, thinking={with_thinking}");
+                assert!(counts.input_tokens.is_none());
+                assert!(counts.output_tokens.is_none());
+                assert!(counts.thinking_tokens.is_none());
+                assert!(counts.total_tokens.is_none());
+            }
+        }
+    }
+
+    #[test]
     fn migration_saturates_sum_of_representable_api_components() {
         let row = migration_row("gemini", json!({
             "tokens": { "input": i64::MAX, "output": 1 },
