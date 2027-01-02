@@ -234,7 +234,7 @@ mod n96_cache_oracles {
     fn n96_cass_033_counts_only_real_replacement_of_full_shard() {
         let cache = ConversationCache::new(1);
         let first = "n96-lru-first";
-        let index = |path| {
+        let index = |path: &str| {
             ConversationCache::shard_index(
                 ConversationCache::make_key(Some(""), Some("local"), path).0,
             )
