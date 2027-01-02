@@ -273,7 +273,7 @@ fn n96_cass_008_one_stale_receipt_counter_replays_a_partial_lexical_generation()
         );
         serde_json::from_slice::<Value>(&run.stdout).expect("JSON index output")
     };
-    let search = |needle| {
+    let search = |needle: &str| {
         let run = Command::new(cass_text_bin())
             .args(["--data-dir", output.to_str().unwrap(), "search", needle])
             .output()
