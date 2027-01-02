@@ -286,10 +286,27 @@ fn n96_cass_008_one_stale_receipt_counter_replays_a_partial_lexical_generation()
         serde_json::from_slice::<Value>(&run.stdout).expect("JSON search output")
     };
     assert!(index()["live_documents"].as_u64().unwrap() >= 2);
-    let first = search("n96receiptfirst");
-    let hits = first["hits"].as_array().unwrap();
+    // The rollout helper emits a user message and an assistant echo. Select the
+    // canonical user message, not every hit containing the same token.
+    let exact_hits = |needle: &str| {
+        search(needle)["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|hit| hit["content"].as_str() == Some(needle))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let hits = exact_hits("n96receiptfirst");
     assert_eq!(hits.len(), 1);
     let hit = &hits[0];
+    let identity = |row: &Value| {
+        (
+            row["source_path"].as_str().unwrap().to_owned(),
+            row["conversation_id"].as_i64().unwrap(),
+            row["message_index"].as_u64().unwrap(),
+        )
+    };
     let stable_id = cass_document_identity(
         "local",
         CassConversationKey {
@@ -308,18 +325,8 @@ fn n96_cass_008_one_stale_receipt_counter_replays_a_partial_lexical_generation()
             .delete_cass_document_ids(std::slice::from_ref(&stable_id))
             .unwrap();
         drop(writer);
-        assert!(
-            search("n96receiptfirst")["hits"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            !search("n96receiptother")["hits"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
+        assert!(exact_hits("n96receiptfirst").is_empty());
+        assert_eq!(exact_hits("n96receiptother").len(), 1);
 
         let mut stale = receipt.clone();
         let mismatched = stale[counter].as_u64().unwrap() + 1;
@@ -331,8 +338,11 @@ fn n96_cass_008_one_stale_receipt_counter_replays_a_partial_lexical_generation()
             "source snapshot is unchanged"
         );
         assert_eq!(
-            search("n96receiptfirst")["hits"].as_array().unwrap().len(),
-            1,
+            exact_hits("n96receiptfirst")
+                .iter()
+                .map(identity)
+                .collect::<Vec<_>>(),
+            [identity(hit)],
             "a receipt with only {counter} changed still has to repair missing derived data"
         );
     }
