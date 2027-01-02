@@ -439,3 +439,41 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod n96_job_boundary_oracles {
+    use super::*;
+    use cass_storage::franken_sync::Connection;
+
+    #[test]
+    fn n96_cass_023_diagnostic_exact_unicode_limit_has_no_truncated_suffix() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("jobs.db").to_string_lossy().into_owned();
+        let db = Connection::open(path.clone())?;
+        db.execute_batch(
+            "CREATE TABLE embedding_jobs (
+                id INTEGER PRIMARY KEY, db_path TEXT NOT NULL, model_id TEXT NOT NULL,
+                status TEXT NOT NULL, total_docs INTEGER NOT NULL,
+                completed_docs INTEGER NOT NULL, error_message TEXT
+             );",
+        )?;
+        let exact = "界".repeat(MAX_ERROR_CHARS);
+        let over = exact.clone() + "字";
+        for (id, message) in [(1_i64, exact.as_str()), (2, over.as_str())] {
+            db.execute_compat(
+                "INSERT INTO embedding_jobs VALUES (?1, ?2, 'minilm', 'failed', 10, 0, ?3)",
+                params![id, path.as_str(), message],
+            )?;
+        }
+        db.close()?;
+        let rows = read_status(&path)?;
+        let exact_row = rows.iter().find(|row| row.job_id == 1).unwrap();
+        let over_row = rows.iter().find(|row| row.job_id == 2).unwrap();
+        assert_eq!(exact_row.error_message.as_deref(), Some(exact.as_str()));
+        assert_eq!(
+            over_row.error_message.as_deref(),
+            Some((exact + " [truncated]").as_str())
+        );
+        Ok(())
+    }
+}

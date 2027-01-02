@@ -747,3 +747,52 @@ pub fn build_doctor_full_rebuild_readiness(
         notes,
     }
 }
+
+#[cfg(test)]
+mod n96_pressure_oracles {
+    use super::*;
+
+    #[test]
+    fn n96_cass_028_low_space_zero_derived_bytes_does_not_suggest_derived_cleanup() {
+        let empty = doctor_storage_pressure_action("low_free_space", 0, 0);
+        let precious = doctor_storage_pressure_action("low_free_space", 0, 1);
+        let derived = doctor_storage_pressure_action("low_free_space", 1, 0);
+        assert!(empty.contains("free non-cass space"));
+        assert!(precious.contains("verified export or archive relocation"));
+        assert!(derived.contains("apply only fingerprint-approved derived cleanup"));
+    }
+
+    #[test]
+    fn n96_cass_029_precious_warning_requires_positive_evidence_bytes() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let data = temp.path();
+        let report = || {
+            build_doctor_storage_pressure_report(
+                data,
+                data.to_path_buf(),
+                Ok(u64::MAX),
+                true,
+                collect_doctor_full_rebuild_readiness(data, &data.join("agent_search.db")),
+            )
+        };
+        let has_warning = |report: &DoctorStoragePressureReport| {
+            report
+                .notes
+                .iter()
+                .any(|note| note.starts_with("Precious evidence bytes are not cleanup candidates"))
+        };
+        let empty = report();
+        assert_eq!(empty.precious_evidence_bytes, 0);
+        assert!(
+            !has_warning(&empty),
+            "zero evidence bytes must not produce evidence warning"
+        );
+        let raw = data.join("raw-mirror");
+        std::fs::create_dir(&raw)?;
+        std::fs::write(raw.join("example.blob"), b"synthetic evidence")?;
+        let positive = report();
+        assert!(positive.precious_evidence_bytes > 0);
+        assert!(has_warning(&positive));
+        Ok(())
+    }
+}

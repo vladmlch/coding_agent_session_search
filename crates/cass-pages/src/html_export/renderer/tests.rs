@@ -912,3 +912,22 @@ fn test_render_message_groups_all_roles() {
     assert!(html.contains("message-system"));
     assert!(html.contains("message-tool"));
 }
+
+#[test]
+fn n96_cass_066_group_collapse_uses_scalar_count_not_bytes() {
+    let opts = RenderOptions {
+        collapse_threshold: 3,
+        ..Default::default()
+    };
+    let short = MessageGroup::user(test_message("user", "éé"));
+    let short_html = render_message_group(&short, 0, &opts).unwrap();
+    assert!(
+        !short_html.contains("message-collapse"),
+        "two scalars do not exceed the threshold"
+    );
+
+    let long = MessageGroup::user(test_message("user", "éééé"));
+    let long_html = render_message_group(&long, 0, &opts).unwrap();
+    assert!(long_html.contains("message-collapse"));
+    assert!(long_html.contains("Click to expand (4 chars)"));
+}

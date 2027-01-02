@@ -151,3 +151,35 @@ pub fn wizard_secret_scan<P: AsRef<Path>>(
     progress.finish_and_clear();
     Ok(report)
 }
+
+#[cfg(test)]
+mod n96_summary_oracles {
+    use super::*;
+    use crate::pages::secret_scan::types::SecretScanSummary;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn n96_cass_068_empty_truncated_report_does_not_claim_scan_result() -> Result<()> {
+        let mut report = SecretScanReport {
+            summary: SecretScanSummary {
+                total: 0,
+                by_severity: BTreeMap::new(),
+                has_critical: false,
+                truncated: true,
+            },
+            findings: Vec::new(),
+        };
+        let mut out = Vec::new();
+        write_human_report(&mut out, &report, 1)?;
+        let truncated = String::from_utf8(out)?;
+        assert!(truncated.contains("Results truncated"));
+        assert!(!truncated.contains("potential secret(s) detected"));
+        assert!(!truncated.contains("No secrets detected"));
+
+        report.summary.truncated = false;
+        let mut out = Vec::new();
+        write_human_report(&mut out, &report, 1)?;
+        assert!(String::from_utf8(out)?.contains("No secrets detected"));
+        Ok(())
+    }
+}

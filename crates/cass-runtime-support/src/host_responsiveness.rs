@@ -1061,3 +1061,22 @@ mod n93_a05_006_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod n96_governor_oracles {
+    use super::*;
+
+    #[test]
+    fn n96_cass_072_load_exactly_at_severe_threshold_is_not_above_it() {
+        let mut config = GovernorConfig::from_env();
+        config.severe_load_per_core = 1.25;
+        config.severe_psi_avg10 = 2.0;
+        let snapshot = |load, psi| HealthSnapshot {
+            load_per_core: load,
+            psi_cpu_some_avg10: psi,
+        };
+        assert!(!snapshot(Some(1.25), None).is_severe(&config));
+        assert!(snapshot(Some(1.5), None).is_severe(&config));
+        assert!(snapshot(Some(1.25), Some(2.5)).is_severe(&config));
+    }
+}
