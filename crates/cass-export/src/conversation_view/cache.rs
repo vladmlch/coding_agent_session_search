@@ -202,3 +202,62 @@ pub static CONVERSATION_CACHE: Lazy<ConversationCache> = Lazy::new(|| {
         .unwrap_or(DEFAULT_CAPACITY_PER_SHARD);
     ConversationCache::new(capacity)
 });
+
+#[cfg(test)]
+mod n96_cache_oracles {
+    use super::*;
+    use cass_model::model::types::Conversation;
+
+    fn view(source_path: &str) -> ConversationView {
+        ConversationView {
+            convo: Conversation {
+                id: None,
+                agent_slug: "fixture".into(),
+                workspace: None,
+                external_id: None,
+                title: None,
+                source_path: source_path.into(),
+                started_at: None,
+                ended_at: None,
+                approx_tokens: None,
+                metadata_json: serde_json::Value::Null,
+                messages: Vec::new(),
+                source_id: "local".into(),
+                origin_host: None,
+            },
+            messages: Vec::new(),
+            workspace: None,
+        }
+    }
+
+    #[test]
+    fn n96_cass_033_counts_only_real_replacement_of_full_shard() {
+        let cache = ConversationCache::new(1);
+        let first = "n96-lru-first";
+        let index = |path| {
+            ConversationCache::shard_index(
+                ConversationCache::make_key(Some(""), Some("local"), path).0,
+            )
+        };
+        let second = (0..4096)
+            .map(|n| format!("n96-lru-{n}"))
+            .find(|path| index(path) == index(first))
+            .expect("choose a second key in the same shard");
+        cache.insert(Some("local"), first, view(first));
+        assert_eq!(cache.stats().get().2, 0, "initial insert cannot evict");
+        cache.insert(Some("local"), first, view(first));
+        assert_eq!(
+            cache.stats().get().2,
+            0,
+            "updating a resident key cannot evict"
+        );
+        cache.insert(Some("local"), &second, view(&second));
+        assert_eq!(
+            cache.stats().get().2,
+            1,
+            "full-shard insertion evicts one old key"
+        );
+        assert!(cache.get(Some("local"), first).is_none());
+        assert!(cache.get(Some("local"), &second).is_some());
+    }
+}

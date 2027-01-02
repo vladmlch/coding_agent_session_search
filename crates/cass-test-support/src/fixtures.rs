@@ -602,3 +602,36 @@ mod tests {
         assert_eq!(storage.messages[2].content, "custom tail");
     }
 }
+
+#[cfg(test)]
+mod n96_fixture_oracles {
+    use super::*;
+
+    #[test]
+    fn n96_cass_093_content_at_first_unallocated_index_grows_fixture() {
+        let conversation = ConversationFixtureBuilder::new("codex")
+            .messages(2)
+            .with_content(2, "the boundary message")
+            .build_normalized();
+        assert_eq!(conversation.messages.len(), 3);
+        assert_eq!(conversation.messages[2].content, "the boundary message");
+    }
+
+    #[test]
+    fn n96_cass_097_source_fixture_filters_by_exact_selected_source() {
+        let sessions = multi_source_fixtures::sessions_by_source("laptop");
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].source_id, "laptop");
+        assert!(multi_source_fixtures::sessions_by_source("no-such-source").is_empty());
+    }
+
+    #[test]
+    fn n96_cass_098_remote_fixture_excludes_every_local_session() {
+        let mut identities: Vec<String> = multi_source_fixtures::remote_sessions()
+            .into_iter()
+            .map(|conversation| conversation.source_id)
+            .collect();
+        identities.sort();
+        assert_eq!(identities, ["laptop", "workstation"]);
+    }
+}

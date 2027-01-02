@@ -966,3 +966,20 @@ pub(super) fn read_backup_report(path: &Path) -> Result<BackupReport, FrankenErr
 pub fn shutdown_driver() -> bool {
     true
 }
+
+#[cfg(test)]
+mod n96_sqlite_flag_oracles {
+    use super::compat::OpenFlags;
+
+    #[test]
+    fn n96_cass_086_open_flag_emptiness_distinguishes_zero_and_combined_flags() {
+        assert!(OpenFlags::default().is_empty());
+        assert!(!OpenFlags::SQLITE_OPEN_READ_ONLY.is_empty());
+        let mut combined = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
+        assert!(!combined.is_empty());
+        combined.remove(OpenFlags::SQLITE_OPEN_CREATE);
+        assert!(!combined.is_empty());
+        combined.remove(OpenFlags::SQLITE_OPEN_READ_WRITE);
+        assert!(combined.is_empty());
+    }
+}

@@ -324,3 +324,46 @@ mod n93_a01_005_oob_regression_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod n96_source_scanner_oracles {
+    use super::lib_split_strip_cfg_test_items;
+
+    #[test]
+    fn n96_cass_058_nested_block_comment_does_not_consume_following_items() {
+        let source = "
+pub fn visible_before() {}
+/* outer /* fake close with } */ next outer segment */
+#[cfg(test)]
+mod checks { fn test_only_nested_case() {} }
+pub fn visible_after() {}
+";
+        let result = lib_split_strip_cfg_test_items(source);
+        assert!(result.contains("visible_before"));
+        assert!(result.contains("visible_after"));
+        assert!(
+            !result.contains("test_only_nested_case"),
+            "scanner must resume after the balanced nested comment and remove the test item"
+        );
+    }
+
+    #[test]
+    fn n96_cass_059_raw_string_with_embedded_quote_and_brace_is_atomic() {
+        let source = r###"
+pub fn visible_before() {}
+#[cfg(test)]
+mod checks {
+    const TEXT: &str = r##"quote " and } /* not a comment */"##;
+    fn test_only_after_string() {}
+}
+pub fn visible_after() {}
+"###;
+        let result = lib_split_strip_cfg_test_items(source);
+        assert!(result.contains("visible_before"));
+        assert!(result.contains("visible_after"));
+        assert!(
+            !result.contains("test_only_after_string"),
+            "a brace inside a fenced raw string must not close the enclosing test item"
+        );
+    }
+}

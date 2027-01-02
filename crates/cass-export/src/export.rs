@@ -965,3 +965,15 @@ mod n93_export_tests {
         assert!(!json_str.contains("full body content"), "content must be omitted when include_content=false");
     }
 }
+
+#[cfg(test)]
+mod n96_markdown_oracles {
+    use super::markdown_code_span;
+
+    #[test]
+    fn n96_cass_036_code_span_pads_each_single_backtick_boundary() {
+        assert_eq!(markdown_code_span("`left"), "`` `left ``");
+        assert_eq!(markdown_code_span("right`"), "`` right` ``");
+        assert_eq!(markdown_code_span("inner`tick"), "``inner`tick``");
+    }
+}
