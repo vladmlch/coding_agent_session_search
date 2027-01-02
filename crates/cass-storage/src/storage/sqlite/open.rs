@@ -153,17 +153,18 @@ fn is_empty_sqlite_bootstrap_journal(sidecar: &Path, len: u64) -> bool {
     };
     let sector_size = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
     let page_size = u32::from_be_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
-    if !is_valid_sector_or_page_size(sector_size) || !is_valid_sector_or_page_size(page_size) {
+    // SQLite's reader rejects a zero sector size in a structured header.
+    // Page size zero is different: older journal formats permit it, and
+    // the entirely zero-filled stub is handled above as a separate case.
+    if sector_size == 0
+        || !is_valid_sector_or_page_size(sector_size)
+        || !is_valid_sector_or_page_size(page_size)
+    {
         return false;
     }
 
-    let effective_sector = if sector_size == 0 {
-        DEFAULT_SECTOR_SIZE
-    } else {
-        sector_size as usize
-    };
     bytes
-        .get(28..effective_sector)
+        .get(28..sector_size as usize)
         .is_some_and(|padding| padding.iter().all(|&b| b == 0))
 }
 
@@ -753,6 +754,24 @@ mod tests {
         );
     }
 
+    #[test]
+    fn zero_byte_db_accepts_structured_journal_with_legacy_implicit_page_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent_search.db");
+        fs::File::create(&path).unwrap();
+        let mut header = vec![0u8; 512];
+        header[0..8].copy_from_slice(&[0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]);
+        header[12..16].copy_from_slice(&0x1122_3344u32.to_be_bytes());
+        header[20..24].copy_from_slice(&512u32.to_be_bytes());
+        // The serialized page-size field is zero, not the sector-size field.
+        fs::write(sidecar_path(&path, "-journal"), header).unwrap();
+
+        assert_eq!(
+            archive_disposition(&path).unwrap(),
+            ArchiveDisposition::Uninitialized
+        );
+    }
+
     /// Issue #1: Fail-closed checks for journals with committed initial pages,
     /// invalid sector/page sizes, non-zero trailing header padding, short headers,
     /// and WAL magic payloads.
@@ -773,6 +792,9 @@ mod tests {
         let mut bad_sector = make_valid_header();
         bad_sector[20..24].copy_from_slice(&300u32.to_be_bytes());
 
+        let mut zero_sector = make_valid_header();
+        zero_sector[20..24].fill(0);
+
         let mut bad_page = make_valid_header();
         bad_page[24..28].copy_from_slice(&131_072u32.to_be_bytes());
 
@@ -791,6 +813,7 @@ mod tests {
         let cases = [
             ("initial_db_pages_nonzero", committed),
             ("invalid_sector_size", bad_sector),
+            ("zero_sector_in_structured_header", zero_sector),
             ("invalid_page_size", bad_page),
             ("nonzero_header_padding", dirty_padding),
             ("short_header", vec![0u8; 27]),
