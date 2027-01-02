@@ -842,3 +842,57 @@ pub(crate) fn extract(packet: &ConversationPacket) -> ProviderExtraction {
         quality: Some(quality),
     }
 }
+
+#[cfg(test)]
+mod n96_tool_receipt_oracles {
+    use super::*;
+
+    #[test]
+    fn n96_cass_109_repeated_verbatim_call_reports_either_field_conflict() {
+        let payload = serde_json::json!({});
+        let event = Event {
+            key: "session-step".into(),
+            idx: 1,
+            role: "assistant",
+            content: "",
+            extra: &payload,
+            message_id: None,
+            created_at: None,
+        };
+        let record = DevinRecord {
+            event: &event,
+            kind: "cli_assistant".into(),
+            payload: &payload,
+            graph_root: "fixture-root".into(),
+            sparse: true,
+        };
+        let mut bag = Extraction {
+            calls: BTreeMap::new(),
+            outputs: BTreeMap::new(),
+            conflicts: BTreeMap::new(),
+            coverage: CoverageBuilder::new(),
+            thinking: 0,
+            compactions: 0,
+            complete: true,
+        };
+        let mut feed = |id: &str, name: &str, arguments: &str| {
+            bag.call_verbatim(
+                &record,
+                id.into(),
+                name.into(),
+                Value::String(arguments.into()),
+            )
+        };
+        feed("identical", "lookup", "first argument");
+        feed("identical", "lookup", "first argument");
+        feed("name-only", "lookup", "same argument");
+        feed("name-only", "summarize", "same argument");
+        feed("value-only", "lookup", "initial argument");
+        feed("value-only", "lookup", "revised argument");
+        assert_eq!(
+            bag.conflicts["fixture-root"],
+            HashSet::from(["name-only".to_string(), "value-only".to_string()])
+        );
+        assert_eq!(bag.calls.len(), 3);
+    }
+}

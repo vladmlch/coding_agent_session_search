@@ -754,3 +754,64 @@ pub(crate) fn extract(packet: &ConversationPacket) -> ProviderExtraction {
         quality: Some(quality),
     }
 }
+
+#[cfg(test)]
+mod n96_compaction_oracles {
+    use super::*;
+    use crate::model::conversation_packet::{
+        ConversationPacketBuilder, ConversationPacketIdentity, ConversationPacketMessage,
+        ConversationPacketPayload, ConversationPacketProvenance, ConversationPacketTimestamps,
+    };
+
+    #[test]
+    fn n96_cass_108_absent_boundary_is_unknown_not_a_measured_zero() {
+        let report = |extra_json| {
+            let packet = ConversationPacket::from_payload(
+                ConversationPacketPayload {
+                    identity: ConversationPacketIdentity {
+                        conversation_id: None,
+                        agent_slug: "codex".into(),
+                        external_id: None,
+                        workspace: None,
+                        source_path: "synthetic.jsonl".into(),
+                        title: None,
+                    },
+                    provenance: ConversationPacketProvenance::local(),
+                    timestamps: ConversationPacketTimestamps {
+                        started_at: None,
+                        ended_at: None,
+                        first_message_at: None,
+                        last_message_at: None,
+                    },
+                    metadata_json: Value::Null,
+                    messages: vec![ConversationPacketMessage {
+                        message_id: None,
+                        idx: 0,
+                        role: "user".into(),
+                        author: None,
+                        created_at: None,
+                        content: "small synthetic record".into(),
+                        extra_json,
+                        snippets: Vec::new(),
+                    }],
+                },
+                ConversationPacketBuilder::RawConnectorScan,
+            );
+            extract(&packet)
+        };
+        let absent = report(json!({"type": "session_meta"}));
+        assert_eq!(absent.compaction_count, None);
+        assert!(
+            absent
+                .coverage
+                .has_reason("boundary_records_not_normalized")
+        );
+        let explicit = report(json!({"type": "compacted"}));
+        assert_eq!(explicit.compaction_count, Some(1));
+        assert!(
+            !explicit
+                .coverage
+                .has_reason("boundary_records_not_normalized")
+        );
+    }
+}

@@ -1711,3 +1711,17 @@ mod source_absent_tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod n96_probe_oracles {
+    use super::parent_fixup_probe_keys;
+
+    #[test]
+    fn n96_cass_105_parent_probe_includes_explicit_dash_aliases() {
+        let keys = parent_fixup_probe_keys("PREFIX-token_qualifier");
+        assert!(keys.iter().any(|key| key == "token_qualifier"));
+        assert!(keys.iter().any(|key| key == "token"));
+        assert!(keys.iter().any(|key| key == "prefix-token_qualifier"));
+        assert!(!keys.iter().any(|key| key == "refix-token_qualifier"));
+    }
+}
