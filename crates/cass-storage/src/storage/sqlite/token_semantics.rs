@@ -451,6 +451,8 @@ fn refresh_conversation_token_totals_in_tx(tx: &FrankenTransaction<'_>) -> Resul
     // each token column. SQLite's integer SUM rejects overflow before it can
     // be clamped. These ordinary INTEGER columns were normalized by the
     // preceding migration pass; do not read a computed REAL token total.
+    // Express the keyset cursor as two seeks so SQLite uses the index's
+    // implicit rowid for the current conversation instead of rescanning it.
     let mut cursor = (i64::MIN, i64::MIN);
     let mut active = None;
     let mut totals: [Option<i128>; 5] = [None; 5];
@@ -458,8 +460,11 @@ fn refresh_conversation_token_totals_in_tx(tx: &FrankenTransaction<'_>) -> Resul
         let batch = tx.query_map_collect(
             "SELECT conversation_id, id, input_tokens, output_tokens, cache_read_tokens,
                     cache_creation_tokens, total_tokens
-             FROM token_usage
-             WHERE (conversation_id, id) > (?1, ?2)
+             FROM token_usage WHERE conversation_id = ?1 AND id > ?2
+             UNION ALL
+             SELECT conversation_id, id, input_tokens, output_tokens, cache_read_tokens,
+                    cache_creation_tokens, total_tokens
+             FROM token_usage WHERE conversation_id > ?1
              ORDER BY conversation_id, id LIMIT ?3",
             fparams![cursor.0, cursor.1, TOKEN_ROW_BATCH_SIZE],
             |row| {
