@@ -100,7 +100,7 @@ impl Plan {
             artifact.interrupted_reclaim,
             now,
             budget,
-            mounts::check,
+            mounts::check_boundary,
             |relative, metadata| {
                 if relative
                     .components()

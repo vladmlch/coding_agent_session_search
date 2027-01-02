@@ -263,7 +263,20 @@ fn observe(
     now: SystemTime,
     budget: &mut Budget,
 ) -> io::Result<Artifact> {
-    observe_with_mount_check(path, pending, now, budget, mounts::check)
+    observe_with_mount_check(path, pending, now, budget, mounts::check_boundary)
+}
+
+#[cfg(unix)]
+pub(super) fn entry_boundary_allowed(
+    root_dev: u64,
+    entry_dev: u64,
+    is_file: bool,
+    nlink: u64,
+    enclosing_is_overlay: bool,
+) -> bool {
+    let device_ok = entry_dev == root_dev || (enclosing_is_overlay && is_file);
+    let link_ok = !is_file || nlink == 1;
+    device_ok && link_ok
 }
 
 fn observe_with_mount_check(
@@ -271,7 +284,7 @@ fn observe_with_mount_check(
     pending: bool,
     now: SystemTime,
     budget: &mut Budget,
-    check_mounts: impl FnOnce(&Path, &mut Budget) -> io::Result<()>,
+    check_mounts: impl FnOnce(&Path, &mut Budget) -> io::Result<mounts::MountBoundary>,
 ) -> io::Result<Artifact> {
     observe_recording(path, pending, now, budget, check_mounts, |_, _| Ok(()))
 }
@@ -283,11 +296,11 @@ fn observe_recording(
     pending: bool,
     now: SystemTime,
     budget: &mut Budget,
-    check_mounts: impl FnOnce(&Path, &mut Budget) -> io::Result<()>,
+    check_mounts: impl FnOnce(&Path, &mut Budget) -> io::Result<mounts::MountBoundary>,
     mut record: impl FnMut(&Path, &fs::Metadata) -> io::Result<()>,
 ) -> io::Result<Artifact> {
     let root = real_directory(path)?;
-    check_mounts(path, budget)?;
+    let boundary = check_mounts(path, budget)?;
     let mut latest = root.modified()?;
     let mut bytes = 0_u64;
     let mut nodes = Vec::new();
@@ -314,7 +327,17 @@ fn observe_recording(
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            if metadata.dev() != root.dev() || (metadata.is_file() && metadata.nlink() != 1) {
+            // On Linux OverlayFS with zero nested sub-mounts under canonical,
+            // regular files may report their backing lower/upper layer st_dev.
+            // Subdirectories must still match root.dev(), non-overlay mounts
+            // stay strictly same-device, and regular files must keep nlink==1.
+            if !entry_boundary_allowed(
+                root.dev(),
+                metadata.dev(),
+                metadata.is_file(),
+                metadata.nlink(),
+                boundary.enclosing_is_overlay,
+            ) {
                 return Err(io::Error::other(
                     "quarantine crosses a filesystem or contains hard-linked files",
                 ));

@@ -206,7 +206,7 @@ fn mounted_content_is_refused_before_any_inventory_tree_entry() {
     let error =
         observe_with_mount_check(&bundle, false, SystemTime::now(), &mut work, |_, work| {
             let input = table(&escaped(mountpoint.as_os_str().as_bytes()));
-            check_reader(Cursor::new(input), &canonical, work)
+            check_boundary_reader(Cursor::new(input), &canonical, work)
         })
         .unwrap_err();
     assert!(error.to_string().contains("mount point"));
@@ -244,4 +244,73 @@ fn partial_failed_reads_are_charged_to_the_same_sweep() {
         check_reader(FailAfterPrefix(false), Path::new("/data/bundle"), &mut work).unwrap_err();
     assert!(error.to_string().contains("interrupted mountinfo read"));
     assert_eq!(work.mount_bytes, 1);
+}
+
+#[test]
+fn enclosing_overlay_mount_reports_overlay_and_shadows_earlier_mount() {
+    let root = Path::new("/data/.lexical-rebuild-quarantine-000001");
+    let table_bytes = b"\
+1 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
+2 1 0:42 / / rw - overlay overlay rw,lowerdir=/l,upperdir=/u,workdir=/w\n\
+3 2 0:43 / /data/other rw - ext4 /dev/sdb1 rw\n";
+    let boundary = check_boundary_reader(Cursor::new(table_bytes), root, &mut budget()).unwrap();
+    assert!(boundary.enclosing_is_overlay);
+}
+
+#[test]
+fn non_overlay_child_mount_overrides_enclosing_overlay_mount() {
+    let root = Path::new("/data/.lexical-rebuild-quarantine-000001");
+    let table_bytes = b"\
+1 1 0:42 / / rw - overlay overlay rw,lowerdir=/l,upperdir=/u,workdir=/w\n\
+2 1 8:1 / /data rw - ext4 /dev/sda1 rw\n\
+3 2 0:44 / /data/other rw - tmpfs tmpfs rw\n";
+    let boundary = check_boundary_reader(Cursor::new(table_bytes), root, &mut budget()).unwrap();
+    assert!(!boundary.enclosing_is_overlay);
+}
+
+#[test]
+fn nested_submount_under_overlay_bundle_is_still_refused() {
+    let root = Path::new("/data/.lexical-rebuild-quarantine-000001");
+    let table_bytes = b"\
+1 1 0:42 / / rw - overlay overlay rw,lowerdir=/l,upperdir=/u,workdir=/w\n\
+2 1 0:45 /sub /data/.lexical-rebuild-quarantine-000001/index rw - ext4 /dev/sdb1 rw\n";
+    let error = check_reader(Cursor::new(table_bytes), root, &mut budget()).unwrap_err();
+    assert!(error.to_string().contains("mount point"), "{error}");
+}
+
+#[test]
+fn overlay_split_st_dev_truth_table_and_hard_link_refusal() {
+    use crate::search::lexical_quarantine::entry_boundary_allowed;
+
+    // Non-overlay filesystems remain strictly same-device for both files and dirs.
+    assert!(entry_boundary_allowed(10, 10, false, 2, false));
+    assert!(entry_boundary_allowed(10, 10, true, 1, false));
+    assert!(!entry_boundary_allowed(10, 10, true, 2, false));
+    assert!(!entry_boundary_allowed(10, 20, true, 1, false));
+    assert!(!entry_boundary_allowed(10, 20, false, 2, false));
+
+    // OverlayFS with no nested sub-mounts permits distinct backing-layer st_dev
+    // ONLY on regular files with nlink == 1; directories and hard links fail closed.
+    assert!(entry_boundary_allowed(10, 20, true, 1, true));
+    assert!(!entry_boundary_allowed(10, 20, true, 2, true));
+    assert!(!entry_boundary_allowed(10, 20, false, 2, true));
+    assert!(!entry_boundary_allowed(10, 10, true, 2, true));
+    assert!(entry_boundary_allowed(10, 10, false, 2, true));
+
+    // Real filesystem hard link inside an enclosing overlay mount is still rejected.
+    let root = tempfile::tempdir().unwrap();
+    let bundle = root.path().join(".lexical-rebuild-quarantine-000001");
+    fs::create_dir_all(bundle.join("index")).unwrap();
+    let target = bundle.join("index/MANIFEST");
+    let link = root.path().join("external-hard-link");
+    fs::write(&target, b"evidence").unwrap();
+    fs::hard_link(&target, &link).unwrap();
+    let error =
+        observe_with_mount_check(&bundle, false, SystemTime::now(), &mut budget(), |_, _| {
+            Ok(MountBoundary {
+                enclosing_is_overlay: true,
+            })
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("hard-linked"), "{error}");
 }

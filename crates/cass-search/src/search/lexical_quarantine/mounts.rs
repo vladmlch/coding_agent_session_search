@@ -8,10 +8,19 @@ use super::Budget;
 use std::io;
 use std::path::Path;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct MountBoundary {
+    pub(super) enclosing_is_overlay: bool,
+}
+
 pub(super) fn check(path: &Path, budget: &mut Budget) -> io::Result<()> {
+    check_boundary(path, budget).map(|_| ())
+}
+
+pub(super) fn check_boundary(path: &Path, budget: &mut Budget) -> io::Result<MountBoundary> {
     budget.check()?;
     #[cfg(target_os = "linux")]
-    {
+    let boundary = {
         // Do not substitute /proc/mounts or the leader's namespace: mountinfo
         // names bind mounts too, and a thread can have a different namespace.
         let canonical = std::fs::canonicalize(path)?;
@@ -21,11 +30,15 @@ pub(super) fn check(path: &Path, budget: &mut Budget) -> io::Result<()> {
                 format!("cannot verify quarantine mount boundary: {error}"),
             )
         })?;
-        check_reader(input, &canonical, budget)?;
-    }
+        check_boundary_reader(input, &canonical, budget)?
+    };
     #[cfg(not(target_os = "linux"))]
-    let _ = path;
-    budget.check()
+    let boundary = {
+        let _ = path;
+        MountBoundary::default()
+    };
+    budget.check()?;
+    Ok(boundary)
 }
 
 #[cfg(target_os = "linux")]
@@ -38,6 +51,12 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+#[cfg(target_os = "linux")]
+struct MountEntry {
+    mountpoint: std::path::PathBuf,
+    fstype: Vec<u8>,
+}
+
 /// Bounded, byte-preserving parsing; no mount-point or payload file is opened.
 /// Shared with fault-injected tests, never configurable through CLI/environment.
 #[cfg(target_os = "linux")]
@@ -46,6 +65,17 @@ pub(super) fn check_reader(
     canonical: &Path,
     budget: &mut Budget,
 ) -> io::Result<()> {
+    check_boundary_reader(input, canonical, budget).map(|_| ())
+}
+
+/// Bounded, byte-preserving parsing returning enclosing mount boundary metadata.
+/// Shared with fault-injected tests, never configurable through CLI/environment.
+#[cfg(target_os = "linux")]
+pub(super) fn check_boundary_reader(
+    input: impl io::Read,
+    canonical: &Path,
+    budget: &mut Budget,
+) -> io::Result<MountBoundary> {
     use std::io::Read;
 
     budget.check()?;
@@ -70,20 +100,36 @@ pub(super) fn check_reader(
     if !canonical.is_absolute() {
         return Err(invalid("quarantine mount check requires an absolute path"));
     }
+    let mut enclosing_len: Option<usize> = None;
+    let mut enclosing_is_overlay = false;
     for line in bytes[..bytes.len() - 1].split(|&byte| byte == b'\n') {
         budget.check()?;
-        let mountpoint = parse_mountpoint(line)?;
-        if mountpoint.starts_with(canonical) {
+        let entry = parse_mount_entry(line)?;
+        if entry.mountpoint.starts_with(canonical) {
             return Err(io::Error::other(format!(
-                "quarantine contains mount point {mountpoint:?}; retain for inspection"
+                "quarantine contains mount point {:?}; retain for inspection",
+                entry.mountpoint
             )));
         }
+        // Track the most specific enclosing mount covering `canonical`. Use
+        // `>=` so a later stacked mount at the exact same mountpoint shadows
+        // the earlier base mount (standard Linux mountinfo ordering).
+        if canonical.starts_with(&entry.mountpoint) {
+            let len = entry.mountpoint.as_os_str().as_encoded_bytes().len();
+            if enclosing_len.is_none_or(|best| len >= best) {
+                enclosing_len = Some(len);
+                enclosing_is_overlay = entry.fstype == b"overlay";
+            }
+        }
     }
-    budget.check()
+    budget.check()?;
+    Ok(MountBoundary {
+        enclosing_is_overlay,
+    })
 }
 
 #[cfg(target_os = "linux")]
-fn parse_mountpoint(line: &[u8]) -> io::Result<std::path::PathBuf> {
+fn parse_mount_entry(line: &[u8]) -> io::Result<MountEntry> {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
     use std::path::Component;
@@ -118,9 +164,10 @@ fn parse_mountpoint(line: &[u8]) -> io::Result<std::path::PathBuf> {
     if !fields.by_ref().any(|field| field == b"-") {
         return Err(bad());
     }
-    for _ in 0..3 {
-        fields.next().ok_or_else(bad)?; // Filesystem, source, superblock options.
-    }
+    // First token after '-' is fstype, followed by source and superblock options.
+    let fstype = fields.next().ok_or_else(bad)?.to_vec();
+    fields.next().ok_or_else(bad)?; // Mount source.
+    fields.next().ok_or_else(bad)?; // Superblock options.
     if fields.next().is_some() || line.contains(&0) {
         return Err(bad());
     }
@@ -142,15 +189,15 @@ fn parse_mountpoint(line: &[u8]) -> io::Result<std::path::PathBuf> {
             offset += 1;
         }
     }
-    let path = std::path::PathBuf::from(OsString::from_vec(decoded));
-    if !path.is_absolute()
-        || path
+    let mountpoint = std::path::PathBuf::from(OsString::from_vec(decoded));
+    if !mountpoint.is_absolute()
+        || mountpoint
             .components()
             .any(|part| matches!(part, Component::ParentDir))
     {
         return Err(bad());
     }
-    Ok(path)
+    Ok(MountEntry { mountpoint, fstype })
 }
 
 /// `<name>:[<digits>]`, the root a kernel-object mount (nsfs) reports in
