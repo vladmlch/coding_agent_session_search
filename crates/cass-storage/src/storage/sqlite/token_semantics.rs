@@ -146,16 +146,21 @@ fn extractor_is_token_semantics_v2() -> bool {
 }
 
 fn total_tokens(counts: &CanonicalTokenCounts) -> Option<i64> {
-    let present = counts.input_tokens.is_some()
-        || counts.output_tokens.is_some()
-        || counts.cache_read_tokens.is_some()
-        || counts.cache_creation_tokens.is_some();
-    present.then(|| {
-        counts.input_tokens.unwrap_or(0)
-            + counts.output_tokens.unwrap_or(0)
-            + counts.cache_read_tokens.unwrap_or(0)
-            + counts.cache_creation_tokens.unwrap_or(0)
-    })
+    // Match FAD's canonical additive total: retain absent usage, clamp
+    // negative legacy inputs to zero, and never wrap large totals.
+    let mut total: Option<i64> = None;
+    for count in [
+        counts.input_tokens,
+        counts.output_tokens,
+        counts.cache_read_tokens,
+        counts.cache_creation_tokens,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        total = Some(total.unwrap_or(0).saturating_add(count.max(0)));
+    }
+    total
 }
 
 fn canonicalize_counts(
@@ -674,6 +679,32 @@ mod tests {
             assert_eq!(counts.thinking_tokens, None, "{agent}");
             assert_eq!(counts.total_tokens, None, "{agent}");
         }
+    }
+
+    #[test]
+    fn migration_saturates_sum_of_representable_api_components() {
+        let row = migration_row("gemini", json!({
+            "tokens": { "input": i64::MAX, "output": 1 },
+        }));
+
+        let (counts, provenance) = canonical_counts_for_row(&row);
+        assert_eq!(provenance, "api");
+        assert_eq!(counts.input_tokens, Some(i64::MAX));
+        assert_eq!(counts.output_tokens, Some(1));
+        assert_eq!(counts.total_tokens, Some(i64::MAX));
+    }
+
+    #[test]
+    fn migration_total_ignores_negative_legacy_counts_without_inventing_absent_usage() {
+        let mut row = migration_row("gemini", json!({}));
+        row.input_tokens = Some(-12);
+        let (counts, provenance) = canonical_counts_for_row(&row);
+        assert_eq!(provenance, "estimated");
+        assert_eq!(counts.total_tokens, Some(34));
+
+        row.input_tokens = None;
+        row.output_tokens = None;
+        assert_eq!(canonical_counts_for_row(&row).0.total_tokens, None);
     }
 
     #[test]
