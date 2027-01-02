@@ -704,9 +704,12 @@ mod tests {
 
     #[test]
     fn migration_saturates_sum_of_representable_api_components() {
-        let row = migration_row("gemini", json!({
-            "tokens": { "input": i64::MAX, "output": 1 },
-        }));
+        let row = migration_row(
+            "gemini",
+            json!({
+                "tokens": { "input": i64::MAX, "output": 1 },
+            }),
+        );
 
         let (counts, provenance) = canonical_counts_for_row(&row);
         assert_eq!(provenance, "api");
