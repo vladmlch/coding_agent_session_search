@@ -891,7 +891,10 @@ mod n96_tool_receipt_oracles {
         feed("value-only", "lookup", "revised argument");
         assert_eq!(
             bag.conflicts.get("fixture-root"),
-            Some(&HashSet::from(["name-only".to_string(), "value-only".to_string()]))
+            Some(&HashSet::from([
+                "name-only".to_string(),
+                "value-only".to_string()
+            ]))
         );
         assert_eq!(bag.calls.len(), 3);
     }
