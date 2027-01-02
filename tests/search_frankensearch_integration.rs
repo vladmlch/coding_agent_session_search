@@ -151,7 +151,7 @@ fn cass_selects_only_the_explicit_tantivy_compatibility_surface() {
     );
 
     const EXPECTED_FRANKENSEARCH_GIT: &str = "https://github.com/vladmlch/frankensearch";
-    const EXPECTED_FRANKENSEARCH_REV: &str = "84a8740277be124e737696e1ea816a9c94a2d754";
+    const EXPECTED_FRANKENSEARCH_REV: &str = "c7f4a425410600f9f2426f8c17e6784866611fcf";
     let expected_lock_source = format!(
         "git+{EXPECTED_FRANKENSEARCH_GIT}?rev={EXPECTED_FRANKENSEARCH_REV}#{EXPECTED_FRANKENSEARCH_REV}"
     );
