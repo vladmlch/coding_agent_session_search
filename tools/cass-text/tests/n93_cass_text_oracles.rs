@@ -235,3 +235,105 @@ fn n93_corrupted_receipt_triggers_full_lexical_resync_without_losing_hits() {
         .expect("hits array");
     assert!(!hits.is_empty(), "expected hits after receipt-mismatch resync");
 }
+
+#[test]
+fn n96_cass_008_one_stale_receipt_counter_replays_a_partial_lexical_generation() {
+    use cass_lexical::index_writer::{TantivyIndex, expected_index_dir};
+    use frankensearch_quill::cass::{CassConversationKey, cass_document_identity};
+
+    let tmp = TempDir::new().expect("temporary synthetic input, archive and derived index");
+    let source = tmp.path().join("codex");
+    let output = tmp.path().join("output");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(&output).unwrap();
+    for (name, token) in [("first", "n96receiptfirst"), ("other", "n96receiptother")] {
+        write_codex_rollout(
+            &source,
+            &format!("rollout-{name}.jsonl"),
+            name,
+            "/tmp/n96/workspace",
+            token,
+        );
+    }
+    let index = || {
+        let run = Command::new(cass_text_bin())
+            .args([
+                "--data-dir",
+                output.to_str().unwrap(),
+                "index",
+                "--codex-home",
+                source.to_str().unwrap(),
+            ])
+            .output()
+            .expect("index CLI");
+        assert!(
+            run.status.success(),
+            "index CLI exit {:?}",
+            run.status.code()
+        );
+        serde_json::from_slice::<Value>(&run.stdout).expect("JSON index output")
+    };
+    let search = |needle| {
+        let run = Command::new(cass_text_bin())
+            .args(["--data-dir", output.to_str().unwrap(), "search", needle])
+            .output()
+            .expect("search CLI");
+        assert!(
+            run.status.success(),
+            "search CLI exit {:?}",
+            run.status.code()
+        );
+        serde_json::from_slice::<Value>(&run.stdout).expect("JSON search output")
+    };
+    assert!(index()["live_documents"].as_u64().unwrap() >= 2);
+    let first = search("n96receiptfirst");
+    let hits = first["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    let hit = &hits[0];
+    let stable_id = cass_document_identity(
+        "local",
+        CassConversationKey {
+            source_path: hit["source_path"].as_str().unwrap(),
+            id: hit["conversation_id"].as_i64(),
+        },
+        hit["message_index"].as_u64().unwrap(),
+    );
+    let receipt_path = output.join(".cass-text-lexical-sync.json");
+    let receipt: Value = serde_json::from_slice(&fs::read(&receipt_path).unwrap()).unwrap();
+    assert!(receipt["sqlite_conversations"].as_u64().unwrap() >= 2);
+
+    for counter in ["sqlite_conversations", "sqlite_messages"] {
+        let mut writer = TantivyIndex::open_or_create(&expected_index_dir(&output)).unwrap();
+        writer
+            .delete_cass_document_ids(std::slice::from_ref(&stable_id))
+            .unwrap();
+        drop(writer);
+        assert!(
+            search("n96receiptfirst")["hits"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            !search("n96receiptother")["hits"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+
+        let mut stale = receipt.clone();
+        let mismatched = stale[counter].as_u64().unwrap() + 1;
+        stale[counter] = Value::from(mismatched);
+        fs::write(&receipt_path, serde_json::to_vec(&stale).unwrap()).unwrap();
+        assert_eq!(
+            index()["inserted_messages"],
+            0,
+            "source snapshot is unchanged"
+        );
+        assert_eq!(
+            search("n96receiptfirst")["hits"].as_array().unwrap().len(),
+            1,
+            "a receipt with only {counter} changed still has to repair missing derived data"
+        );
+    }
+}
