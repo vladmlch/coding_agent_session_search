@@ -97,15 +97,12 @@ fn rebuild_error(path: &Path, reason: String) -> SchemaRebuildRequired {
     }
 }
 
-/// Refuse `Uninitialized` when a missing or zero-byte `.db` is paired with a
-/// non-empty (or symlinked/non-regular) `-wal` or `-journal` sidecar.
-
-/// Returns true iff `sidecar` is a valid zero-committed-page SQLite rollback
-/// journal header left behind by a SIGKILL during brand-new missing/0-byte
-/// database bootstrap (no committed pages exist in the main database).
+/// Recognize a zero-committed-page SQLite rollback journal left behind by
+/// interrupted bootstrap of a missing or zero-byte database. Also preserve
+/// compatibility with a small, entirely zero-filled sector-aligned stub.
 ///
 /// Real C SQLite writes a 512-byte rollback-journal header whose 8-byte magic
-/// remains zeroed until `syncJournal` completes, with a non-zero random 4-byte
+/// remains zeroed until `syncJournal` completes, with a random 4-byte
 /// checksum nonce at bytes `12..16`, `page_count` (`nRec`) equal to `0`,
 /// `0xffff_ffff` (`-1`), or `>= 1` once pages are appended, `initial_db_pages`
 /// (`nPage`) equal to `0` at bytes `16..20`, `sector_size` at bytes `20..24`,
@@ -134,6 +131,12 @@ fn is_empty_sqlite_bootstrap_journal(sidecar: &Path, len: u64) -> bool {
         return false;
     }
 
+    if bytes[..28].iter().all(|&b| b == 0) {
+        return len <= 4096
+            && len.is_multiple_of(DEFAULT_SECTOR_SIZE as u64)
+            && bytes.iter().all(|&b| b == 0);
+    }
+
     let magic_is_zero = bytes[0..8] == [0u8; 8];
     let magic_is_sqlite = bytes[0..8] == SQLITE_JOURNAL_MAGIC;
     if !magic_is_zero && !magic_is_sqlite {
@@ -159,10 +162,13 @@ fn is_empty_sqlite_bootstrap_journal(sidecar: &Path, len: u64) -> bool {
     } else {
         sector_size as usize
     };
-    let sector_hdr_end = bytes.len().min(effective_sector);
-    bytes[28..sector_hdr_end].iter().all(|&b| b == 0)
+    bytes
+        .get(28..effective_sector)
+        .is_some_and(|padding| padding.iter().all(|&b| b == 0))
 }
 
+/// Refuse `Uninitialized` when a missing or zero-byte `.db` is paired with
+/// an unrecognized non-empty (or symlinked/non-regular) sidecar.
 fn check_uninitialized_sidecars(path: &Path) -> std::result::Result<(), SchemaRebuildRequired> {
     for suffix in ["-wal", "-journal"] {
         let sidecar = sidecar_path(path, suffix);
@@ -734,6 +740,19 @@ mod tests {
         assert_eq!(pragma_i64(&storage, "user_version"), SCHEMA_V1_USER_VERSION);
     }
 
+    #[test]
+    fn zero_byte_db_preserves_sector_aligned_all_zero_journal_compatibility() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent_search.db");
+        fs::File::create(&path).unwrap();
+        fs::write(sidecar_path(&path, "-journal"), [0u8; 512]).unwrap();
+
+        assert_eq!(
+            archive_disposition(&path).unwrap(),
+            ArchiveDisposition::Uninitialized
+        );
+    }
+
     /// Issue #1: Fail-closed checks for journals with committed initial pages,
     /// invalid sector/page sizes, non-zero trailing header padding, short headers,
     /// and WAL magic payloads.
@@ -763,12 +782,20 @@ mod tests {
         let mut wal_magic = make_valid_header();
         wal_magic[0..4].copy_from_slice(&0x377f_0682u32.to_be_bytes());
 
+        let mut incomplete_sector = make_valid_header();
+        incomplete_sector.truncate(511);
+
+        let mut data_after_empty_header = vec![0; 1024];
+        data_after_empty_header[512] = 1;
+
         let cases = [
             ("initial_db_pages_nonzero", committed),
             ("invalid_sector_size", bad_sector),
             ("invalid_page_size", bad_page),
             ("nonzero_header_padding", dirty_padding),
             ("short_header", vec![0u8; 27]),
+            ("incomplete_sector", incomplete_sector),
+            ("nonzero_body_after_empty_header", data_after_empty_header),
             ("wal_magic_in_journal", wal_magic.clone()),
         ];
 
