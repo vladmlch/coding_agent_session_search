@@ -321,7 +321,9 @@ fn normalize_invocation_arguments(arguments: Value) -> Option<Value> {
     }
 }
 
-fn truncate_tool_output(output: &str) -> String {
+/// Cap indexed output by Unicode scalar values without cutting a UTF-8 character.
+#[must_use]
+pub fn truncate_tool_output(output: &str) -> String {
     let mut truncated = String::new();
     let mut chars = output.chars();
     for _ in 0..MAX_INDEXED_TOOL_OUTPUT_CHARS {

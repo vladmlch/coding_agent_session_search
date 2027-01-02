@@ -11,6 +11,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 
 use anyhow::{Context, Result};
+use cass_codex_format::truncate_tool_output;
 use franken_agent_detection::connectors::codex as codex_rollouts;
 use serde_json::Value;
 use tracing::warn;
@@ -19,8 +20,6 @@ use super::{
     Connector, DetectionResult, DiscoveredSourceFile, NormalizedConversation, NormalizedMessage,
     ScanContext, parse_timestamp, reindex_messages,
 };
-
-const MAX_INDEXED_TOOL_OUTPUT_CHARS: usize = 128 * 1024;
 
 pub struct CodexConnector {
     inner: franken_agent_detection::CodexConnector,
@@ -878,25 +877,6 @@ fn normalize_invocation_arguments(arguments: Value) -> Option<Value> {
         Value::Null => None,
         other => Some(other),
     }
-}
-
-fn truncate_tool_output(output: &str) -> String {
-    let mut truncated = String::new();
-    let mut chars = output.chars();
-    for _ in 0..MAX_INDEXED_TOOL_OUTPUT_CHARS {
-        let Some(ch) = chars.next() else {
-            return output.to_string();
-        };
-        truncated.push(ch);
-    }
-    let omitted = chars.count();
-    if omitted == 0 {
-        return truncated;
-    }
-    truncated.push_str(&format!(
-        "\n[truncated {omitted} additional chars from tool output]"
-    ));
-    truncated
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
