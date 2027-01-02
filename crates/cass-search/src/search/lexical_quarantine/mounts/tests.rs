@@ -56,6 +56,19 @@ fn ancestor_and_sibling_mounts_do_not_make_a_bundle_a_mountpoint() {
 }
 
 #[test]
+fn well_formed_table_requires_mount_coverage_for_the_bundle() {
+    let bundle = Path::new("/data/bundle");
+    let unrelated = Cursor::new(b"2 1 8:1 / /elsewhere rw - ext4 disk rw\n");
+    let error = check_reader(unrelated, bundle, &mut budget()).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(error.to_string().contains("no enclosing mount"));
+
+    let covering = Cursor::new(table(b"/elsewhere"));
+    let boundary = check_boundary_reader(covering, bundle, &mut budget()).unwrap();
+    assert!(!boundary.enclosing_is_overlay);
+}
+
+#[test]
 fn kernel_escapes_and_non_utf8_paths_are_compared_without_loss() {
     let mut encoded = br"/data/a\040b\011c\012d\134e/".to_vec();
     encoded.push(0xff);

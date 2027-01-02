@@ -123,6 +123,11 @@ pub(super) fn check_boundary_reader(
         }
     }
     budget.check()?;
+    if enclosing_len.is_none() {
+        return Err(invalid(
+            "quarantine path has no enclosing mount in mount table",
+        ));
+    }
     Ok(MountBoundary {
         enclosing_is_overlay,
     })
