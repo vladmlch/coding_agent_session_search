@@ -491,7 +491,10 @@ fn refresh_conversation_token_totals_in_tx(tx: &FrankenTransaction<'_>) -> Resul
             }
             for (sum, amount) in totals.iter_mut().zip(amounts) {
                 if let Some(amount) = amount {
-                    *sum = Some(sum.unwrap_or(0).saturating_add(i128::from(amount)));
+                    // Like FAD canonical usage, derived totals do not treat
+                    // negative legacy counters as credits. Keep the archived
+                    // component value and distinguish NULL from numeric zero.
+                    *sum = Some(sum.unwrap_or(0).saturating_add(i128::from(amount.max(0))));
                 }
             }
             cursor = (conversation_id, id);
@@ -868,6 +871,7 @@ mod tests {
                 json!({"tokens": {"input": 11, "output": 6}}),
             ),
             (5, 4, 0, MISSING_TS, "gemini", json!({})),
+            (6, 1, 2, HIGH_TS, "gemini", json!({})),
         ];
         for (id, conversation, index, ts, family, extra) in cases {
             tx.execute(
@@ -880,14 +884,17 @@ mod tests {
             tx.execute(
                 "INSERT INTO token_usage
                     (message_id, conversation_id, agent_id, timestamp_ms, day_id,
-                     model_family, role, content_chars, data_source)
-                 VALUES (?1, ?2, 1, ?3, ?4, ?5, 'assistant', 0, 'estimated')",
+                     model_family, role, content_chars, data_source, input_tokens, output_tokens)
+                 VALUES (?1, ?2, 1, ?3, ?4, ?5, 'assistant', 0, ?6, ?7, ?8)",
                 params![
                     id,
                     conversation,
                     ts,
                     FrankenStorage::day_id_from_millis(ts),
-                    family
+                    family,
+                    if id == 6 { "api" } else { "estimated" },
+                    (id == 6).then_some(-1),
+                    (id == 6).then_some(-3)
                 ],
             )
             .unwrap();
@@ -931,6 +938,15 @@ mod tests {
         assert_eq!(summary(2), [Some(7), Some(3), None, None, Some(10)]);
         assert_eq!(summary(3), [Some(11), Some(6), None, None, Some(17)]);
         assert_eq!(summary(4), [None; 5]);
+        let archived_negative: (i64, i64, i64) = db
+            .query_row(
+                "SELECT input_tokens, output_tokens, total_tokens FROM token_usage
+                 WHERE message_id = 6",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(archived_negative, (-1, -3, 0));
 
         let daily = |sql: &str, ts| {
             db.query_row(sql, [FrankenStorage::day_id_from_millis(ts)], |row| {
@@ -947,7 +963,7 @@ mod tests {
              FROM token_daily_stats WHERE day_id = ?1 AND agent_slug = 'all'
                                  AND source_id = 'all' AND model_family = 'all'",
         ] {
-            assert_eq!(daily(sql, HIGH_TS), [i64::MAX, 6, i64::MAX, 3]);
+            assert_eq!(daily(sql, HIGH_TS), [i64::MAX, 6, i64::MAX, 4]);
             assert_eq!(daily(sql, NORMAL_TS), [11, 6, 17, 1]);
         }
     }

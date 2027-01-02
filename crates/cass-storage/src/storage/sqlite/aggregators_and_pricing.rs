@@ -323,7 +323,7 @@ pub(super) fn clamp_token_sum(sum: i128) -> i64 {
 
 fn add_token_count(total: &mut i64, count: i64, saturating: bool) {
     *total = if saturating {
-        total.saturating_add(count)
+        total.saturating_add(count.max(0))
     } else {
         *total + count
     };
@@ -619,7 +619,12 @@ impl AnalyticsRollupAggregator {
         ];
         let saturating = self.saturating_usage;
         let api_total = if saturating {
-            clamp_token_sum(components.into_iter().map(i128::from).sum())
+            clamp_token_sum(
+                components
+                    .into_iter()
+                    .map(|count| i128::from(count.max(0)))
+                    .sum(),
+            )
         } else {
             components.into_iter().sum()
         };
