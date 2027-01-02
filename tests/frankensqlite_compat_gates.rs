@@ -173,7 +173,7 @@ fn sqlite_dependency_source_identity_is_exact_and_coherent() {
     const RUSQLITE_REQUIREMENT: &str = "=0.40.2";
     const EXPECTED_RUSQLITE_FEATURES: &[&str] = &["bundled", "modern_sqlite"];
     const EXPECTED_FRANKENSEARCH_GIT: &str = "https://github.com/vladmlch/frankensearch";
-    const EXPECTED_FRANKENSEARCH_REV: &str = "c7f4a425410600f9f2426f8c17e6784866611fcf";
+    const EXPECTED_FRANKENSEARCH_REV: &str = "5e769c52a5205bfdeb612476e3b24ae6e4c598ee";
     let legacy_facade = concat!("franken", "sqlite");
     let legacy_engine = concat!("fsql", "ite");
     let legacy_engine_prefix = concat!("fsql", "ite-");

@@ -86,14 +86,14 @@ proptest = "1.11.0"
 serial_test = "4.0.1"
 asupersync = { version = "=0.5.0" }
 rusqlite = { version = "=0.40.2", features = ["bundled", "modern_sqlite"] }
-frankensearch = { version = "=0.7.1", git = "https://github.com/vladmlch/frankensearch", rev = "c7f4a425410600f9f2426f8c17e6784866611fcf", default-features = false, features = ["hash", "cass-compat", "quill", "ann", "native"] }
-frankensearch-quill = { version = "=0.4.1", git = "https://github.com/vladmlch/frankensearch", rev = "c7f4a425410600f9f2426f8c17e6784866611fcf" }
-franken-agent-detection = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "cb849273ae9aa4aa854c7c79efe2746ce65ecb3d", features = ["connectors", "cursor", "chatgpt", "opencode", "devin", "codex-zstd", "qoder-sqlite"] }
-franken-agent-types = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "cb849273ae9aa4aa854c7c79efe2746ce65ecb3d" }
-franken-agent-discovery = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "cb849273ae9aa4aa854c7c79efe2746ce65ecb3d" }
-franken-agent-scan-core = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "cb849273ae9aa4aa854c7c79efe2746ce65ecb3d" }
-franken-agent-token-usage = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "cb849273ae9aa4aa854c7c79efe2746ce65ecb3d" }
-franken-agent-sqlite = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "cb849273ae9aa4aa854c7c79efe2746ce65ecb3d" }
+frankensearch = { version = "=0.7.1", git = "https://github.com/vladmlch/frankensearch", rev = "5e769c52a5205bfdeb612476e3b24ae6e4c598ee", default-features = false, features = ["hash", "cass-compat", "quill", "ann", "native"] }
+frankensearch-quill = { version = "=0.4.1", git = "https://github.com/vladmlch/frankensearch", rev = "5e769c52a5205bfdeb612476e3b24ae6e4c598ee" }
+franken-agent-detection = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "7636cedf5156f882f55ccf5f1a35d60a6a17f67e", features = ["connectors", "cursor", "chatgpt", "opencode", "devin", "codex-zstd", "qoder-sqlite"] }
+franken-agent-types = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "7636cedf5156f882f55ccf5f1a35d60a6a17f67e" }
+franken-agent-discovery = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "7636cedf5156f882f55ccf5f1a35d60a6a17f67e" }
+franken-agent-scan-core = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "7636cedf5156f882f55ccf5f1a35d60a6a17f67e" }
+franken-agent-token-usage = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "7636cedf5156f882f55ccf5f1a35d60a6a17f67e" }
+franken-agent-sqlite = { version = "=0.3.11", git = "https://github.com/vladmlch/franken_agent_detection", rev = "7636cedf5156f882f55ccf5f1a35d60a6a17f67e" }
 toon = { version = "=0.2.4", package = "tru" }
 
 [workspace.lints.clippy]
