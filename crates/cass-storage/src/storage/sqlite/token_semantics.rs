@@ -232,10 +232,9 @@ fn canonical_counts_for_row(row: &TokenUsageMigrationRow) -> (CanonicalTokenCoun
         &row.content,
         extraction_role,
     );
-    let extracted_is_api = extracted.data_source == franken_agent_token_usage::TokenDataSource::Api
-        && extracted.has_token_data();
-
-    if extracted_is_api {
+    // The extractor can identify authoritative API usage while omitting
+    // unrepresentable counts. Do not revive stale legacy counts in that case.
+    if extracted.data_source == franken_agent_token_usage::TokenDataSource::Api {
         let counts = canonicalize_counts(
             &row.agent_slug,
             extracted.input_tokens,
@@ -625,4 +624,65 @@ pub(super) fn ensure_token_semantics_v2_for_writable_open(storage: &FrankenStora
         .migrate_token_semantics_to_v2_if_needed()
         .context("token_semantics_version=2 migration failed")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn migration_row(agent: &str, extra: Value) -> TokenUsageMigrationRow {
+        TokenUsageMigrationRow {
+            id: 1,
+            message_id: 1,
+            day_id: 1,
+            model_name: None,
+            model_family: None,
+            model_tier: None,
+            provider: None,
+            service_tier: None,
+            timestamp_ms: 0,
+            workspace_id: None,
+            source_id: "local".to_string(),
+            tool_call_count: 0,
+            input_tokens: Some(12),
+            output_tokens: Some(34),
+            cache_read_tokens: None,
+            cache_creation_tokens: None,
+            thinking_tokens: None,
+            data_source: "estimated".to_string(),
+            role: "assistant".to_string(),
+            agent_slug: agent.to_string(),
+            content: "Legacy transcript content supports an estimate.".to_string(),
+            extra,
+        }
+    }
+
+    #[test]
+    fn migration_keeps_unrepresentable_api_usage_absent_instead_of_reviving_estimates() {
+        for (agent, reasoning_key) in [("gemini", "thoughts"), ("opencode", "reasoning")] {
+            let extra = json!({
+                "tokens": {
+                    "output": i64::MAX,
+                    (reasoning_key): 1,
+                },
+            });
+            let row = migration_row(agent, extra);
+            let (counts, provenance) = canonical_counts_for_row(&row);
+            assert_eq!(provenance, "api", "{agent}");
+            assert_eq!(counts.input_tokens, None, "{agent}");
+            assert_eq!(counts.output_tokens, None, "{agent}");
+            assert_eq!(counts.thinking_tokens, None, "{agent}");
+            assert_eq!(counts.total_tokens, None, "{agent}");
+        }
+    }
+
+    #[test]
+    fn migration_keeps_legacy_values_when_there_is_no_api_usage() {
+        let row = migration_row("gemini", json!({}));
+        let (counts, provenance) = canonical_counts_for_row(&row);
+        assert_eq!(provenance, "estimated");
+        assert_eq!(counts.input_tokens, Some(12));
+        assert_eq!(counts.output_tokens, Some(34));
+        assert_eq!(counts.total_tokens, Some(46));
+    }
 }
